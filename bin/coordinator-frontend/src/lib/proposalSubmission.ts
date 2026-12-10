@@ -20,24 +20,48 @@ export interface RetryOptions {
   onRetry?: (attempt: number, error: unknown) => void;
 }
 
-interface ProposalSubmitter {
-  createProposal(nonce: number, txSummaryBase64: string, metadata?: unknown): Promise<unknown>;
+type PushDeltaProposal = (...args: unknown[]) => Promise<unknown>;
+
+interface GuardianPusher {
+  pushDeltaProposal: PushDeltaProposal;
 }
 
+/** Guardian clients already retrying: one client serves every multisig of a session. */
+const retrying = new WeakSet<object>();
+
 /**
- * Makes the multisig re-submit a built proposal to Guardian when the push
- * fails for a transient reason. The SDK builds each proposal (nonce, salt,
- * summary) once and hands it to `createProposal`, which only pushes it; the
- * retry re-sends that exact data. Guardian keys a proposal by its summary's
- * commitment (its id), so a push whose response was lost and is then
- * repeated stores the same proposal again instead of creating a duplicate.
+ * Makes the multisig's Guardian client re-send a proposal push that fails for
+ * a transient reason. The SDK builds each proposal (nonce, salt, summary),
+ * signs it when it signs on create, and then makes one `pushDeltaProposal`
+ * call; the retry repeats that call with the same request, so nothing is
+ * rebuilt and the signer is not asked again. Guardian keys a proposal by its
+ * summary's commitment (its id) and answers a repeated push with the stored
+ * copy, so a push whose response was lost does not create a duplicate.
  *
- * Returns false, leaving the SDK untouched, if the multisig lacks the method.
+ * A Guardian client is wrapped once, however many multisigs share it; the
+ * options of the first call apply. A client the multisig is later pointed at
+ * (`setGuardianClient`, a Guardian switch) is wrapped when it is set. Returns
+ * false, leaving the SDK untouched, if the multisig has no Guardian client
+ * with that method.
  */
 export function retryProposalSubmission(multisig: object, options: RetryOptions = {}): boolean {
-  const submitter = multisig as Partial<ProposalSubmitter>;
-  const original = submitter.createProposal;
-  if (typeof original !== 'function') return false;
+  const target = multisig as { guardian?: unknown; setGuardianClient?: (client: unknown) => void };
+  if (!wrapGuardian(target.guardian, options)) return false;
+  const setGuardianClient = target.setGuardianClient;
+  if (typeof setGuardianClient === 'function') {
+    target.setGuardianClient = function setAndWrap(client: unknown) {
+      setGuardianClient.call(multisig, client);
+      wrapGuardian(client, options);
+    };
+  }
+  return true;
+}
+
+function wrapGuardian(client: unknown, options: RetryOptions): boolean {
+  const guardian = client as Partial<GuardianPusher> | null | undefined;
+  const original = guardian?.pushDeltaProposal;
+  if (!guardian || typeof original !== 'function') return false;
+  if (retrying.has(guardian)) return true;
   const {
     attempts = 3,
     delaysMs = [1_000, 3_000],
@@ -45,10 +69,10 @@ export function retryProposalSubmission(multisig: object, options: RetryOptions 
     onRetry,
   } = options;
 
-  submitter.createProposal = async function retrying(this: unknown, ...args: Parameters<ProposalSubmitter['createProposal']>) {
+  guardian.pushDeltaProposal = async function pushWithRetry(...args: unknown[]) {
     for (let attempt = 1; ; attempt += 1) {
       try {
-        return await original.apply(multisig, args);
+        return await original.apply(guardian, args);
       } catch (error) {
         if (attempt >= attempts || !isTransientGuardianError(error)) throw error;
         onRetry?.(attempt, error);
@@ -56,5 +80,6 @@ export function retryProposalSubmission(multisig: object, options: RetryOptions 
       }
     }
   };
+  retrying.add(guardian);
   return true;
 }
