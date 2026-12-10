@@ -36,13 +36,13 @@ NEXT_PUBLIC_MIDEN_NOTE_TRANSPORT_URL=https://transport.miden.io
 NEXT_PUBLIC_MIDEN_REGISTRATION_CODE=guardian
 ```
 
-Replace the Guardian placeholder with a reachable **0.18.1** instance with
+Replace the Guardian placeholder with a reachable **0.20.0** instance with
 ECDSA support on the same Miden network (production runs on testnet with
 `https://guardian-testnet.openzeppelin.com`). Use the registration code
-accepted by that deployment. The Miden SDK is pinned to **0.17.3** for every
-package (see `bin/coordinator-frontend/README.md`); keep the lockfile versions
-together, and move every app that shares a Guardian to the 0.18.1 clients at the
-same time (0.18.0 clients refuse proposals made by 0.18.1 ones). The root Docker Compose stack runs only the frontend;
+accepted by that deployment. The Miden SDK is pinned to **0.19.0** for every
+package and the Guardian clients to **0.21.0** (see
+`bin/coordinator-frontend/README.md`); keep the lockfile versions together.
+The root Docker Compose stack runs only the frontend;
 Guardian, RPC and note transport must be provided separately.
 
 ```bash

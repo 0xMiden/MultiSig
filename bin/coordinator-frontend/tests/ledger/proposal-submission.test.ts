@@ -103,7 +103,7 @@ describe('retryProposalSubmission', () => {
   it('keeps retrying after the multisig is pointed at another Guardian', async () => {
     const { multisig } = sdkLike(async () => ({ id: '0xold' }));
     const switching = Object.assign(multisig, {
-      setGuardianClient(client: typeof multisig.guardian) { this.guardian = client; },
+      setGuardianClient(client: typeof multisig.guardian) { multisig.guardian = client; },
     });
     retryProposalSubmission(switching, { sleep: noSleep });
     let n = 0;
