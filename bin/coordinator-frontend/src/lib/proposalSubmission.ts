@@ -33,10 +33,15 @@ const retrying = new WeakSet<object>();
  * Makes the multisig's Guardian client re-send a proposal push that fails for
  * a transient reason. The SDK builds each proposal (nonce, salt, summary),
  * signs it when it signs on create, and then makes one `pushDeltaProposal`
- * call; the retry repeats that call with the same request, so nothing is
- * rebuilt and the signer is not asked again. Guardian keys a proposal by its
- * summary's commitment (its id) and answers a repeated push with the stored
- * copy, so a push whose response was lost does not create a duplicate.
+ * call; the retry repeats that call with the same request, so the proposal is
+ * neither rebuilt nor signed again. Guardian keys a proposal by its summary's
+ * commitment (its id) and answers a repeated push with the stored copy, so a
+ * push whose response was lost does not create a duplicate.
+ *
+ * Each attempt authenticates afresh inside the Guardian client. With a
+ * Guardian session that is silent; without one (declined, expired or
+ * unsupported) the wallet signs every request, so a retry is another wallet
+ * or Ledger approval, as it was when the retry wrapped `createProposal`.
  *
  * A Guardian client is wrapped once, however many multisigs share it; the
  * options of the first call apply. A client the multisig is later pointed at
