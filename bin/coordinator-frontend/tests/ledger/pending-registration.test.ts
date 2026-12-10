@@ -35,7 +35,8 @@ describe('loading pending Guardian registration', () => {
     vi.mocked(AccountInspector.getGuardianPublicKeyCommitment).mockReturnValue(GUARDIAN_COMMITMENT);
     vi.mocked(AccountInspector.fromAccount).mockReturnValue({
       threshold: 1, numSigners: 1, signerCommitments: [SIGNER_COMMITMENT],
-      guardianCommitment: GUARDIAN_COMMITMENT, vaultBalances: [], procedureThresholds: new Map(),
+      signers: [], guardianCommitment: GUARDIAN_COMMITMENT, guardianScheme: null,
+      vaultBalances: [], procedureThresholds: new Map(),
     });
   });
 
