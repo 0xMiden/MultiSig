@@ -142,7 +142,13 @@ export interface ReleaseOptions {
 type AbandonApi = Pick<Multisig, 'abandonCandidate' | 'abandonStatus'>;
 
 /**
- * Ask Guardian to abandon the candidate at `nonce` and wait for the outcome.
+ * Ask Guardian to abandon `candidate` and wait for the outcome.
+ *
+ * Guardian abandons one delta, named by its nonce and proposal id, and the
+ * request returns that delta's commitment. Another delta can take the nonce
+ * afterwards, so the outcome is polled by the commitment. A candidate this
+ * page could not match to a proposal (`findLockedCandidate` left its id empty)
+ * is refused before Guardian is asked.
  *
  * Guardian only releases the account after its worker confirms, over a short
  * quarantine, that the transaction did not land on-chain; if it did land the
@@ -153,12 +159,17 @@ type AbandonApi = Pick<Multisig, 'abandonCandidate' | 'abandonStatus'>;
  */
 export async function releasePendingCandidate(
   multisig: AbandonApi,
-  nonce: number,
+  { nonce, proposalId }: Pick<LockedCandidate, 'nonce' | 'proposalId'>,
   { pollIntervalMs = 3_000, timeoutMs = 120_000, sleep = defaultSleep, cancelled = () => false }: ReleaseOptions = {},
 ): Promise<ReleaseOutcome> {
+  if (!proposalId) {
+    throw new Error('Guardian holds an execution this page cannot match to a proposal. Sync and try again.');
+  }
+  let commitment: string;
   try {
-    const request = await multisig.abandonCandidate(nonce);
+    const request = await multisig.abandonCandidate(nonce, proposalId);
     if (request.state === 'abandoned' || request.state === 'retained') return request.state;
+    commitment = request.commitment;
   } catch (error) {
     if (error instanceof GuardianHttpError && error.code === 'candidate_landed') return 'landed';
     throw error;
@@ -167,7 +178,7 @@ export async function releasePendingCandidate(
   for (let waited = 0; waited < timeoutMs; waited += pollIntervalMs) {
     await sleep(pollIntervalMs);
     if (cancelled()) return 'timeout';
-    const status = await multisig.abandonStatus(nonce);
+    const status = await multisig.abandonStatus(nonce, commitment);
     if (status !== 'waiting') return status;
   }
   return 'timeout';

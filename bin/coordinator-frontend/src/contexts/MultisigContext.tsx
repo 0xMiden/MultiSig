@@ -1927,7 +1927,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
   }, [checkPrivateNotes]);
 
   /**
-   * Asks Guardian to abandon the candidate at `nonce` and reports the outcome.
+   * Asks Guardian to abandon `candidate` and reports the outcome.
    * Guardian re-checks the chain first and refuses if the transaction landed.
    */
   const releaseLock = useCallback(
@@ -1944,7 +1944,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       try {
         let outcome;
         try {
-          outcome = await releasePendingCandidate(ms, candidate.nonce, { cancelled: () => !stillCurrent() });
+          outcome = await releasePendingCandidate(ms, candidate, { cancelled: () => !stillCurrent() });
         } catch (err) {
           if (!stillCurrent()) return;
           setPendingCandidateWarning(null);
