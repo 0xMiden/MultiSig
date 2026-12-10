@@ -7,8 +7,10 @@ const guardianError = (status: number, code: string, retryable = false) =>
 const noSleep = async () => {};
 
 /**
- * A stand-in for the SDK: every builder signs, if it signs on create, and then
- * makes the one `this.guardian.pushDeltaProposal(...)` call. `push` is the
+ * A stand-in for the SDK: every builder signs the proposal, if it signs on
+ * create, and then makes the one `this.guardian.pushDeltaProposal(...)` call.
+ * `signer` stands for that proposal signature only, not for the request
+ * authentication the Guardian client does inside each push. `push` is the
  * Guardian client's own method, kept to count what reached Guardian.
  */
 function sdkLike(respond: (...args: unknown[]) => Promise<unknown>) {
@@ -61,7 +63,7 @@ describe('retryProposalSubmission', () => {
     expect(onRetry).toHaveBeenCalledTimes(2);
   });
 
-  it('does not sign again when it retries', async () => {
+  it('does not sign the proposal again when it retries', async () => {
     let n = 0;
     const { multisig, push } = sdkLike(async () => {
       n += 1;
