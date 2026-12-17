@@ -32,3 +32,16 @@ export function networkBadge(network: MidenNetwork): NetworkBadgeInfo {
     title: `This app is connected to ${NAMES[network]}. Funds ${realFunds ? 'are real' : 'have no value'}.`,
   };
 }
+
+const DISPLAY_NAMES: Record<MidenNetwork, string> = {
+  mainnet: 'Miden Mainnet',
+  testnet: 'Miden Testnet',
+  devnet: 'Miden Devnet',
+  local: 'Local node',
+  custom: 'Custom network',
+};
+
+/** The network's name as shown in forms, such as the one that creates an account. */
+export function networkName(network: MidenNetwork): string {
+  return DISPLAY_NAMES[network];
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { networkBadge } from '../../src/lib/networkBadge';
+import { networkBadge, networkName } from '../../src/lib/networkBadge';
 
 describe('networkBadge', () => {
   it('names each network in words a user reads at a glance', () => {
@@ -20,5 +20,15 @@ describe('networkBadge', () => {
   it('says in a sentence what the network means for the funds', () => {
     expect(networkBadge('mainnet').title).toBe('This app is connected to Miden mainnet. Funds are real.');
     expect(networkBadge('testnet').title).toBe('This app is connected to Miden testnet. Funds have no value.');
+  });
+});
+
+describe('networkName', () => {
+  it('names the network the account is created on, never just "Miden Network"', () => {
+    expect(networkName('mainnet')).toBe('Miden Mainnet');
+    expect(networkName('testnet')).toBe('Miden Testnet');
+    expect(networkName('devnet')).toBe('Miden Devnet');
+    expect(networkName('local')).toBe('Local node');
+    expect(networkName('custom')).toBe('Custom network');
   });
 });
