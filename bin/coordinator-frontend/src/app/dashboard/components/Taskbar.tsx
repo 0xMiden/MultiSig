@@ -1,5 +1,5 @@
 "use client";
-import { LOCAL_KEYS_ENABLED } from "@/config/psm";
+import { LOCAL_KEYS_ENABLED, PARA_ENABLED } from "@/config/psm";
 import { GuardianChoices } from "@/components/GuardianChoices";
 import React, { useState, useMemo } from "react";
 import { useMultisig } from "@/contexts/MultisigContext";
@@ -219,19 +219,21 @@ const TaskBar: React.FC<TaskBarProps> = () => {
                 Local
               </button>
             )}
-            <button
-              onClick={() => {
-                if (paraSession.connected) setWalletSource('para');
-                else openParaModal();
-              }}
-              className={`flex items-center px-3 h-full text-[11px] font-[500] rounded-[6px] transition-all ${
-                walletSource === 'para'
-                  ? 'bg-white text-[#FF5500] shadow-xs'
-                  : 'text-[rgba(0,0,0,0.55)] hover:text-[#111]'
-              }`}
-            >
-              Para {paraSession.connected ? '(connected)' : ''}
-            </button>
+            {PARA_ENABLED && (
+              <button
+                onClick={() => {
+                  if (paraSession.connected) setWalletSource('para');
+                  else openParaModal();
+                }}
+                className={`flex items-center px-3 h-full text-[11px] font-[500] rounded-[6px] transition-all ${
+                  walletSource === 'para'
+                    ? 'bg-white text-[#FF5500] shadow-xs'
+                    : 'text-[rgba(0,0,0,0.55)] hover:text-[#111]'
+                }`}
+              >
+                Para {paraSession.connected ? '(connected)' : ''}
+              </button>
+            )}
             <button
               onClick={() => {
                 if (midenWalletSession.connected) setWalletSource('miden-wallet');

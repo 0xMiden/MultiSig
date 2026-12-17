@@ -8,6 +8,8 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { useRouter } from "next/navigation";
 import { useWalletForm } from '../../hooks/useWalletForm';
 import { useMultisig } from '@/contexts/MultisigContext';
+import { LOCAL_KEYS_ENABLED, PARA_ENABLED } from '@/config/psm';
+import { signerAlternatives } from '@/lib/signerOptions';
 // Force dynamic rendering to avoid WASM loading issues during build
 export const dynamic = 'force-dynamic';
 
@@ -63,7 +65,7 @@ const Page = () => {
               </div>
               <p className="text-[13px] font-geist text-[rgba(0,0,0,0.6)] leading-relaxed">
                 It looks like you haven&apos;t installed the Miden Wallet browser extension.
-                Install it to use Miden Wallet, or choose Ledger or Para from the wallet menu. Accounts can only be
+                Install it to use Miden Wallet, or choose {signerAlternatives({ para: PARA_ENABLED, localKeys: LOCAL_KEYS_ENABLED })} from the wallet menu. Accounts can only be
                 created or loaded with a connected wallet.
               </p>
               <div className="flex flex-col space-y-2">
