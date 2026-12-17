@@ -7,6 +7,7 @@ import { useMultisig } from "@/contexts/MultisigContext";
 import { toast } from "sonner";
 import { MIDEN_NETWORK, MIDEN_REGISTRATION_CODE } from "@/config/psm";
 import { defaultInvitationCode, invitationCodeRequired } from "@/lib/midenNetwork";
+import { networkName, restorableFormFields } from "@/lib/networkBadge";
 
 // Force dynamic rendering to avoid WASM loading issues during build
 export const dynamic = 'force-dynamic';
@@ -70,7 +71,7 @@ const CreateNewAccount = () => {
 
     if (savedData) {
       const parsedData = JSON.parse(savedData);
-      Object.entries(parsedData).forEach(([key, value]) => {
+      restorableFormFields(parsedData).forEach(([key, value]) => {
         if (key === "signerAddresses") {
           (value as string[]).forEach((address, index) => {
             // Skip signer 0 - it's auto-populated from wallet
@@ -422,7 +423,7 @@ const CreateNewAccount = () => {
                   </div>
                   <input
                     type="text"
-                    value={formData.network}
+                    value={networkName(MIDEN_NETWORK)}
                     disabled
                     className="bg-[rgba(245,245,245,1)] w-full lg:h-[56px] md:h-[52px] sm:h-[48px] px-3 h-[40px] rounded-[6px] text-[rgba(0,0,0,0.48)] font-[400] text-[13px] cursor-not-allowed"
                   />
@@ -694,7 +695,7 @@ const CreateNewAccount = () => {
                       Network
                     </div>
                     <div className="font-geist font-[500] lg:text-[12px] md:text-[11px] sm:text-[10px] text-[9.5px] text-[rgba(0,0,0,0.55)]">
-                      {formData.network}
+                      {networkName(MIDEN_NETWORK)}
                     </div>
                   </div>
                   <div className="w-full h-[1px] bg-[rgba(217,217,217,1)] opacity-[40%]"></div>

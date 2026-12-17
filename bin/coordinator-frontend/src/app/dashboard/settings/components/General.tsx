@@ -5,6 +5,7 @@ import { useMultisig } from "@/contexts/MultisigContext";
 import { copyToClipboard, truncateHex } from "@/lib/helpers";
 import { toast } from "sonner";
 import { MIDEN_NETWORK } from "@/config/psm";
+import { networkName } from "@/lib/networkBadge";
 
 const General = () => {
   const { detectedConfig, multisig, syncingState } = useMultisig();
@@ -155,7 +156,7 @@ const General = () => {
               Current Network
             </span>
             <span className="text-[14px] font-[500] text-[#000000]">
-              Miden {MIDEN_NETWORK.charAt(0).toUpperCase() + MIDEN_NETWORK.slice(1)}
+              {networkName(MIDEN_NETWORK)}
             </span>
           </div>
         </div>

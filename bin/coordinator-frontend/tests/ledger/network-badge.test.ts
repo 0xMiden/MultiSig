@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { networkBadge, networkName } from '../../src/lib/networkBadge';
+import { networkBadge, networkName, restorableFormFields } from '../../src/lib/networkBadge';
 
 describe('networkBadge', () => {
   it('names each network in words a user reads at a glance', () => {
@@ -30,5 +30,24 @@ describe('networkName', () => {
     expect(networkName('devnet')).toBe('Miden Devnet');
     expect(networkName('local')).toBe('Local node');
     expect(networkName('custom')).toBe('Custom network');
+  });
+});
+
+describe('hover titles', () => {
+  it('say for every network whether the funds are real', () => {
+    expect(networkBadge('devnet').title).toBe('This app is connected to Miden devnet. Funds have no value.');
+    expect(networkBadge('local').title).toBe('This app is connected to a local node. Funds have no value.');
+    expect(networkBadge('custom').title).toBe('This app is connected to a custom network. Funds have no value.');
+  });
+});
+
+describe('restorableFormFields (the create-account form saved in the browser)', () => {
+  it('never restores the network: it is the deployment\'s, not something a saved form decides', () => {
+    const saved = { walletName: 'treasury', network: 'Miden Network', signatureThreshold: '2' };
+    expect(restorableFormFields(saved)).toEqual([['walletName', 'treasury'], ['signatureThreshold', '2']]);
+  });
+
+  it('also drops the empty network a loaded account leaves behind', () => {
+    expect(restorableFormFields({ walletName: 'a', network: '' })).toEqual([['walletName', 'a']]);
   });
 });

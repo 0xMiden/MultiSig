@@ -45,3 +45,12 @@ const DISPLAY_NAMES: Record<MidenNetwork, string> = {
 export function networkName(network: MidenNetwork): string {
   return DISPLAY_NAMES[network];
 }
+
+/**
+ * The fields of a create-account form saved in the browser that may be
+ * restored. The network is left out: it is this deployment's, and a saved
+ * form may carry an older label or the empty one a loaded account writes.
+ */
+export function restorableFormFields(saved: Record<string, unknown>): [string, unknown][] {
+  return Object.entries(saved).filter(([key]) => key !== 'network');
+}
