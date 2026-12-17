@@ -10,8 +10,8 @@ import {
   getNetworkNoteConsumption,
   isNoteConsumed,
   resolveAdminNoteId,
-  type ConsumptionState,
 } from '@/lib/admin/consumption';
+import { startConsumptionPoll, type AdminNoteConsumption } from '@/lib/admin/consumptionPoller';
 
 /** How often to re-check whether the admin note has been consumed, once the proposal executes. */
 const POLL_INTERVAL_MS = 4_000;
@@ -26,16 +26,7 @@ const POLL_INTERVAL_MS = 4_000;
  */
 export const MAX_CONSUMPTION_POLL_ERRORS = 5;
 
-/**
- * An admin change's lifecycle state plus, when the node has one, the ntx-builder's reason the note
- * has not applied (`detail`). `detail` is surfaced to the user: it is the faucet-side execution
- * error for a note that executed on the multisig but the faucet rejects when consuming it (e.g.
- * "new max supply is less than current token supply"), which would otherwise be invisible.
- */
-export interface AdminNoteConsumption {
-  state: ConsumptionState;
-  detail?: string;
-}
+export type { AdminNoteConsumption };
 
 /**
  * Tracks the full lifecycle of an admin change: the proposal-level state
@@ -62,8 +53,9 @@ export interface AdminNoteConsumption {
  * one-time setup step that fails the same way every retry.
  *
  * `recipe` may be `null` (still loading, or no recipe recoverable) -- then the state never advances
- * past `executed`, since there is no note id to poll. The interval is cleared on unmount and once a
- * terminal state (`applied`/`failed`) is reached.
+ * past `executed`, since there is no note id to poll. Polling (`startConsumptionPoll`: one check at
+ * a time, nothing reported once stopped) ends on unmount and once a terminal state
+ * (`applied`/`failed`) is reached.
  */
 export function useAdminNoteConsumption(
   proposal: Proposal,
@@ -80,14 +72,7 @@ export function useAdminNoteConsumption(
     }
 
     let cancelled = false;
-    let timer: ReturnType<typeof setInterval> | undefined;
-
-    const stop = () => {
-      if (timer !== undefined) {
-        clearInterval(timer);
-        timer = undefined;
-      }
-    };
+    let cancelPoll: (() => void) | undefined;
 
     setResult({ state: 'awaiting_consumption' });
 
@@ -102,60 +87,18 @@ export function useAdminNoteConsumption(
       }
       if (cancelled) return;
 
-      let consecutiveErrors = 0;
-
-      const check = async () => {
-        try {
-          const net = await getNetworkNoteConsumption(noteIdHex);
-          if (cancelled) return;
-          // A successful call -- whatever it reports -- clears any run of prior transient failures.
-          consecutiveErrors = 0;
-
-          if (net === 'not_found') {
-            // No ntx-builder record yet: not ingested, or consumed-and-dropped. Catch the applied
-            // case locally; otherwise keep awaiting.
-            const consumed = await isNoteConsumed(midenClient, noteIdHex);
-            if (cancelled) return;
-            if (consumed) {
-              setResult({ state: 'applied' });
-              stop();
-            }
-            return;
-          }
-
-          if (net.state === 'applied') {
-            setResult({ state: 'applied' });
-            stop();
-            return;
-          }
-          if (net.state === 'failed') {
-            setResult({ state: 'failed', detail: net.detail });
-            stop();
-            return;
-          }
-          // awaiting_consumption: surface the node's last error (if any) while it keeps retrying.
-          setResult({ state: 'awaiting_consumption', detail: net.detail });
-        } catch {
-          if (cancelled) return;
-          consecutiveErrors += 1;
-          if (consecutiveErrors >= MAX_CONSUMPTION_POLL_ERRORS) {
-            setResult({ state: 'failed' });
-            stop();
-          }
-          // Otherwise: transient blip. Stay in `awaiting_consumption` and keep polling -- do NOT
-          // fail on the first (or Nth, below the cap) error.
-        }
-      };
-
-      await check();
-      if (!cancelled) {
-        timer = setInterval(check, POLL_INTERVAL_MS);
-      }
+      cancelPoll = startConsumptionPoll({
+        networkStatus: () => getNetworkNoteConsumption(noteIdHex),
+        locallyConsumed: () => isNoteConsumed(midenClient, noteIdHex),
+        onResult: setResult,
+        intervalMs: POLL_INTERVAL_MS,
+        maxErrors: MAX_CONSUMPTION_POLL_ERRORS,
+      });
     })();
 
     return () => {
       cancelled = true;
-      stop();
+      cancelPoll?.();
     };
   }, [baseState, recipe, midenClient]);
 
