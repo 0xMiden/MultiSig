@@ -77,3 +77,17 @@ export function loadOrCreateSigner<T>({ load, create, save, lock = acrossTabs }:
     return created;
   });
 }
+
+/** localStorage key holding the local key scheme the user chose. */
+export const LOCAL_KEY_SCHEME_KEY = 'localKeyScheme';
+
+/**
+ * Which of the two local keys signs until an account says otherwise: the one
+ * the user chose, else ECDSA. A transaction of a Falcon multisig takes about
+ * three times as long to prove in the browser (about 61 s against 19 s for a
+ * 1-of-1 on a 12-core laptop, single-threaded), which is longer than a
+ * transaction stays valid.
+ */
+export function initialLocalKeyScheme(saved: string | null | undefined): 'ecdsa' | 'falcon' {
+  return saved === 'falcon' ? 'falcon' : 'ecdsa';
+}
