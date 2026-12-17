@@ -1,4 +1,4 @@
-//! `account_has_role` against a real 0.17 RBAC-seeded USDCx faucet account.
+//! `account_has_role` against a real 0.19 RBAC-seeded USDCx faucet account.
 //!
 //! See `crates/usdcx-admin-notes/.superpowers/sdd/.../task-2-brief.md` (Task 2 of the 0.17 port):
 //! this exercises `usdcx_admin_notes::account_has_role` and `admin_role` against a faucet built by
