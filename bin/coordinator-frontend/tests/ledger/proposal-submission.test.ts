@@ -135,18 +135,37 @@ describe('retryProposalSubmission', () => {
     expect(pushToNew).not.toHaveBeenCalled();
   });
 
-  it('still retries on a Guardian client another multisig keeps using', async () => {
-    let n = 0;
-    const { multisig, push } = sdkLike(async () => { n += 1; if (n === 1) throw guardianError(503, 'storage_error'); return { id: '0xok' }; });
-    const sibling = { guardian: multisig.guardian };
-    const leaving = Object.assign(multisig, {
+  it('stops at once, without waiting or announcing a retry, when the multisig has already left that Guardian', async () => {
+    const down = guardianError(503, 'storage_error');
+    const { multisig, push } = sdkLike(async () => { throw down; });
+    const switching = Object.assign(multisig, {
       setGuardianClient(client: typeof multisig.guardian) { multisig.guardian = client; },
     });
-    const shared = multisig.guardian;
-    retryProposalSubmission(leaving, { sleep: async () => { leaving.setGuardianClient({ pushDeltaProposal: vi.fn() }); } });
-    retryProposalSubmission(sibling, { sleep: noSleep });
-    await expect(shared.pushDeltaProposal({ accountId: '0x1' })).resolves.toEqual({ id: '0xok' });
-    expect(push).toHaveBeenCalledTimes(2);
+    const old = multisig.guardian;
+    const sleep = vi.fn(async () => {});
+    const onRetry = vi.fn();
+    retryProposalSubmission(switching, { sleep, onRetry });
+    switching.setGuardianClient({ pushDeltaProposal: vi.fn() });
+    await expect(old.pushDeltaProposal({ accountId: '0x1' })).rejects.toBe(down);
+    expect(push).toHaveBeenCalledTimes(1);
+    expect(sleep).not.toHaveBeenCalled();
+    expect(onRetry).not.toHaveBeenCalled();
+  });
+
+  it('holds no reference to the multisigs it was given, and retries again once a client is back in use', async () => {
+    let n = 0;
+    const { multisig, push } = sdkLike(async () => { n += 1; if (n <= 2) throw guardianError(503, 'storage_error'); return { id: '0xok' }; });
+    const switching = Object.assign(multisig, {
+      setGuardianClient(client: typeof multisig.guardian) { multisig.guardian = client; },
+    });
+    const first = multisig.guardian;
+    retryProposalSubmission(switching, { sleep: noSleep });
+    switching.setGuardianClient({ pushDeltaProposal: vi.fn() });
+    await expect(first.pushDeltaProposal({})).rejects.toBeInstanceOf(GuardianHttpError);
+    // The user switches back to the first Guardian.
+    switching.setGuardianClient(first);
+    await expect(first.pushDeltaProposal({})).resolves.toEqual({ id: '0xok' });
+    expect(push).toHaveBeenCalledTimes(3);
   });
 
   it('leaves objects without a Guardian push untouched', () => {
