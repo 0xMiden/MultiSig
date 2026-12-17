@@ -6,16 +6,28 @@ const guardianError = (status: number, code: string, retryable = false) =>
   new GuardianHttpError(status, 'Error', JSON.stringify({ code, message: code, meta: { retryable } }));
 const noSleep = async () => {};
 
-/** A stand-in for the SDK: every builder ends with `this.createProposal(...)`. */
-function sdkLike(push: (...args: unknown[]) => Promise<unknown>) {
-  const calls: unknown[][] = [];
+/**
+ * A stand-in for the SDK: every builder signs the proposal, if it signs on
+ * create, and then makes the one `this.guardian.pushDeltaProposal(...)` call.
+ * `signer` stands for that proposal signature only, not for the request
+ * authentication the Guardian client does inside each push. `push` is the
+ * Guardian client's own method, kept to count what reached Guardian.
+ */
+function sdkLike(respond: (...args: unknown[]) => Promise<unknown>) {
+  const push = vi.fn(respond);
   const multisig = {
-    createProposal: vi.fn(async (...args: unknown[]) => { calls.push(args); return push(...args); }),
+    guardian: { pushDeltaProposal: push as (...args: unknown[]) => Promise<unknown> },
+    signer: vi.fn(),
     async createP2idProposal() {
-      return this.createProposal(1790000000000, 'c3VtbWFyeQ==', { proposalType: 'p2id' });
+      this.signer();
+      return this.guardian.pushDeltaProposal({
+        accountId: '0x1',
+        nonce: 2,
+        deltaPayload: { txSummary: 'c3VtbWFyeQ==' },
+      });
     },
   };
-  return { multisig, calls };
+  return { multisig, push };
 }
 
 describe('isTransientGuardianError', () => {
@@ -37,7 +49,7 @@ describe('isTransientGuardianError', () => {
 describe('retryProposalSubmission', () => {
   it('re-submits the exact same proposal data after a transient failure', async () => {
     let n = 0;
-    const { multisig, calls } = sdkLike(async () => {
+    const { multisig, push } = sdkLike(async () => {
       n += 1;
       if (n < 3) throw n === 1 ? new TypeError('Failed to fetch') : guardianError(503, 'storage_error');
       return { id: '0xproposal' };
@@ -45,41 +57,83 @@ describe('retryProposalSubmission', () => {
     const onRetry = vi.fn();
     expect(retryProposalSubmission(multisig, { sleep: noSleep, onRetry })).toBe(true);
     await expect(multisig.createP2idProposal()).resolves.toEqual({ id: '0xproposal' });
-    expect(calls).toHaveLength(3);
-    expect(calls.every((args) => JSON.stringify(args) === JSON.stringify(calls[0]))).toBe(true);
+    expect(push).toHaveBeenCalledTimes(3);
+    const sent = push.mock.calls.map((args) => JSON.stringify(args));
+    expect(sent.every((args) => args === sent[0])).toBe(true);
     expect(onRetry).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not sign the proposal again when it retries', async () => {
+    let n = 0;
+    const { multisig, push } = sdkLike(async () => {
+      n += 1;
+      if (n === 1) throw guardianError(503, 'storage_error');
+      return { id: '0xproposal' };
+    });
+    retryProposalSubmission(multisig, { sleep: noSleep });
+    await multisig.createP2idProposal();
+    expect(multisig.signer).toHaveBeenCalledTimes(1);
+    expect(push).toHaveBeenCalledTimes(2);
   });
 
   it('does not retry client errors', async () => {
     const limit = guardianError(409, 'pending_proposals_limit');
-    const { multisig, calls } = sdkLike(async () => { throw limit; });
+    const { multisig, push } = sdkLike(async () => { throw limit; });
     retryProposalSubmission(multisig, { sleep: noSleep });
     await expect(multisig.createP2idProposal()).rejects.toBe(limit);
-    expect(calls).toHaveLength(1);
+    expect(push).toHaveBeenCalledTimes(1);
   });
 
   it('gives up after the attempt limit with the last error', async () => {
     const down = guardianError(503, 'storage_error');
-    const { multisig, calls } = sdkLike(async () => { throw down; });
+    const { multisig, push } = sdkLike(async () => { throw down; });
     retryProposalSubmission(multisig, { sleep: noSleep, attempts: 3 });
     await expect(multisig.createP2idProposal()).rejects.toBe(down);
-    expect(calls).toHaveLength(3);
+    expect(push).toHaveBeenCalledTimes(3);
   });
 
-  it('leaves objects without createProposal untouched', () => {
+  it('wraps a Guardian client shared by several multisigs once', async () => {
+    const down = guardianError(503, 'storage_error');
+    const { multisig, push } = sdkLike(async () => { throw down; });
+    const sibling = { guardian: multisig.guardian };
+    expect(retryProposalSubmission(multisig, { sleep: noSleep, attempts: 3 })).toBe(true);
+    expect(retryProposalSubmission(sibling, { sleep: noSleep, attempts: 3 })).toBe(true);
+    await expect(multisig.createP2idProposal()).rejects.toBe(down);
+    expect(push).toHaveBeenCalledTimes(3);
+  });
+
+  it('keeps retrying after the multisig is pointed at another Guardian', async () => {
+    const { multisig } = sdkLike(async () => ({ id: '0xold' }));
+    const switching = Object.assign(multisig, {
+      setGuardianClient(client: typeof multisig.guardian) { multisig.guardian = client; },
+    });
+    retryProposalSubmission(switching, { sleep: noSleep });
+    let n = 0;
+    const pushToNew = vi.fn(async () => {
+      n += 1;
+      if (n === 1) throw guardianError(503, 'storage_error');
+      return { id: '0xnew' };
+    });
+    switching.setGuardianClient({ pushDeltaProposal: pushToNew });
+    await expect(switching.createP2idProposal()).resolves.toEqual({ id: '0xnew' });
+    expect(pushToNew).toHaveBeenCalledTimes(2);
+  });
+
+  it('leaves objects without a Guardian push untouched', () => {
     expect(retryProposalSubmission({})).toBe(false);
+    expect(retryProposalSubmission({ guardian: {} })).toBe(false);
   });
 });
 
 describe('SDK drift guard', () => {
-  it('every proposal builder still submits through this.createProposal', async () => {
+  it('every proposal builder still reaches Guardian through the one push in pushDraft', async () => {
     const { readFileSync } = await import('node:fs');
     const source = readFileSync(
       new URL('../../node_modules/@openzeppelin/miden-multisig-client/dist/multisig.js', import.meta.url),
       'utf8',
     );
-    expect(source).toContain('async createProposal(nonce, txSummaryBase64, metadata)');
-    expect(source.match(/return this\.createProposal\(proposalNonce, summaryBase64, metadata\)/g)?.length ?? 0)
-      .toBeGreaterThanOrEqual(8);
+    expect(source).toContain('async pushDraft(draft, creation)');
+    expect(source.match(/this\.guardian\.pushDeltaProposal\(/g)?.length ?? 0).toBe(1);
+    expect(source.match(/return this\.pushDraft\(/g)?.length ?? 0).toBeGreaterThanOrEqual(9);
   });
 });

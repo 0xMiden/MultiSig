@@ -69,13 +69,14 @@ import {
   type LatestPrivateNote,
 } from "@/lib/multisigApi";
 import type { ExternalSignerParams } from "@/lib/multisigApi";
-import { CONFIG_ERRORS, GUARDIAN_ENDPOINT, LOCAL_KEYS_ENABLED, MIDEN_DB_NAME, MIDEN_NETWORK, MIDEN_RPC_URL, MIDEN_SDK_VERSION } from "@/config/psm";
+import { CONFIG_ERRORS, GUARDIAN_ENDPOINT, LOCAL_KEYS_ENABLED, MIDEN_DB_NAME, MIDEN_NETWORK, MIDEN_RPC_URL, MIDEN_SDK_VERSION, OTHER_NETWORK_APP_URL } from "@/config/psm";
 import { assertInvitationCodeValid, fundsOnRegistration, invitationCodeRequired } from "@/lib/midenNetwork";
 import {
   assertConfigured,
   deriveStartupState,
   resetStoreExclusively,
   startHoldingStoreLock,
+  storeResetNotice,
   waitForClientParts,
   type StartupState,
 } from "@/lib/clientStartup";
@@ -361,6 +362,9 @@ export interface MultisigContextValue {
   privateNoteGuard: PrivateNoteGuardState;
   /** Start-up of the in-browser Miden client (downloads and compiles the SDK). */
   clientStartup: StartupState;
+  /** Shown once after a start that cleared local data left by another network. */
+  storeResetNotice: string | null;
+  dismissStoreResetNotice: () => void;
   /** Start the Miden client again after a failed start-up. */
   retryClientStartup: () => Promise<void>;
   /** True while any account operation runs; wallet and Guardian changes wait for it. */
@@ -431,6 +435,8 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
   // tracked; the phase is derived from the client parts (see deriveStartupState).
   const [startupBuilding, setStartupBuilding] = useState(true);
   const [startupError, setStartupError] = useState<string | null>(null);
+  const [storeResetNoticeText, setStoreResetNoticeText] = useState<string | null>(null);
+  const dismissStoreResetNotice = useCallback(() => setStoreResetNoticeText(null), []);
   const [undeliveredNotes, setUndeliveredNotes] = useState<UndeliveredNote[]>([]);
   const [privateNoteGuard, setPrivateNoteGuard] = useState<PrivateNoteGuardState>({ phase: "idle" });
   // The loaded account's nonce: proposals labelled at or below it are outdated.
@@ -950,8 +956,14 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
           create: () => createMidenClient(),
           reset: () => resetStoreExclusively(MIDEN_DB_NAME),
           sdkVersion: MIDEN_SDK_VERSION,
+          // The node URL and genesis identify the network: a domain that moved
+          // networks keeps its IndexedDB, which the new network's node rejects.
           network: async () => `${MIDEN_RPC_URL} genesis ${(await readNodeIdentity(MIDEN_RPC_URL)).genesis}`,
-          onReset: (reason) => console.warn(`Resetting the Miden client's local data: ${reason}.`),
+          onReset: (reason, kind) => {
+            console.warn(`Resetting the Miden client's local data: ${reason}.`);
+            const notice = storeResetNotice(kind, MIDEN_NETWORK, OTHER_NETWORK_APP_URL);
+            if (notice) setStoreResetNoticeText(notice);
+          },
         });
         setMidenClient(client);
       }
@@ -1854,12 +1866,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         // idempotent when there is no such candidate.
         if (proposal) {
           try {
-            await ms.abandonCandidate(proposal.nonce);
-            for (let i = 0; i < 8; i++) {
-              const status = await ms.abandonStatus(proposal.nonce);
-              if (status === "abandoned" || status === "landed") break;
-              await new Promise((r) => setTimeout(r, 2000));
-            }
+            await releasePendingCandidate(ms, { nonce: proposal.nonce, proposalId }, { pollIntervalMs: 2_000, timeoutMs: 16_000 });
           } catch {
             // Not a candidate, or already resolved — proceed to hide it locally regardless.
           }
@@ -2112,7 +2119,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
   }, [checkPrivateNotes]);
 
   /**
-   * Asks Guardian to abandon the candidate at `nonce` and reports the outcome.
+   * Asks Guardian to abandon `candidate` and reports the outcome.
    * Guardian re-checks the chain first and refuses if the transaction landed.
    */
   const releaseLock = useCallback(
@@ -2129,7 +2136,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       try {
         let outcome;
         try {
-          outcome = await releasePendingCandidate(ms, candidate.nonce, { cancelled: () => !stillCurrent() });
+          outcome = await releasePendingCandidate(ms, candidate, { cancelled: () => !stillCurrent() });
         } catch (err) {
           if (!stillCurrent()) return;
           setPendingCandidateWarning(null);
@@ -2565,6 +2572,8 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       setWalletSource,
       clientStartup,
       retryClientStartup: startClient,
+      storeResetNotice: storeResetNoticeText,
+      dismissStoreResetNotice,
       undeliveredNotes,
       retryPrivateDeliveries,
       privateNoteGuard,
@@ -2587,6 +2596,8 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       privateNoteGuard,
       clientStartup,
       startClient,
+      storeResetNoticeText,
+      dismissStoreResetNotice,
       accountOperationBusy,
       ledger,
       setWalletSource,
