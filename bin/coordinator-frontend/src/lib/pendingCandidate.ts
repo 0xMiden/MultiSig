@@ -85,19 +85,18 @@ export async function findLockedCandidate(
       if (delta.status.status !== 'candidate') continue;
       const lockedAt = Date.parse(delta.status.timestamp ?? '');
       if (!Number.isFinite(lockedAt)) return { kind: 'unknown', reason: 'Guardian returned no lock time' };
+      // A proposal's id is the commitment of its summary, so the candidate is
+      // named by the summary Guardian holds, whether or not the local list
+      // (which can be stale) has it; Guardian checks the id again on abandon.
       // Several open proposals can share a nonce (Guardian 0.18.1 labels each
-      // with the account nonce it reaches): the candidate is the one whose
-      // summary Guardian holds. Empty when none matches.
-      // A lone proposal at the nonce is checked the same way: the local list
-      // can be stale, and the candidate may be a transaction it does not hold.
-      // Only a candidate Guardian returns without its summary is taken on trust.
+      // with the account nonce it reaches): without a summary, a lone proposal
+      // is taken on trust and several are left unnamed.
       const sharing = proposals.filter((p) => p.nonce === proposal.nonce);
       const data = delta.deltaPayload?.txSummary?.data;
-      let proposalId = proposal.id;
-      if (typeof data === 'string' || sharing.length > 1) {
-        const commitment = typeof data === 'string' ? commitmentOf(data) : '';
-        proposalId = sharing.find((p) => commitment && sameWord(p.id, commitment))?.id ?? '';
-      }
+      const commitment = typeof data === 'string' ? commitmentOf(data) : '';
+      const proposalId = commitment
+        ? sharing.find((p) => sameWord(p.id, commitment))?.id ?? commitment
+        : sharing.length === 1 ? proposal.id : '';
       return { kind: 'found', candidate: { proposalId, nonce: proposal.nonce, lockedAt } };
     } catch (error) {
       if (error instanceof GuardianHttpError && error.code === 'delta_not_found') continue;
