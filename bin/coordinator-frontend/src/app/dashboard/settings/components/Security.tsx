@@ -1,5 +1,5 @@
 import React from "react";
-import { LOCAL_KEYS_ENABLED, PARA_ENABLED } from "@/config/psm";
+import { PARA_ENABLED } from "@/config/psm";
 import { useMultisig } from "@/contexts/MultisigContext";
 import { copyToClipboard } from "@/lib/helpers";
 import { toast } from "sonner";
@@ -12,6 +12,7 @@ const Security = () => {
     activeScheme,
     signer,
     paraSession,
+    localKeysAvailable,
     midenWalletSession,
     connectMidenWallet,
     disconnectMidenWallet,
@@ -31,7 +32,7 @@ const Security = () => {
         <div className="border border-gray-200 rounded-[10px] p-6">
           <h3 className="text-[16px] font-[500] mb-4">WALLET SOURCE</h3>
           <div className="flex gap-3 mb-4">
-            {LOCAL_KEYS_ENABLED && (
+            {localKeysAvailable && (
               <button
                 onClick={() => setWalletSource('local')}
                 className={`px-4 py-2 text-[12px] border rounded-sm ${
@@ -91,7 +92,7 @@ const Security = () => {
         </div>
 
         {/* Local Signer Keys Section */}
-        {LOCAL_KEYS_ENABLED && signer && (
+        {localKeysAvailable && signer && (
           <div className="border border-gray-200 rounded-[10px] p-6">
             <h3 className="text-[16px] font-[500] mb-4">LOCAL SIGNER KEYS</h3>
             <div className="space-y-3">
