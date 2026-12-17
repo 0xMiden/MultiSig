@@ -1,0 +1,108 @@
+import { decodeRecipeLabel, type AdminRecipe } from '@/lib/admin/recipe';
+
+/**
+ * The outcome of checking an admin proposal's description against the transaction it would sign.
+ *
+ * An admin proposal is a "custom" multisig proposal: the multisig client cannot rebuild it, so it
+ * checks only that the proposal id is the commitment of its transaction summary. What the proposal
+ * *does* is told by its label, which the proposer writes. A cosigner must not read or sign on that
+ * label until the recipe in it has been rebuilt and shown to produce exactly that commitment.
+ */
+export type LabelBinding =
+  | { status: 'verified' }
+  /** The label describes another transaction, or another account's. */
+  | { status: 'mismatch'; message: string }
+  /** No label this console can decode, so nothing can be shown or checked. */
+  | { status: 'unreadable'; message: string }
+  /** The check could not run (node unreachable, chain behind). Not a match. */
+  | { status: 'unverifiable'; message: string };
+
+/** A binding as the UI holds it: the check may still be running. */
+export type LabelBindingState = LabelBinding | { status: 'checking' };
+
+interface LabelledProposal {
+  id: string;
+  metadata: { proposalType: string; rawProposalType?: string };
+}
+
+const hex = (value: string) => value.trim().replace(/^0x/i, '').toLowerCase();
+
+/**
+ * Rebuilds the transaction the label describes and compares its commitment with the proposal id.
+ * `deriveCommitment` builds the admin request for a recipe and returns the commitment of the
+ * summary it executes to (see `deriveAdminCommitment`); it is injected so this stays testable.
+ */
+export async function verifyAdminLabel(
+  proposal: LabelledProposal,
+  accountId: string,
+  deriveCommitment: (recipe: AdminRecipe) => Promise<string>,
+): Promise<LabelBinding> {
+  const label = proposal.metadata.rawProposalType;
+  const recipe = label ? decodeRecipeLabel(label) : null;
+  if (!recipe) {
+    return {
+      status: 'unreadable',
+      message: 'This proposal carries no description this console can read, so there is nothing to check before signing it.',
+    };
+  }
+  const mismatch: LabelBinding = {
+    status: 'mismatch',
+    message: 'This proposal\'s description does not match the transaction it would sign. Do not sign it.',
+  };
+  // A recipe for another sender can never be this account's transaction.
+  if (hex(recipe.senderAccountId) !== hex(accountId)) return mismatch;
+  let derived: string;
+  try {
+    derived = await deriveCommitment(recipe);
+  } catch (error) {
+    return {
+      status: 'unverifiable',
+      message: `The description could not be checked against the transaction: ${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
+  return hex(derived) === hex(proposal.id) ? { status: 'verified' } : mismatch;
+}
+
+/**
+ * Whether a proposal's label is checked in the background. Only open custom proposals that are
+ * still current: the rebuild runs on the account's present state, so a finished proposal, or one
+ * whose nonce slot another transaction took, would not reproduce its commitment and can no longer
+ * be signed anyway.
+ */
+export function labelBindingDue(
+  proposal: { nonce: number; status: string; metadata: { proposalType: string } },
+  accountNonce: bigint | null,
+): boolean {
+  if (proposal.metadata.proposalType !== 'custom') return false;
+  if (proposal.status !== 'pending' && proposal.status !== 'ready') return false;
+  return accountNonce === null || BigInt(proposal.nonce) > accountNonce;
+}
+
+/** How a list shows a custom proposal's description for a binding state. */
+export interface DescriptionDisplay {
+  /** Whether the decoded description may be shown at all. */
+  show: boolean;
+  tone: 'ok' | 'muted' | 'warn' | 'danger';
+  note: string | null;
+}
+
+/**
+ * `due` is {@link labelBindingDue} for the proposal. A description is shown as fact only once
+ * verified; while the check runs it is held back, and on a mismatch it is replaced by the warning.
+ */
+export function shownDescription(binding: LabelBindingState | undefined, due: boolean): DescriptionDisplay {
+  if (!due) {
+    return { show: true, tone: 'muted', note: 'As described by its proposer; no longer checked, since it cannot be signed.' };
+  }
+  switch (binding?.status) {
+    case 'verified':
+      return { show: true, tone: 'ok', note: null };
+    case 'mismatch':
+    case 'unreadable':
+      return { show: false, tone: 'danger', note: binding.message };
+    case 'unverifiable':
+      return { show: true, tone: 'warn', note: `${binding.message} Signing checks again.` };
+    default:
+      return { show: false, tone: 'muted', note: 'Checking this description against the transaction…' };
+  }
+}
