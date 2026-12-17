@@ -1,5 +1,5 @@
 //! Round-trip guard (Task 7 of the 0.17 port): proves a note this crate BUILDS is actually
-//! CONSUMABLE — executes and is accepted — by a real 0.17 USDCx faucet, and that its on-chain RBAC
+//! CONSUMABLE — executes and is accepted — by a real 0.19 USDCx faucet, and that its on-chain RBAC
 //! gate is real, not merely mirrored by this crate's own `account_has_role` read-back.
 //!
 //! Builds a production-shaped faucet (`miden-usdcx`'s `XReserveStablecoinBuilder` composition,
@@ -52,7 +52,7 @@ fn value_delta(tx: &ExecutedTransaction, name: &StorageSlotName) -> Word {
 /// A `set_max_supply` note sent by the `ADMIN` holder is CONSUMED by the faucet: the transaction
 /// succeeds and the faucet's `token_config` slot's max-supply word (word[1]) is updated to the new
 /// cap — proving this crate's builder output is not just well-formed, but actually accepted and
-/// acted on by a deployed-equivalent 0.17 faucet.
+/// acted on by a deployed-equivalent 0.19 faucet.
 #[tokio::test]
 async fn set_max_supply_note_consumes_on_0_17_faucet() {
     let (chain, faucet_id, admin, _pauser, _attest_admin, _other) = mock_chain_with_faucet_roles();

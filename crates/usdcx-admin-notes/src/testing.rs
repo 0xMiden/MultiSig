@@ -1,4 +1,4 @@
-//! Test-only fixtures for exercising [`crate::account_has_role`] against a real 0.17
+//! Test-only fixtures for exercising [`crate::account_has_role`] against a real 0.19
 //! RBAC-seeded USDCx faucet account.
 //!
 //! Gated behind the `testing` feature (see the crate's `Cargo.toml`) rather than `#[cfg(test)]`,
@@ -184,7 +184,7 @@ pub fn other_account() -> AccountId {
     )
 }
 
-/// A `miden_testing::MockChain` seeded with a real 0.17 USDCx faucet — the production
+/// A `miden_testing::MockChain` seeded with a real 0.19 USDCx faucet — the production
 /// `XReserveStablecoinBuilder` composition plus the production keyless `AuthNetworkAccount`
 /// (exactly the shape [`miden_usdcx::build_faucet_account`] assembles; this fixture composes it
 /// manually only to reach `Account::builder(..).build_existing()`, an "already deployed" account
