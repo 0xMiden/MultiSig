@@ -9,8 +9,8 @@ import { accountIdPartsFromHex, type WireTransactionRecord } from './decode';
  * `SyncTransactions` (an account's on-chain transaction records) and `Status` (the chain tip).
  *
  * The node speaks binary gRPC-web (`application/grpc-web+proto`) with the gRPC status in the
- * body's trailer frame, and gates clients on the `accept` header's version label (a stable node
- * accepts the stable 0.17 line the SDK pins). Messages are encoded with the static protobufjs
+ * body's trailer frame, or in the response headers when it refuses a request outright. It checks
+ * the `accept` header's media type (see {@link acceptHeader}). Messages are encoded with the static protobufjs
  * code in `./proto/miden_node.js`, generated from the node's `rpc.proto` -- see
  * `./proto/README.md` for how to regenerate it after a node bump. It must stay static code:
  * protobufjs's reflection runtime (`Root.fromJSON`) compiles codecs with `new Function`, which
@@ -23,8 +23,23 @@ $protobuf.util.Long = Long;
 $protobuf.configure();
 
 const SERVICE = 'miden.node.v1.NodeService';
-/** Must stay on the node's major.minor line (and pre-release label, if any). */
-const ACCEPT = 'application/vnd.miden; version=0.17.0';
+const MEDIA_TYPE = 'application/vnd.miden';
+const SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+
+/**
+ * The `accept` header for a call to a node that reports `version` in its `Status`: the node's
+ * media type with the node's own version, the same way `@/lib/nodeRegistration` builds the header
+ * for `RegisterAccount` (which additionally needs the genesis commitment; read calls do not).
+ *
+ * Nothing is pinned here. The 0.18.4 nodes behind testnet, devnet and mainnet (checked
+ * 2026-12-17) answer `SyncTransactions` whatever version the header names, or with none, and
+ * refuse only a foreign media type or a wrong genesis; naming the node's own version is right
+ * for those and for a node that does compare versions. A `Status` version that is not a plain
+ * semver is left out rather than put into a header.
+ */
+export function acceptHeader(version: string | null | undefined): string {
+  return version && SEMVER.test(version) ? `${MEDIA_TYPE}; version=${version}` : MEDIA_TYPE;
+}
 
 const { StatusRequest, StatusResponse, SyncTransactionsRequest, SyncTransactionsResponse } = miden.node.v1;
 
@@ -68,16 +83,29 @@ export function parseGrpcWebFrames(body: Uint8Array): Uint8Array[] {
   return messages;
 }
 
-async function unary(method: string, requestBytes: Uint8Array): Promise<Uint8Array> {
+async function unary(method: string, requestBytes: Uint8Array, accept?: string): Promise<Uint8Array> {
   const frame = new Uint8Array(5 + requestBytes.length);
   new DataView(frame.buffer).setUint32(1, requestBytes.length);
   frame.set(requestBytes, 5);
   const res = await fetch(`${MIDEN_RPC_URL.replace(/\/$/, '')}/${SERVICE}/${method}`, {
     method: 'POST',
-    headers: { 'content-type': 'application/grpc-web+proto', 'x-grpc-web': '1', accept: ACCEPT },
+    headers: { 'content-type': 'application/grpc-web+proto', 'x-grpc-web': '1', ...(accept ? { accept } : {}) },
     body: frame,
   });
   if (!res.ok) throw new Error(`node ${method} failed: HTTP ${res.status}`);
+  // A request the node refuses before handling it (e.g. on its accept header) is answered with
+  // the status in the response headers and no body.
+  const headerStatus = res.headers.get('grpc-status');
+  if (headerStatus && headerStatus !== '0') {
+    const raw = res.headers.get('grpc-message') ?? '';
+    let message = raw;
+    try {
+      message = decodeURIComponent(raw);
+    } catch {
+      // Keep the message as sent.
+    }
+    throw new Error(`node returned grpc-status ${headerStatus}: ${message}`);
+  }
   let body = new Uint8Array(await res.arrayBuffer());
   if ((res.headers.get('content-type') ?? '').includes('text')) {
     body = Uint8Array.from(atob(new TextDecoder().decode(body)), (c) => c.charCodeAt(0));
@@ -87,10 +115,11 @@ async function unary(method: string, requestBytes: Uint8Array): Promise<Uint8Arr
   return messages[0];
 }
 
-/** The node's current chain tip (block number). */
-export async function fetchChainTip(): Promise<number> {
+/** The node's current chain tip (block number) and the version it reports, from `Status`. */
+export async function fetchNodeStatus(): Promise<{ chainTip: number; version: string }> {
+  // No version is known before this call; like `nodeRegistration`, Status is asked for without one.
   const res = codec.decodeStatusResponse(await unary('Status', codec.encodeStatusRequest()));
-  return Number(res.chainTip ?? 0);
+  return { chainTip: Number(res.chainTip ?? 0), version: res.version ?? '' };
 }
 
 export interface AccountTransactionsPage {
@@ -120,7 +149,9 @@ export const MAX_SYNC_PAGES = 64;
 export async function fetchAccountTransactions(accountIdHex: string, fromBlock = 0): Promise<AccountTransactionsPage> {
   const { prefix, suffix } = accountIdPartsFromHex(accountIdHex);
 
-  let chainTip = await fetchChainTip();
+  const status = await fetchNodeStatus();
+  const accept = acceptHeader(status.version);
+  let chainTip = status.chainTip;
   const records: WireTransactionRecord[] = [];
   let from = fromBlock;
   let scannedToBlock = fromBlock - 1;
@@ -129,7 +160,7 @@ export async function fetchAccountTransactions(accountIdHex: string, fromBlock =
       blockRange: { blockFrom: from, blockTo: chainTip },
       accountIds: [{ v1: { prefix: { value: Long.fromString(prefix, true) }, suffix: { value: Long.fromString(suffix, true) } } }],
     });
-    const page = codec.decodeSyncTransactionsResponse(await unary('SyncTransactions', request)) as {
+    const page = codec.decodeSyncTransactionsResponse(await unary('SyncTransactions', request, accept)) as {
       paginationInfo?: { chainTip?: number; blockNum?: number } | null;
       transactions?: WireTransactionRecord[] | null;
     };

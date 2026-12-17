@@ -24,5 +24,5 @@ npx pbjs -t json \
 npm run proto:history
 ```
 
-Also bump `ACCEPT` in `../nodeRpc.ts` if the node's major.minor (or pre-release label) changes:
-the node refuses a mismatched version label.
+There is no version to bump in `../nodeRpc.ts`: its `accept` header names the version the node
+reports in `Status`.
