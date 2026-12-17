@@ -24,10 +24,26 @@ const NAMES: Record<MidenNetwork, string> = {
 };
 
 /** What the header shows so a user always knows which network this deployment is on. */
-export function networkBadge(network: MidenNetwork, misconfigured = false): NetworkBadgeInfo {
+export interface NetworkBadgeFacts {
+  /** NEXT_PUBLIC_MIDEN_NETWORK is missing or not a known network. */
+  networkSettingInvalid?: boolean;
+  /** The node this app reached reports mainnet's genesis. */
+  nodeIsMainnet?: boolean;
+}
+
+export function networkBadge(network: MidenNetwork, { networkSettingInvalid = false, nodeIsMainnet = false }: NetworkBadgeFacts = {}): NetworkBadgeInfo {
+  // The label is a setting; the node is the fact. A build set up for another
+  // network but connected to mainnet must never say its funds have no value.
+  if (nodeIsMainnet && network !== 'mainnet') {
+    return {
+      label: LABELS.mainnet,
+      realFunds: true,
+      title: 'This app is connected to Miden mainnet, although this deployment is set up for another network. Funds are real.',
+    };
+  }
   // An invalid NEXT_PUBLIC_MIDEN_NETWORK falls back to "custom": name the
   // problem rather than a network.
-  if (misconfigured) {
+  if (networkSettingInvalid) {
     return {
       label: 'NETWORK NOT CONFIGURED',
       realFunds: false,

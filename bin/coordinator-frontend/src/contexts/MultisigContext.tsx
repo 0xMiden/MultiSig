@@ -63,7 +63,7 @@ import {
   type StartupState,
 } from "@/lib/clientStartup";
 import { readNodeIdentity } from "@/lib/nodeRegistration";
-import { loadOrCreateSigner, localKeysAllowedOnNode } from "@/lib/signerOptions";
+import { MAINNET_GENESIS, loadOrCreateSigner, localKeysAllowedOnNode } from "@/lib/signerOptions";
 import type { SignerInfo } from "@/types/psm";
 import type { WalletSource } from "@/wallets/types";
 import { canExecute, getProposalActionState, proposalsToVerify } from "@/lib/proposalActions";
@@ -247,6 +247,8 @@ export interface MultisigContextValue {
   generatingSigner: boolean;
   /** Whether local keys are offered: the build allows them and the node did not rule them out. */
   localKeysAvailable: boolean;
+  /** The node this app reached is Miden mainnet (false until it has answered). */
+  nodeIsMainnet: boolean;
 
   // Operations
   handleCreate: (
@@ -359,6 +361,8 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
   const [generatingSigner, setGeneratingSigner] = useState(false);
   // False once the node turned out to be one local keys are refused on (see startClient).
   const [localKeysAvailable, setLocalKeysAvailable] = useState(LOCAL_KEYS_ENABLED);
+  // True once the node reported mainnet's genesis: the header badge shows it whatever the build is labelled.
+  const [nodeIsMainnet, setNodeIsMainnet] = useState(false);
   const [multisig, setMultisig] = useState<Multisig | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pendingCandidateWarning, setPendingCandidateWarning] = useState<
@@ -904,6 +908,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       // Asked once per start: the store check and the local-key check both need it.
       let identity: ReturnType<typeof readNodeIdentity> | null = null;
       const nodeIdentity = () => (identity ??= readNodeIdentity(MIDEN_RPC_URL));
+      void nodeIdentity().then((node) => setNodeIsMainnet(node.genesis.toLowerCase() === MAINNET_GENESIS), () => {});
       let client = midenClientRef.current;
       if (!client) {
         // Holds the store's shared lock from before it is opened, so another
@@ -2322,6 +2327,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       executingProposal,
       generatingSigner,
       localKeysAvailable,
+      nodeIsMainnet,
 
       handleCreate,
       handleLoad,
@@ -2419,6 +2425,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       executingProposal,
       generatingSigner,
       localKeysAvailable,
+      nodeIsMainnet,
       handleCreate,
       handleLoad,
       handleSync,

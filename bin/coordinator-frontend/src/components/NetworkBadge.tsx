@@ -1,9 +1,13 @@
-import { CONFIG_ERRORS, MIDEN_NETWORK } from '@/config/psm';
+'use client';
+
+import { MIDEN_NETWORK, MIDEN_NETWORK_INVALID } from '@/config/psm';
+import { useMultisig } from '@/contexts/MultisigContext';
 import { networkBadge } from '@/lib/networkBadge';
 
 /** The network this deployment is on, always visible in the header. */
 export function NetworkBadge() {
-  const { label, realFunds, title } = networkBadge(MIDEN_NETWORK, CONFIG_ERRORS.length > 0);
+  const { nodeIsMainnet } = useMultisig();
+  const { label, realFunds, title } = networkBadge(MIDEN_NETWORK, { networkSettingInvalid: MIDEN_NETWORK_INVALID, nodeIsMainnet });
   return (
     <span
       data-testid="network-badge"

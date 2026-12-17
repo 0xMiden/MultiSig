@@ -55,10 +55,31 @@ describe('restorableFormFields (the create-account form saved in the browser)', 
 
 describe('a deployment without a valid network setting', () => {
   it('says so instead of naming a network or claiming the funds have no value', () => {
-    expect(networkBadge('custom', true)).toEqual({
+    expect(networkBadge('custom', { networkSettingInvalid: true })).toEqual({
       label: 'NETWORK NOT CONFIGURED',
       realFunds: false,
       title: 'This deployment has no valid network setting. Do not send funds.',
     });
+  });
+});
+
+describe('a build whose label and node disagree', () => {
+  it('shows MAINNET with real funds when the node is mainnet, whatever the build was labelled', () => {
+    for (const label of ['testnet', 'devnet', 'local', 'custom'] as const) {
+      expect(networkBadge(label, { nodeIsMainnet: true })).toEqual({
+        label: 'MAINNET',
+        realFunds: true,
+        title: 'This app is connected to Miden mainnet, although this deployment is set up for another network. Funds are real.',
+      });
+    }
+  });
+
+  it('wins over a missing network setting too', () => {
+    expect(networkBadge('custom', { networkSettingInvalid: true, nodeIsMainnet: true }).label).toBe('MAINNET');
+  });
+
+  it('changes nothing for a mainnet build, or while the node has not answered', () => {
+    expect(networkBadge('mainnet', { nodeIsMainnet: true })).toEqual(networkBadge('mainnet'));
+    expect(networkBadge('testnet', { nodeIsMainnet: false })).toEqual(networkBadge('testnet'));
   });
 });
