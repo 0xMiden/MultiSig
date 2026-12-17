@@ -1,6 +1,6 @@
 import { rbac_role_members } from '@/lib/usdcxAdminWasm/usdcx_admin_notes';
 import { initAdminWasm } from '@/lib/admin/noteBuilders';
-import { recipeTarget, type AdminRecipe } from '@/lib/admin/recipe';
+import { decodeRecipeLabel, recipeTarget, type AdminRecipe } from '@/lib/admin/recipe';
 import { roleLabel, type AdminTargetProfile } from '@/lib/admin/target';
 
 /**
@@ -211,4 +211,19 @@ export async function runGuardrails(
     decideAdminChurnInFlight(recipe, inflightRecipes),
     decideSetRoleAdmin(recipe, target),
   ]);
+}
+
+/**
+ * The recipes of the open admin proposals a new one is weighed against. Finished proposals, ones
+ * this browser discarded and labels that do not decode are left out: a discarded proposal that
+ * still counted would keep blocking its replacement.
+ */
+export function inflightAdminRecipes(
+  proposals: ReadonlyArray<{ id: string; status: string; metadata: { proposalType: string; rawProposalType?: string } }>,
+  dismissed: ReadonlySet<string>,
+): AdminRecipe[] {
+  return proposals
+    .filter((p) => p.metadata.proposalType === 'custom' && p.status !== 'finalized' && !dismissed.has(p.id))
+    .map((p) => (p.metadata.rawProposalType ? decodeRecipeLabel(p.metadata.rawProposalType) : null))
+    .filter((r): r is AdminRecipe => r !== null);
 }

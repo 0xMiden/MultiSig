@@ -31,6 +31,7 @@ import { normalizeCommitment } from "@/lib/helpers";
 import { buildAdminTransactionRequest, createAdminProposalWith, deriveAdminCommitment } from "@/lib/admin/adminRequest";
 import { labelBindingDue, verifyAdminLabel, type LabelBindingState } from "@/lib/admin/labelBinding";
 import { executeCustomProposal } from "@/lib/admin/adminExecute";
+import { markExecutedCustomProposals } from "@/lib/admin/consumption";
 import { buildDirectAdminTransactionRequest, submitDirectAdminAction } from "@/lib/admin/directAction";
 import { useOnChainHistory, type OnChainHistory } from "@/hooks/useOnChainHistory";
 import { buildAdminNoteBytes } from "@/lib/admin/noteBuilders";
@@ -41,9 +42,7 @@ import {
   recordExecuted,
   recordDiscarded,
   historyEntries,
-  statsFromEntries,
   type ProposalHistoryEntry,
-  type HistoryStats,
 } from "@/lib/proposalHistory";
 import { formatError, classifyWalletError, describeExecutionError, UserFacingError } from "@/lib/errors";
 import {
@@ -119,8 +118,10 @@ import { useMidenWallet } from "@/hooks/useMidenWallet";
 import { MidenWalletAdapter } from "@miden-sdk/miden-wallet-adapter-miden";
 import { diagnosticError, diagnosticLog, logReceiveFunding } from '@/lib/midenDiagnostics';
 import {
+  cancelDecision,
   clearExecutionPushed,
   executionWasPushed,
+  markExecutionPushed,
   findLockedCandidate,
   isPendingCandidateError,
   msUntilUnlockable,
@@ -311,7 +312,6 @@ export interface MultisigContextValue {
    */
   proposalHistory: ProposalHistoryEntry[];
   /** Totals derived from `proposalHistory` for the Transaction-tab summary cards. */
-  proposalStats: HistoryStats;
   unlockAccount: () => Promise<void>;
   handleCreateP2idProposal: (
     recipientId: string,
@@ -1013,6 +1013,8 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
               ? "this deployment is connected to Miden mainnet, where browser-held keys are not allowed"
               : "the Miden node could not be asked which network this is");
           }
+          // A retry that reaches the node after an earlier refusal offers local keys again.
+          setLocalKeysAvailable(true);
           setSigner(await loadOrCreateSigner({ load: loadSignerKeys, create: initSigner, save: saveSignerKeys }));
         } catch (keyError) {
           keyProblem = formatError(keyError, "Local keys unavailable");
@@ -1931,11 +1933,27 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         // Best-effort: if this proposal pushed a canonicalization candidate that will never land
         // (e.g. an execute that failed client-side), release the account lock. Harmless and
         // idempotent when there is no such candidate.
+        // A discard is recorded in this browser only. It must not hide a proposal whose
+        // transaction landed, or that Guardian may still land (cancelDecision).
         if (proposal) {
-          try {
-            await releasePendingCandidate(ms, { nonce: proposal.nonce, proposalId }, { pollIntervalMs: 2_000, timeoutMs: 16_000 });
-          } catch {
-            // Not a candidate, or already resolved — proceed to hide it locally regardless.
+          const decision = cancelDecision(
+            await releasePendingCandidate(ms, { nonce: proposal.nonce, proposalId }, { pollIntervalMs: 2_000, timeoutMs: 16_000 })
+              .then((outcome) => ({ outcome }), (error: unknown) => ({ error })),
+          );
+          if (decision.kind !== "discard") {
+            if (decision.kind === "executed") {
+              setProposalHistory(historyEntries(recordExecuted(ms.accountId, proposalId)));
+              toast.info(decision.message);
+            } else {
+              toast.error(decision.message);
+            }
+            try {
+              setProposals(await ms.syncProposals());
+            } catch {
+              /* keep the current list if the refresh fails */
+            }
+            await refreshAccount(ms);
+            return;
           }
         }
         setDismissedProposalIds((prev) => {
@@ -2361,7 +2379,9 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         // `executeCustomProposal`.
         if (fresh.metadata.proposalType === "custom") {
           if (!midenClient) throw new Error("The Miden client is not ready to execute this proposal.");
-          await executeCustomProposal(ms, midenClient, fresh);
+          // The push happens inside, well before the prover: mark it there, so a failure in
+          // between still releases Guardian's lock below.
+          await executeCustomProposal(ms, midenClient, fresh, () => markExecutionPushed(ms.accountId));
         } else {
           await multisig.executeProposal(proposalId);
         }
@@ -2548,7 +2568,13 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
     );
   }, [disconnectMidenWalletRaw]);
 
-  const proposalStats = useMemo<HistoryStats>(() => statsFromEntries(proposalHistory), [proposalHistory]);
+  // What consumers see: Guardian never finalizes a custom proposal, so the ones recorded as
+  // executed are marked finalized here (markExecutedCustomProposals). Handlers keep reading
+  // Guardian's own list.
+  const shownProposals = useMemo(
+    () => markExecutedCustomProposals(proposals, proposalHistory) as Proposal[],
+    [proposals, proposalHistory],
+  );
 
   const value = useMemo(
     (): MultisigContextValue => ({
@@ -2570,7 +2596,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       guardianState,
 
       detectedConfig,
-      proposals,
+      proposals: shownProposals,
       consumableNotes,
 
       walletSource,
@@ -2620,7 +2646,6 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       dismissedProposalIds,
       labelBindings,
       proposalHistory,
-      proposalStats,
       unlockAccount,
       handleCreateP2idProposal,
       handleCreateAdminProposal,
@@ -2688,7 +2713,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       guardianPublicKey,
       guardianState,
       detectedConfig,
-      proposals,
+      shownProposals,
       consumableNotes,
       walletSource,
       activeCommitment,
@@ -2729,7 +2754,6 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       dismissedProposalIds,
       labelBindings,
       proposalHistory,
-      proposalStats,
       unlockAccount,
       handleCreateP2idProposal,
       handleCreateAdminProposal,

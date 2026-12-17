@@ -6,9 +6,10 @@ import {
   decideAdminChurnInFlight,
   decideSetRoleAdmin,
   decideRoleMembership,
+  inflightAdminRecipes,
   type GuardrailResult,
 } from '@/lib/admin/guardrails';
-import type { AdminRecipe } from '@/lib/admin/recipe';
+import { encodeRecipeLabel, type AdminRecipe } from '@/lib/admin/recipe';
 import { AGGLAYER_PROFILE, USDCX_PROFILE } from '@/lib/admin/target';
 
 // Per ruling R-pre1: unit-test only the PURE `decide*` functions with injected data.
@@ -261,5 +262,26 @@ describe('decideRoleMembership', () => {
     const r = recipe({ action: 'rbac_grant', actionArgs: { action: 'rbac_grant', role: 'DOM_PAUSER', accountId: '0xBBB' } });
     expectLevel(decideRoleMembership([OTHER], r, USDCX_PROFILE), 'warn');
     expectLevel(decideRoleMembership([OTHER], recipe({ action: 'pause', actionArgs: { action: 'pause' } }), USDCX_PROFILE), 'ok');
+  });
+});
+
+describe('inflightAdminRecipes (the open admin proposals the guardrails weigh a new one against)', () => {
+  const recipe: AdminRecipe = {
+    recipeVersion: 1, action: 'pause', senderAccountId: '0xms', faucetId: '0xfff', feeFaucetId: '0xfee',
+    networkId: 'testnet', actionArgs: { action: 'pause' }, saltHex: '0x' + '1'.repeat(64), boundBlockNum: 1,
+  };
+  const p = (id: string, status: string, proposalType = 'custom') =>
+    ({ id, status, metadata: { proposalType, rawProposalType: encodeRecipeLabel(recipe) } });
+
+  it('counts open admin proposals', () => {
+    expect(inflightAdminRecipes([p('0xa', 'pending'), p('0xb', 'ready')], new Set())).toEqual([recipe, recipe]);
+  });
+
+  it('leaves out finished proposals, other types, unreadable labels and ones this browser discarded', () => {
+    const list = [
+      p('0xa', 'finalized'), p('0xb', 'pending', 'p2id'), p('0xc', 'pending'),
+      { id: '0xd', status: 'pending', metadata: { proposalType: 'custom', rawProposalType: 'nonsense' } },
+    ];
+    expect(inflightAdminRecipes(list, new Set(['0xc']))).toEqual([]);
   });
 });

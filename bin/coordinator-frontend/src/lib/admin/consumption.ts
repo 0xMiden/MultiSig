@@ -170,3 +170,37 @@ export async function getNetworkNoteConsumption(
       return { state: 'awaiting_consumption', detail };
   }
 }
+
+const sameId = (a: string, b: string) => a.replace(/^0x/i, '').toLowerCase() === b.replace(/^0x/i, '').toLowerCase();
+
+/**
+ * Guardian never canonicalizes a custom proposal: after it executes, Guardian still lists it as
+ * `ready` while the account nonce has moved past it. This marks the custom proposals this browser
+ * recorded as executed (its own executions, and ones it saw on chain) as `finalized`, so they read
+ * as executed everywhere instead of "outdated": their note is then watched at the faucet, and they
+ * stop counting as pending. Returns `proposals` itself when nothing changes.
+ */
+export function markExecutedCustomProposals<P extends Pick<Proposal, 'id' | 'status' | 'metadata'>>(
+  proposals: readonly P[],
+  history: ReadonlyArray<{ id: string; status: string }>,
+): readonly P[] {
+  const executed = history.filter((entry) => entry.status === 'executed');
+  if (executed.length === 0) return proposals;
+  let changed = false;
+  const shown = proposals.map((proposal) => {
+    if (proposal.metadata.proposalType !== 'custom' || proposal.status === 'finalized') return proposal;
+    if (!executed.some((entry) => sameId(entry.id, proposal.id))) return proposal;
+    changed = true;
+    return { ...proposal, status: 'finalized' as const };
+  });
+  return changed ? shown : proposals;
+}
+
+/**
+ * Whether "Retry" (execute again) is offered. Only for a fully signed proposal that has not
+ * executed: once it executed, its note is with the faucet, and executing the proposal again can
+ * only fail, whatever became of the note.
+ */
+export function canRetryExecution(state: ConsumptionState): boolean {
+  return state === 'threshold_reached';
+}

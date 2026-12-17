@@ -21,6 +21,7 @@ export function AdminFundingCard() {
     detectedConfig,
     consumableNotes,
     proposals,
+    dismissedProposalIds,
     creatingProposal,
     handleCreateProcedureThresholdProposal,
   } = useMultisig();
@@ -44,6 +45,8 @@ export function AdminFundingCard() {
   const singleSignerPending = proposals.some(
     (p) =>
       p.status !== 'finalized' &&
+      // One this browser discarded will never execute here: it must not block asking again.
+      !dismissedProposalIds.has(p.id) &&
       p.metadata.proposalType === 'update_procedure_threshold' &&
       p.metadata.targetProcedure === 'receive_asset' &&
       p.metadata.targetThreshold === 1,

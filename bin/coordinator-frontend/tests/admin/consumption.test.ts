@@ -4,7 +4,7 @@ import { Note } from '@miden-sdk/miden-sdk';
 import type { Proposal } from '@openzeppelin/miden-multisig-client';
 import { initSync } from '@/lib/usdcxAdminWasm/usdcx_admin_notes';
 import { __setInitializedForTests, buildAdminNoteBytes } from '@/lib/admin/noteBuilders';
-import { deriveStateFromProposal, resolveAdminNoteId } from '@/lib/admin/consumption';
+import { canRetryExecution, deriveStateFromProposal, markExecutedCustomProposals, resolveAdminNoteId } from '@/lib/admin/consumption';
 import type { AdminRecipe } from '@/lib/admin/recipe';
 
 // Wraps the real `buildAdminNoteBytes` in a `vi.fn` (delegating to the actual implementation, so
@@ -176,5 +176,52 @@ describe('resolveAdminNoteId', () => {
     expect(buildAdminNoteBytes).toHaveBeenCalledWith(r);
     // And the id it returns is in fact derived from that call's result.
     expect(id).toBe(Note.deserialize(vi.mocked(buildAdminNoteBytes).mock.results[0].value).id().toString());
+  });
+});
+
+// Guardian never canonicalizes a custom proposal: after it executes, Guardian still lists it as
+// `ready`, and the account nonce has moved past it. Without this browser's record of the
+// execution it would read as "outdated", and nothing would watch its note at the faucet.
+describe('markExecutedCustomProposals', () => {
+  const custom = (id: string, status = 'ready') =>
+    ({ id, nonce: 6, status, signatures: [], metadata: { proposalType: 'custom', rawProposalType: 'usdcx_v1_x' } }) as unknown as Proposal;
+  const entry = (id: string, status: string) => ({ id, status }) as never;
+
+  it('marks a custom proposal this account is recorded to have executed as finalized', () => {
+    const [shown] = markExecutedCustomProposals([custom('0xa')], [entry('0xa', 'executed')]);
+    expect(shown.status).toBe('finalized');
+    expect(deriveStateFromProposal(shown, undefined, 9n)).toBe('executed');
+  });
+
+  it('leaves it as Guardian lists it when no execution is recorded, or it was only discarded', () => {
+    const list = [custom('0xa'), custom('0xb')];
+    const shown = markExecutedCustomProposals(list, [entry('0xb', 'discarded'), entry('0xc', 'executed')]);
+    expect(shown.map((p) => p.status)).toEqual(['ready', 'ready']);
+    expect(deriveStateFromProposal(shown[0], undefined, 9n)).toBe('outdated');
+  });
+
+  it('never touches built-in proposals, which Guardian finalizes itself', () => {
+    const p2id = { ...custom('0xa'), metadata: { proposalType: 'p2id' } } as unknown as Proposal;
+    expect(markExecutedCustomProposals([p2id], [entry('0xa', 'executed')])[0]).toBe(p2id);
+  });
+
+  it('returns the same array when nothing changes, so lists do not re-render', () => {
+    const list = [custom('0xa')];
+    expect(markExecutedCustomProposals(list, [])).toBe(list);
+  });
+
+  it('compares ids whatever their hex spelling', () => {
+    expect(markExecutedCustomProposals([custom('0xAB')], [entry('ab', 'executed')])[0].status).toBe('finalized');
+  });
+});
+
+describe('canRetryExecution', () => {
+  it('offers Retry only for a fully signed proposal that has not executed', () => {
+    expect(canRetryExecution('threshold_reached')).toBe(true);
+  });
+  it('never once the proposal executed: its note is then with the faucet, and executing again can only fail', () => {
+    for (const state of ['executed', 'awaiting_consumption', 'applied', 'failed', 'outdated', 'collecting', 'created'] as const) {
+      expect(canRetryExecution(state), state).toBe(false);
+    }
   });
 });
