@@ -1,3 +1,4 @@
+import type { ProposalHistoryEntry } from '@/lib/proposalHistory';
 import type { OnChainNote, OnChainTx } from './decode';
 
 /**
@@ -106,6 +107,36 @@ export function pendingProposalsExecutedOnChain(
     for (const m of matches) {
       if (m.status !== 'pending' || seen.has(m.proposalId)) continue;
       seen.add(m.proposalId);
+      result.push(m);
+    }
+  }
+  return result;
+}
+
+/**
+ * What of the local proposal history decides which on-chain notes can be tied to a proposal: the
+ * proposals and their recipe labels (a label rebuilds the admin note, hence its id). A proposal's
+ * status, signatures and timestamps are left out on purpose -- marking a proposal executed because
+ * the history found it on chain must not look like new input and fetch the history again.
+ */
+export function historySyncKey(entries: readonly Pick<ProposalHistoryEntry, 'id' | 'rawProposalType'>[]): string {
+  return JSON.stringify(entries.map((e) => [e.id, e.rawProposalType ?? '']));
+}
+
+/**
+ * Of the proposals already matched to on-chain transactions, those the local history still
+ * records as `pending` -- judged by the history's current entries, not by the status the match
+ * captured when the transactions were fetched. Each proposal once, with its first match.
+ */
+export function matchesStillPending(
+  txs: readonly { proposals: readonly ProposalMatch[] }[],
+  entries: readonly Pick<ProposalHistoryEntry, 'id' | 'status'>[],
+): ProposalMatch[] {
+  const pending = new Set(entries.filter((e) => e.status === 'pending').map((e) => e.id));
+  const result: ProposalMatch[] = [];
+  for (const tx of txs) {
+    for (const m of tx.proposals) {
+      if (!pending.delete(m.proposalId)) continue;
       result.push(m);
     }
   }

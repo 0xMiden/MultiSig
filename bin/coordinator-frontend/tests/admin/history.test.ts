@@ -13,11 +13,15 @@ import {
   noteContract,
   noteRoleLabel,
   NOTE_ROLE_LABEL,
+  historySyncKey,
   matchProposals,
+  matchesStillPending,
   pendingProposalsExecutedOnChain,
   sortNewestFirst,
   type KnownProposal,
+  type ProposalMatch,
 } from '@/lib/history/annotate';
+import type { ProposalHistoryEntry } from '@/lib/proposalHistory';
 import { codec, parseGrpcWebFrames } from '@/lib/history/nodeRpc';
 import { miden } from '@/lib/history/proto/miden_node';
 
@@ -153,6 +157,62 @@ describe('matchProposals / pendingProposalsExecutedOnChain', () => {
   });
 });
 
+describe('history sync key and live proposal status', () => {
+  const entry = (over: Partial<ProposalHistoryEntry>): ProposalHistoryEntry => ({
+    id: 'p1',
+    proposalType: 'custom',
+    rawProposalType: 'usdcx_v1_abc',
+    description: 'Pause',
+    requiredSignatures: 2,
+    signatureCount: 1,
+    status: 'pending',
+    createdAt: 1,
+    updatedAt: 1,
+    ...over,
+  });
+  const match = (proposalId: string, over: Partial<ProposalMatch> = {}): ProposalMatch => ({
+    proposalId,
+    description: 'd',
+    status: 'pending',
+    noteIdHex: `0xnote-${proposalId}`,
+    txIdHex: `0xtx-${proposalId}`,
+    blockNum: 7,
+    ...over,
+  });
+
+  it('does not change when a proposal is marked executed, signed or re-described', () => {
+    const before = historySyncKey([entry({}), entry({ id: 'p2', rawProposalType: 'agg_v1_x' })]);
+    const after = historySyncKey([
+      entry({ status: 'executed', txId: '0xtx', updatedAt: 99, signatureCount: 2 }),
+      entry({ id: 'p2', rawProposalType: 'agg_v1_x', status: 'discarded', description: 'other' }),
+    ]);
+    expect(after).toBe(before);
+  });
+
+  it('changes when a proposal appears, disappears or carries a different recipe label', () => {
+    const base = historySyncKey([entry({})]);
+    expect(historySyncKey([entry({}), entry({ id: 'p2' })])).not.toBe(base);
+    expect(historySyncKey([])).not.toBe(base);
+    expect(historySyncKey([entry({ rawProposalType: 'usdcx_v1_other' })])).not.toBe(base);
+  });
+
+  it('reports only on-chain proposals the history still records as pending, each once', () => {
+    const txs = [{ proposals: [match('p1'), match('p2')] }, { proposals: [match('p1', { txIdHex: '0xlater' }), match('p3')] }];
+    const entries = [entry({ id: 'p1' }), entry({ id: 'p2', status: 'executed' }), entry({ id: 'p3', status: 'discarded' })];
+    expect(matchesStillPending(txs, entries).map((m) => [m.proposalId, m.txIdHex])).toEqual([['p1', '0xtx-p1']]);
+  });
+
+  it('stops reporting a proposal as soon as the history records it executed, without a refetch', () => {
+    // The matches were captured when p1 was still pending (their own `status` says so); the live
+    // history entry is what decides.
+    const txs = [{ proposals: [match('p1', { status: 'pending' })] }];
+    expect(matchesStillPending(txs, [entry({ id: 'p1', status: 'pending' })])).toHaveLength(1);
+    expect(matchesStillPending(txs, [entry({ id: 'p1', status: 'executed' })])).toEqual([]);
+    // A proposal this browser no longer has an entry for is not reported either.
+    expect(matchesStillPending(txs, [])).toEqual([]);
+  });
+});
+
 describe('parseGrpcWebFrames', () => {
   const frame = (flag: number, payload: Uint8Array) => {
     const f = new Uint8Array(5 + payload.length);
@@ -176,6 +236,22 @@ describe('parseGrpcWebFrames', () => {
     const msgs = parseGrpcWebFrames(body);
     expect(msgs).toHaveLength(1);
     expect(Array.from(msgs[0])).toEqual([1, 2, 3]);
+  });
+
+  it('rejects a body cut off inside a frame header', () => {
+    const body = concat(frame(0, new Uint8Array([1, 2, 3])), new Uint8Array([0x80, 0, 0]));
+    expect(() => parseGrpcWebFrames(body)).toThrow(/truncated/i);
+  });
+
+  it('rejects a body cut off inside a frame payload instead of returning the partial message', () => {
+    const whole = frame(0, new Uint8Array([1, 2, 3, 4, 5, 6]));
+    expect(() => parseGrpcWebFrames(whole.subarray(0, whole.length - 2))).toThrow(/truncated/i);
+  });
+
+  it('rejects a response whose error trailer was cut off, rather than reading it as success', () => {
+    const trailer = frame(0x80, new TextEncoder().encode('grpc-status: 3\r\ngrpc-message: nope\r\n'));
+    const body = concat(frame(0, new Uint8Array([1])), trailer.subarray(0, trailer.length - 4));
+    expect(() => parseGrpcWebFrames(body)).toThrow(/truncated/i);
   });
 
   it('throws with the node message on a non-OK trailer', () => {
