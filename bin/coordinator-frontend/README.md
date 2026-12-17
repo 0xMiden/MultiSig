@@ -56,15 +56,16 @@ NEXT_PUBLIC_MIDEN_REGISTRATION_CODE=guardian
 A transaction stays valid for a short time after it is built (about 54 seconds
 on mainnet), and executing, proving and submitting must fit inside it. Proving
 runs single-threaded in the browser. Measured on SDK 0.19.2 with a production
-build, a 1-of-1 multisig receiving one note, on a 12-core laptop, one run each:
+build, a multisig receiving one note, on a 12-core laptop, one run each:
 
-| Signer key | Proving | Result |
-|---|---|---|
-| ECDSA (Ledger; local keys by default) | about 19 s | executed |
-| Falcon | about 61 s | "the transaction expired before it could be submitted" |
+| Multisig | Signer keys | Proving | Result |
+|---|---|---|---|
+| 1-of-1 | ECDSA (Ledger; local keys by default) | about 19 s | executed |
+| 2-of-3 | ECDSA | about 20 s | executed |
+| 1-of-1 | Falcon | about 61 s | "the transaction expired before it could be submitted" |
 
 So an ECDSA multisig can prove in the browser, with less margin on slower
-machines and with more signers. A Falcon multisig needs
+machines. A Falcon multisig needs
 `NEXT_PUBLIC_MIDEN_PROVER_URL`. A remote prover sees the full transaction
 witness, including private note contents.
 
