@@ -30,7 +30,12 @@ export function signerAlternatives({ para, localKeys }: { para: boolean; localKe
   return names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}`;
 }
 
-/** Genesis commitment of Miden mainnet, as the node's Status reports it. */
+/**
+ * Genesis commitment of Miden mainnet, as the node's Status reports it. A
+ * second layer only: `localKeysEnabled` already refuses a build labelled
+ * mainnet. If mainnet is ever re-launched with a new genesis, this check stops
+ * catching a mislabelled build until the value is updated.
+ */
 export const MAINNET_GENESIS = '0x059cbb0195177b6e39f64f489912ef503cd8d3dffdf1a38b31f3cb504d1ebcef';
 
 /**
