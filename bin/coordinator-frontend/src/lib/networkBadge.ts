@@ -24,13 +24,22 @@ const NAMES: Record<MidenNetwork, string> = {
 };
 
 /** What the header shows so a user always knows which network this deployment is on. */
-export function networkBadge(network: MidenNetwork): NetworkBadgeInfo {
+export function networkBadge(network: MidenNetwork, misconfigured = false): NetworkBadgeInfo {
+  // An invalid NEXT_PUBLIC_MIDEN_NETWORK falls back to "custom": name the
+  // problem rather than a network.
+  if (misconfigured) {
+    return {
+      label: 'NETWORK NOT CONFIGURED',
+      realFunds: false,
+      title: 'This deployment has no valid network setting. Do not send funds.',
+    };
+  }
   const realFunds = network === 'mainnet';
-  return {
-    label: LABELS[network],
-    realFunds,
-    title: `This app is connected to ${NAMES[network]}. Funds ${realFunds ? 'are real' : 'have no value'}.`,
-  };
+  // A custom network may be mainnet behind another URL, so nothing is claimed about its funds.
+  const funds = network === 'custom'
+    ? 'Check which network it is before sending funds'
+    : `Funds ${realFunds ? 'are real' : 'have no value'}`;
+  return { label: LABELS[network], realFunds, title: `This app is connected to ${NAMES[network]}. ${funds}.` };
 }
 
 const DISPLAY_NAMES: Record<MidenNetwork, string> = {
@@ -48,8 +57,8 @@ export function networkName(network: MidenNetwork): string {
 
 /**
  * The fields of a create-account form saved in the browser that may be
- * restored. The network is left out: it is this deployment's, and a saved
- * form may carry an older label or the empty one a loaded account writes.
+ * restored. The form no longer has a network field (the label comes from the
+ * deployment's setting), but forms saved by earlier versions still carry one.
  */
 export function restorableFormFields(saved: Record<string, unknown>): [string, unknown][] {
   return Object.entries(saved).filter(([key]) => key !== 'network');

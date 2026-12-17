@@ -1,9 +1,9 @@
-import { MIDEN_NETWORK } from '@/config/psm';
+import { CONFIG_ERRORS, MIDEN_NETWORK } from '@/config/psm';
 import { networkBadge } from '@/lib/networkBadge';
 
 /** The network this deployment is on, always visible in the header. */
 export function NetworkBadge() {
-  const { label, realFunds, title } = networkBadge(MIDEN_NETWORK);
+  const { label, realFunds, title } = networkBadge(MIDEN_NETWORK, CONFIG_ERRORS.length > 0);
   return (
     <span
       data-testid="network-badge"

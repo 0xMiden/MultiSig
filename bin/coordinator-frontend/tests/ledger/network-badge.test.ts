@@ -37,7 +37,8 @@ describe('hover titles', () => {
   it('say for every network whether the funds are real', () => {
     expect(networkBadge('devnet').title).toBe('This app is connected to Miden devnet. Funds have no value.');
     expect(networkBadge('local').title).toBe('This app is connected to a local node. Funds have no value.');
-    expect(networkBadge('custom').title).toBe('This app is connected to a custom network. Funds have no value.');
+    // A custom network may be mainnet behind another URL: never claim its funds are worthless.
+    expect(networkBadge('custom').title).toBe('This app is connected to a custom network. Check which network it is before sending funds.');
   });
 });
 
@@ -49,5 +50,15 @@ describe('restorableFormFields (the create-account form saved in the browser)', 
 
   it('also drops the empty network a loaded account leaves behind', () => {
     expect(restorableFormFields({ walletName: 'a', network: '' })).toEqual([['walletName', 'a']]);
+  });
+});
+
+describe('a deployment without a valid network setting', () => {
+  it('says so instead of naming a network or claiming the funds have no value', () => {
+    expect(networkBadge('custom', true)).toEqual({
+      label: 'NETWORK NOT CONFIGURED',
+      realFunds: false,
+      title: 'This deployment has no valid network setting. Do not send funds.',
+    });
   });
 });

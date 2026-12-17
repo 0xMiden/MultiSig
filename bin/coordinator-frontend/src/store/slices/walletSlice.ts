@@ -1,12 +1,9 @@
 import { createSlice, PayloadAction } from '@reduxjs/toolkit';
-import { MIDEN_NETWORK } from '@/config/psm';
-import { networkName } from '@/lib/networkBadge';
 
 export interface WalletFormData {
   walletName: string;
   signatureThreshold: string;
   totalSigners: string;
-  network: string;
   signerAddresses: string[];
   signerPublicKeys: string[];
 }
@@ -23,7 +20,6 @@ const initialState: WalletState = {
     walletName: '',
     signatureThreshold: '',
     totalSigners: '',
-    network: networkName(MIDEN_NETWORK),
     signerAddresses: [''],
     signerPublicKeys: [''],
   },
