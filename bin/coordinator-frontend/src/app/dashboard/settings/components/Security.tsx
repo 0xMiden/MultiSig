@@ -1,5 +1,5 @@
 import React from "react";
-import { LOCAL_KEYS_ENABLED } from "@/config/psm";
+import { LOCAL_KEYS_ENABLED, PARA_ENABLED } from "@/config/psm";
 import { useMultisig } from "@/contexts/MultisigContext";
 import { copyToClipboard } from "@/lib/helpers";
 import { toast } from "sonner";
@@ -41,17 +41,19 @@ const Security = () => {
                 LOCAL KEYS
               </button>
             )}
-            <button
-              onClick={() => {
-                if (paraSession.connected) setWalletSource('para');
-                else openParaModal();
-              }}
-              className={`px-4 py-2 text-[12px] border rounded-sm ${
-                walletSource === 'para' ? 'bg-[#FF5500] text-white border-[#FF5500]' : 'border-gray-200 hover:border-[#FF5500]'
-              }`}
-            >
-              PARA WALLET {paraSession.connected ? '(connected)' : ''}
-            </button>
+            {PARA_ENABLED && (
+              <button
+                onClick={() => {
+                  if (paraSession.connected) setWalletSource('para');
+                  else openParaModal();
+                }}
+                className={`px-4 py-2 text-[12px] border rounded-sm ${
+                  walletSource === 'para' ? 'bg-[#FF5500] text-white border-[#FF5500]' : 'border-gray-200 hover:border-[#FF5500]'
+                }`}
+              >
+                PARA WALLET {paraSession.connected ? '(connected)' : ''}
+              </button>
+            )}
             <button
               onClick={() => {
                 if (midenWalletSession.connected) setWalletSource('miden-wallet');
