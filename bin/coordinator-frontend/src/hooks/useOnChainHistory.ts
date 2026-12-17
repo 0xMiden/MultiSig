@@ -12,9 +12,10 @@ import type { ProposalHistoryEntry } from '@/lib/proposalHistory';
 import { decodeTransactionRecord, type OnChainNote, type OnChainTx } from '@/lib/history/decode';
 import {
   classifyNote,
+  historySyncKey,
   matchProposals,
+  matchesStillPending,
   noteContract,
-  pendingProposalsExecutedOnChain,
   sortNewestFirst,
   type KnownProposal,
   type KnownProposalIndex,
@@ -46,12 +47,22 @@ export interface HistoryTx extends OnChainTx {
 export type OnChainHistoryState =
   | { status: 'idle' }
   | { status: 'loading'; txs: HistoryTx[] }
-  | { status: 'ready'; txs: HistoryTx[]; chainTip: number; fetchedAt: number }
+  | {
+      status: 'ready';
+      txs: HistoryTx[];
+      chainTip: number;
+      fetchedAt: number;
+      /**
+       * Set when the node scan stopped before the chain tip: `txs` holds the account's
+       * transactions up to this block only, and newer ones are missing.
+       */
+      incompleteAfterBlock?: number;
+    }
   | { status: 'error'; message: string; txs: HistoryTx[] };
 
 export interface OnChainHistory {
   state: OnChainHistoryState;
-  /** Pending local proposals whose admin note is on chain -- see `pendingProposalsExecutedOnChain`. */
+  /** Local proposals still recorded `pending` whose admin note is on chain -- see `matchesStillPending`. */
   executedOnChain: ProposalMatch[];
   refresh: () => void;
 }
@@ -128,11 +139,10 @@ export function useOnChainHistory(
   const latest = useRef(0);
 
   // The known-proposal index depends on the WASM being initialized; it is rebuilt inside the
-  // effect once that is guaranteed, keyed on the entries' identity-relevant fields only.
-  const entriesKey = useMemo(
-    () => entries.map((e) => `${e.id}:${e.status}:${e.rawProposalType ?? ''}`).join('|'),
-    [entries],
-  );
+  // effect once that is guaranteed, keyed on the entries' identity-relevant fields only. A
+  // proposal's status is not one of them (see `historySyncKey`): the caller marks the proposals in
+  // `executedOnChain` executed, and that must not abort this run and start the fetch over.
+  const entriesKey = useMemo(() => historySyncKey(entries), [entries]);
 
   useEffect(() => {
     if (!accountIdHex) {
@@ -146,7 +156,7 @@ export function useOnChainHistory(
     (async () => {
       try {
         await initAdminWasm();
-        const { chainTip, records } = await fetchAccountTransactions(accountIdHex);
+        const { chainTip, records, complete, scannedToBlock } = await fetchAccountTransactions(accountIdHex);
         if (stale()) return;
 
         const tags = targetTags();
@@ -158,7 +168,13 @@ export function useOnChainHistory(
           notes: tx.outputNotes.map((n) => ({ ...n, role: classifyNote(n, tags), contract: noteContract(n, tags) })),
           proposals: matches.get(tx.txIdHex) ?? [],
         }));
-        setState({ status: 'ready', txs, chainTip, fetchedAt: Date.now() });
+        setState({
+          status: 'ready',
+          txs,
+          chainTip,
+          fetchedAt: Date.now(),
+          ...(complete ? {} : { incompleteAfterBlock: scannedToBlock }),
+        });
 
         // Enrichment, best effort and incremental: block timestamps, admin-note kinds (script
         // roots of committed public notes) and the faucet's verdict on each admin note.
@@ -229,12 +245,12 @@ export function useOnChainHistory(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [accountIdHex, tick, entriesKey]);
 
-  const executedOnChain = useMemo(() => {
-    if (!('txs' in state) || state.txs.length === 0) return [];
-    const known = new Map<string, KnownProposal>();
-    for (const tx of state.txs) for (const m of tx.proposals) known.set(m.noteIdHex, m);
-    return pendingProposalsExecutedOnChain(state.txs, known);
-  }, [state]);
+  // Judged against the live `entries`, not the statuses captured at fetch time, so a proposal
+  // drops out of this list as soon as it is recorded executed -- no refetch needed.
+  const executedOnChain = useMemo(
+    () => ('txs' in state ? matchesStillPending(state.txs, entries) : []),
+    [state, entries],
+  );
 
   return { state, executedOnChain, refresh };
 }

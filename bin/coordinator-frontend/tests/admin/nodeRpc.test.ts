@@ -1,0 +1,91 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { fetchAccountTransactions, MAX_SYNC_PAGES } from '@/lib/history/nodeRpc';
+import { miden } from '@/lib/history/proto/miden_node';
+
+const ACCOUNT = '0x93a6e276fa374b417db5b93f716e0d';
+const { StatusResponse, SyncTransactionsRequest, SyncTransactionsResponse } = miden.node.v1;
+
+function frame(flag: number, payload: Uint8Array): Uint8Array {
+  const f = new Uint8Array(5 + payload.length);
+  f[0] = flag;
+  new DataView(f.buffer).setUint32(1, payload.length);
+  f.set(payload, 5);
+  return f;
+}
+
+function grpcResponse(message: Uint8Array): Response {
+  const trailer = frame(0x80, new TextEncoder().encode('grpc-status: 0\r\n'));
+  const body = new Uint8Array(5 + message.length + trailer.length);
+  body.set(frame(0, message), 0);
+  body.set(trailer, 5 + message.length);
+  return new Response(body, { status: 200, headers: { 'content-type': 'application/grpc-web+proto' } });
+}
+
+interface Call {
+  method: string;
+  headers: Record<string, string>;
+  blockFrom?: number;
+  blockTo?: number;
+}
+
+/**
+ * A stand-in node: `Status` reports `version` and `tip`; `SyncTransactions` answers each request
+ * through `page`, which says how far that page reached.
+ */
+function stubNode(opts: { version?: string; tip: number; page: (blockFrom: number, blockTo: number) => number }) {
+  const calls: Call[] = [];
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    const method = String(url).split('/').pop()!;
+    const headers = init.headers as Record<string, string>;
+    if (method === 'Status') {
+      calls.push({ method, headers });
+      return grpcResponse(StatusResponse.encode(StatusResponse.fromObject({ version: opts.version ?? '0.18.4', chainTip: opts.tip })).finish());
+    }
+    const request = SyncTransactionsRequest.decode((init.body as Uint8Array).subarray(5));
+    const blockFrom = Number(request.blockRange?.blockFrom);
+    const blockTo = Number(request.blockRange?.blockTo);
+    calls.push({ method, headers, blockFrom, blockTo });
+    const blockNum = opts.page(blockFrom, blockTo);
+    return grpcResponse(
+      SyncTransactionsResponse.encode(
+        SyncTransactionsResponse.fromObject({ paginationInfo: { chainTip: opts.tip, blockNum }, transactions: [{ blockNum }] }),
+      ).finish(),
+    );
+  });
+  return calls;
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe('fetchAccountTransactions pagination', () => {
+  it('follows the pages to the chain tip and says the history is complete', async () => {
+    const calls = stubNode({ tip: 100, page: (from) => Math.min(from + 49, 100) });
+    const result = await fetchAccountTransactions(ACCOUNT);
+    const pages = calls.filter((c) => c.method === 'SyncTransactions');
+    expect(pages.map((c) => [c.blockFrom, c.blockTo])).toEqual([[0, 100], [50, 100], [100, 100]]);
+    expect(result.records.map((r) => r.blockNum)).toEqual([49, 99, 100]);
+    expect(result.chainTip).toBe(100);
+    expect(result.complete).toBe(true);
+    expect(result.scannedToBlock).toBe(100);
+  });
+
+  it('says so when it stops at the page limit before the chain tip', async () => {
+    // One block per page: the page limit is reached long before block 1,000,000.
+    const calls = stubNode({ tip: 1_000_000, page: (from) => from });
+    const result = await fetchAccountTransactions(ACCOUNT);
+    expect(calls.filter((c) => c.method === 'SyncTransactions')).toHaveLength(MAX_SYNC_PAGES);
+    expect(result.records).toHaveLength(MAX_SYNC_PAGES);
+    expect(result.complete).toBe(false);
+    expect(result.scannedToBlock).toBe(MAX_SYNC_PAGES - 1);
+    expect(result.chainTip).toBe(1_000_000);
+  });
+
+  it('reports an incomplete scan, not an endless one, when the node makes no progress', async () => {
+    const calls = stubNode({ tip: 500, page: () => 10 });
+    const result = await fetchAccountTransactions(ACCOUNT, 20);
+    expect(calls.filter((c) => c.method === 'SyncTransactions')).toHaveLength(1);
+    expect(result.complete).toBe(false);
+  });
+});

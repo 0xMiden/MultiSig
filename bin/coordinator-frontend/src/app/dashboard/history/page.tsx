@@ -215,6 +215,13 @@ export default function HistoryPage() {
         </div>
       )}
 
+      {state.status === 'ready' && state.incompleteAfterBlock !== undefined && (
+        <div role="alert" className="rounded-[10px] border border-amber-200 bg-amber-50 p-4 text-[13px] text-amber-800">
+          This list is incomplete: the node was read up to block {state.incompleteAfterBlock} of {state.chainTip}, and
+          transactions after that block are not shown.
+        </div>
+      )}
+
       {multisig && state.status === 'loading' && txs.length === 0 && (
         <div className="flex items-center justify-center py-12">
           <div className="flex flex-col items-center gap-3">
@@ -224,7 +231,7 @@ export default function HistoryPage() {
         </div>
       )}
 
-      {multisig && state.status === 'ready' && txs.length === 0 && (
+      {multisig && state.status === 'ready' && txs.length === 0 && state.incompleteAfterBlock === undefined && (
         <div className="rounded-[10px] border border-[rgba(0,0,0,0.08)] p-4 md:p-5 bg-white text-[13px] text-[rgba(0,0,0,0.6)]">
           The node has no transactions for this account yet.
         </div>

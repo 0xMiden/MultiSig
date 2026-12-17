@@ -38,15 +38,22 @@ export const codec = {
     SyncTransactionsResponse.decode(bytes),
 };
 
-/** Splits a gRPC-web body into its message frames, throwing on a non-OK trailer status. */
+/**
+ * Splits a gRPC-web body into its message frames, throwing on a non-OK trailer status and on a
+ * body that ends inside a frame: a cut-off response may be missing messages or the trailer that
+ * carries the node's error, so it is never read as a complete answer.
+ */
 export function parseGrpcWebFrames(body: Uint8Array): Uint8Array[] {
   const messages: Uint8Array[] = [];
   let off = 0;
-  while (off + 5 <= body.length) {
+  while (off < body.length) {
+    if (body.length - off < 5) throw new Error('node returned a truncated gRPC-web frame header');
     const flag = body[off];
     const len = new DataView(body.buffer, body.byteOffset + off + 1, 4).getUint32(0);
-    const frame = body.subarray(off + 5, off + 5 + len);
-    off += 5 + len;
+    off += 5;
+    if (len > body.length - off) throw new Error('node returned a truncated gRPC-web frame');
+    const frame = body.subarray(off, off + len);
+    off += len;
     if (flag & 0x80) {
       const trailer = new TextDecoder().decode(frame);
       const status = /grpc-status:\s*(\d+)/i.exec(trailer);
@@ -89,12 +96,26 @@ export async function fetchChainTip(): Promise<number> {
 export interface AccountTransactionsPage {
   chainTip: number;
   records: WireTransactionRecord[];
+  /** The last block the scan covered. */
+  scannedToBlock: number;
+  /**
+   * `false` when the scan stopped before the chain tip (see {@link MAX_SYNC_PAGES}): `records`
+   * then holds only the transactions up to `scannedToBlock`, and newer ones are missing.
+   */
+  complete: boolean;
 }
+
+/** How many `SyncTransactions` pages one history fetch follows before it stops and says so. */
+export const MAX_SYNC_PAGES = 64;
 
 /**
  * Every on-chain transaction of `accountIdHex` from `fromBlock` to the chain tip, following the
  * node's pagination (a page covers blocks up to `paginationInfo.blockNum`; the next starts after
  * it). The node rejects a `block_to` beyond its tip, so the tip is read first and reused.
+ *
+ * The scan is bounded: after {@link MAX_SYNC_PAGES} pages, or if the node answers with a page that
+ * does not advance, it returns what it has with `complete: false` rather than passing a partial
+ * history off as the whole one.
  */
 export async function fetchAccountTransactions(accountIdHex: string, fromBlock = 0): Promise<AccountTransactionsPage> {
   const { prefix, suffix } = accountIdPartsFromHex(accountIdHex);
@@ -102,7 +123,8 @@ export async function fetchAccountTransactions(accountIdHex: string, fromBlock =
   let chainTip = await fetchChainTip();
   const records: WireTransactionRecord[] = [];
   let from = fromBlock;
-  for (let guard = 0; guard < 64; guard++) {
+  let scannedToBlock = fromBlock - 1;
+  for (let pages = 0; pages < MAX_SYNC_PAGES && scannedToBlock < chainTip; pages++) {
     const request = codec.encodeSyncTransactionsRequest({
       blockRange: { blockFrom: from, blockTo: chainTip },
       accountIds: [{ v1: { prefix: { value: Long.fromString(prefix, true) }, suffix: { value: Long.fromString(suffix, true) } } }],
@@ -114,8 +136,9 @@ export async function fetchAccountTransactions(accountIdHex: string, fromBlock =
     records.push(...(page.transactions ?? []));
     const reached = Number(page.paginationInfo?.blockNum ?? chainTip);
     chainTip = Number(page.paginationInfo?.chainTip ?? chainTip);
-    if (reached >= chainTip) break;
+    if (reached < from) break; // the node went backwards: stop, incomplete
+    scannedToBlock = reached;
     from = reached + 1;
   }
-  return { chainTip, records };
+  return { chainTip, records, scannedToBlock, complete: scannedToBlock >= chainTip };
 }
