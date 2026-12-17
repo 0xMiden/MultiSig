@@ -1,13 +1,7 @@
 import { AccountId, Word } from '@miden-sdk/miden-sdk';
+import { BECH32_PREFIX } from '@/lib/midenNetwork';
 
 const U64_MAX = (1n << 64n) - 1n;
-
-// Map network ID names to their bech32 HRP (Human-Readable Part) prefixes
-const NETWORK_ID_TO_HRP: Record<string, string> = {
-  devnet: 'mdev',
-  testnet: 'mtst',
-  mainnet: 'mm',
-};
 
 export class ValidationError extends Error {
   constructor(message: string) {
@@ -99,7 +93,11 @@ export function normalizeAccountId(input: string, networkId: string): string {
  * Extracts the HRP from the bech32 string and compares it to the expected HRP for the given network.
  */
 function validateBech32Network(bech32: string, networkId: string): void {
-  const expectedHrp = NETWORK_ID_TO_HRP[networkId];
+  // The app's one map of network -> bech32 prefix, so every network it can be configured for
+  // (including `local` and `custom`) is accepted here too.
+  const expectedHrp = Object.hasOwn(BECH32_PREFIX, networkId)
+    ? BECH32_PREFIX[networkId as keyof typeof BECH32_PREFIX]
+    : undefined;
   if (!expectedHrp) {
     throw new ValidationError(`Unknown network: ${networkId}`);
   }

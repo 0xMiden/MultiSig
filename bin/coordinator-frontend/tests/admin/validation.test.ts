@@ -74,6 +74,38 @@ describe('normalizeAccountId', () => {
     expect(() => normalizeAccountId(devnetBech32, 'testnet')).toThrow(ValidationError);
   });
 
+  // Every network the app can be configured for (`MidenNetwork`), with the prefix the shared
+  // `BECH32_PREFIX` map gives it.
+  it.each([
+    ['devnet', 'mdev'],
+    ['testnet', 'mtst'],
+    ['mainnet', 'mm'],
+    ['local', 'mlcl'],
+    ['custom', 'mcst'],
+  ])('accepts a bech32 account id of the configured network %s (%s...)', (network, prefix) => {
+    const hexId = '0xdeadc17b13b218c14cfa7801d10884';
+    const accountId = AccountId.fromHex(hexId);
+    const bech32 = accountId.toBech32(NetworkId.custom(prefix), AccountInterface.BasicWallet);
+    accountId.free();
+    expect(bech32.startsWith(`${prefix}1`)).toBe(true);
+    expect(normalizeAccountId(bech32, network)).toBe(hexId);
+  });
+
+  it('rejects a local-network address on a custom network, naming both prefixes', () => {
+    const accountId = AccountId.fromHex('0xdeadc17b13b218c14cfa7801d10884');
+    const local = accountId.toBech32(NetworkId.custom('mlcl'), AccountInterface.BasicWallet);
+    accountId.free();
+    expect(() => normalizeAccountId(local, 'custom')).toThrow(/mlcl.*mcst/);
+  });
+
+  it('still rejects a network name the app does not know', () => {
+    const accountId = AccountId.fromHex('0xdeadc17b13b218c14cfa7801d10884');
+    const bech32 = accountId.toBech32(NetworkId.devnet(), AccountInterface.BasicWallet);
+    accountId.free();
+    expect(() => normalizeAccountId(bech32, 'moonnet')).toThrow(/Unknown network: moonnet/);
+    expect(() => normalizeAccountId(bech32, 'toString')).toThrow(/Unknown network/);
+  });
+
   it('handles uppercase bech32 input', () => {
     const hexId = '0xdeadc17b13b218c14cfa7801d10884';
     const accountId = AccountId.fromHex(hexId);
