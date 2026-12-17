@@ -89,3 +89,44 @@ describe('fetchAccountTransactions pagination', () => {
     expect(result.complete).toBe(false);
   });
 });
+
+describe('the accept header nodeRpc sends', () => {
+  const accepts = (calls: Call[], method: string) => calls.filter((c) => c.method === method).map((c) => c.headers.accept);
+
+  it.each(['0.18.4', '0.17.1', '0.19.0-rc.1'])('names the version the node itself reports (%s), not a pinned one', async (version) => {
+    const calls = stubNode({ version, tip: 5, page: () => 5 });
+    await fetchAccountTransactions(ACCOUNT);
+    expect(accepts(calls, 'SyncTransactions')).toEqual([`application/vnd.miden; version=${version}`]);
+  });
+
+  it('asks for Status without a version, as it cannot know one yet', async () => {
+    const calls = stubNode({ tip: 5, page: () => 5 });
+    await fetchAccountTransactions(ACCOUNT);
+    expect(accepts(calls, 'Status')).toEqual([undefined]);
+  });
+
+  it.each(['', 'latest', '0.18.4; genesis=0xabc', '0.18.4\r\nx-evil: 1'])(
+    'sends the bare media type when the node reports no usable version (%j)',
+    async (version) => {
+      const calls = stubNode({ version, tip: 5, page: () => 5 });
+      await fetchAccountTransactions(ACCOUNT);
+      expect(accepts(calls, 'SyncTransactions')).toEqual(['application/vnd.miden']);
+    },
+  );
+
+  it('passes on the reason when the node refuses a request in its response headers', async () => {
+    vi.stubGlobal('fetch', async () =>
+      new Response(new Uint8Array(), {
+        status: 200,
+        headers: {
+          'content-type': 'application/grpc-web+proto',
+          'grpc-status': '3',
+          'grpc-message': 'server%20does%20not%20support%20any%20of%20the%20specified%20application/vnd.miden%20content%20types',
+        },
+      }),
+    );
+    await expect(fetchAccountTransactions(ACCOUNT)).rejects.toThrow(
+      /grpc-status 3: server does not support any of the specified application\/vnd\.miden content types/,
+    );
+  });
+});
