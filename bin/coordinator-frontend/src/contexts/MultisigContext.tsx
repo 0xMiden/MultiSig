@@ -81,6 +81,7 @@ import {
   type StartupState,
 } from "@/lib/clientStartup";
 import { readNodeIdentity } from "@/lib/nodeRegistration";
+import { loadOrCreateSigner, localKeysAllowedOnNode } from "@/lib/signerOptions";
 import type { SignerInfo } from "@/types/psm";
 import type { WalletSource } from "@/wallets/types";
 import { getProposalActionState, proposalsToVerify } from "@/lib/proposalActions";
@@ -977,12 +978,16 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       if (LOCAL_KEYS_ENABLED && !signerRef.current) {
         setGeneratingSigner(true);
         try {
-          let signerInfo = await loadSignerKeys();
-          if (!signerInfo) {
-            signerInfo = initSigner();
-            await saveSignerKeys(signerInfo);
+          // The build's network label is a setting; ask the node which network this is.
+          const genesis = process.env.NODE_ENV === "production"
+            ? await readNodeIdentity(MIDEN_RPC_URL).then((node) => node.genesis, () => null)
+            : null;
+          if (!localKeysAllowedOnNode({ nodeEnv: process.env.NODE_ENV, genesis })) {
+            throw new Error(genesis
+              ? "this deployment is connected to Miden mainnet, where browser-held keys are not allowed"
+              : "the Miden node could not be asked which network this is");
           }
-          setSigner(signerInfo);
+          setSigner(await loadOrCreateSigner({ load: loadSignerKeys, create: initSigner, save: saveSignerKeys }));
         } catch (keyError) {
           keyProblem = formatError(keyError, "Local keys unavailable");
           toast.error(keyProblem);
