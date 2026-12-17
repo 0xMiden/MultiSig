@@ -10,6 +10,7 @@ import { useAdminNoteConsumption } from '@/hooks/useAdminNoteConsumption';
 import { useMultisig } from '@/contexts/MultisigContext';
 import { useAdminTarget } from '@/contexts/AdminTargetContext';
 import type { ConsumptionState } from '@/lib/admin/consumption';
+import { labelBindingDue, shownDescription } from '@/lib/admin/labelBinding';
 
 const STATE_LABELS: Record<ConsumptionState, string> = {
   created: 'Created',
@@ -46,7 +47,9 @@ function AdminProposalRow({ proposal }: { proposal: Proposal }) {
   // instance per id via the list's `key`, so `proposal.id` never changes within it).
   const recipe = useMemo(() => (rawProposalType ? decodeRecipeLabel(rawProposalType) : null), [rawProposalType]);
   const { state, detail } = useAdminNoteConsumption(proposal, recipe);
-  const { handleCancelProposal, cancelingProposal, handleExecuteProposal, executingProposal } = useMultisig();
+  const { handleCancelProposal, cancelingProposal, handleExecuteProposal, executingProposal, labelBindings, accountNonce } = useMultisig();
+  // The label is the proposer's word until it was rebuilt into this proposal's transaction.
+  const display = shownDescription(labelBindings[proposal.id], labelBindingDue(proposal, accountNonce));
   const { configured } = useAdminTarget();
   const unknownContract = recipe !== null && recipeContractStatus(recipe, configured) === 'unknown_contract';
 
@@ -64,9 +67,19 @@ function AdminProposalRow({ proposal }: { proposal: Proposal }) {
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
           <div className="text-[12px] font-[500] text-[#111] truncate">
-            {recipe ? describeAdminRecipe(recipe).title : 'Unknown admin action'}
+            {!display.show ? 'Admin proposal' : recipe ? describeAdminRecipe(recipe).title : 'Unknown admin action'}
           </div>
-          {unknownContract && (
+          {display.note && (
+            <div
+              role={display.tone === 'danger' ? 'alert' : undefined}
+              className={`text-[11px] leading-snug ${
+                { ok: '', muted: 'text-[rgba(0,0,0,0.45)]', warn: 'text-amber-700', danger: 'text-red-700 font-[600]' }[display.tone]
+              }`}
+            >
+              {display.note}
+            </div>
+          )}
+          {display.show && unknownContract && (
             <span
               className="inline-block mt-0.5 text-[11px] font-[500] px-2 py-0.5 rounded-full bg-red-50 text-red-700 font-mono break-all"
               title="This proposal targets a contract this console is not configured for"

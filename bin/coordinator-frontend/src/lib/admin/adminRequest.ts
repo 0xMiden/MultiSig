@@ -10,7 +10,7 @@ import {
   type TransactionRequest,
   type TransactionRequestBuilder,
 } from '@miden-sdk/miden-sdk';
-import { requestBoundBlockNum, requestSaltHex } from '@openzeppelin/miden-multisig-client';
+import { executeForSummaryAtTip, requestBoundBlockNum, requestSaltHex } from '@openzeppelin/miden-multisig-client';
 
 import { buildAdminNoteBytes, initAdminWasm } from './noteBuilders';
 import { encodeRecipeLabel, saveRecipe, type AdminRecipe } from './recipe';
@@ -114,6 +114,22 @@ export async function buildAdminTransactionRequest(
   const saltHex = requestSaltHex(request) ?? full.saltHex;
 
   return { request, recipe: { ...full, saltHex, boundBlockNum } };
+}
+
+/**
+ * The commitment of the transaction summary `recipe` executes to for `accountId`, at the chain tip:
+ * what a proposal built from this recipe has as its id. Used to check a proposal's label before a
+ * cosigner reads or signs it (`verifyAdminLabel`), the same rebuild `prepareCustomExecution` runs
+ * before execution. Needs a live `MidenClient`.
+ */
+export async function deriveAdminCommitment(
+  client: MidenClient,
+  accountId: string,
+  recipe: AdminRecipe,
+): Promise<string> {
+  const { request } = await buildAdminTransactionRequest(client, recipe);
+  const summary = await executeForSummaryAtTip(client, accountId, request);
+  return summary.toCommitment().toHex();
 }
 
 /** The minimal shape of `Multisig` this module needs — kept narrow so tests can mock it. */

@@ -28,7 +28,8 @@ import { GuardianHttpError, type GuardianHttpClient, type SessionGrantFields, ty
 import { Note, NoteType, type MidenClient } from "@miden-sdk/miden-sdk";
 
 import { normalizeCommitment } from "@/lib/helpers";
-import { buildAdminTransactionRequest, createAdminProposalWith } from "@/lib/admin/adminRequest";
+import { buildAdminTransactionRequest, createAdminProposalWith, deriveAdminCommitment } from "@/lib/admin/adminRequest";
+import { labelBindingDue, verifyAdminLabel, type LabelBindingState } from "@/lib/admin/labelBinding";
 import { executeCustomProposal } from "@/lib/admin/adminExecute";
 import { buildDirectAdminTransactionRequest, submitDirectAdminAction } from "@/lib/admin/directAction";
 import { useOnChainHistory, type OnChainHistory } from "@/hooks/useOnChainHistory";
@@ -300,6 +301,8 @@ export interface MultisigContextValue {
   handleCancelProposal: (proposalId: string) => Promise<void>;
   cancelingProposal: string | null;
   dismissedProposalIds: ReadonlySet<string>;
+  /** For each open admin (custom) proposal, whether its description was checked against its transaction. */
+  labelBindings: Readonly<Record<string, LabelBindingState>>;
   /**
    * Durable, per-account proposal history (newest-first). Unlike `proposals`
    * (Guardian's pending-only, pruned-on-execute list), this records every
@@ -472,6 +475,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
   const [signingProposal, setSigningProposal] = useState<string | null>(null);
   const [cancelingProposal, setCancelingProposal] = useState<string | null>(null);
   const [dismissedProposalIds, setDismissedProposalIds] = useState<ReadonlySet<string>>(new Set());
+  const [labelBindings, setLabelBindings] = useState<Readonly<Record<string, LabelBindingState>>>({});
   const [executingProposal, setExecutingProposal] = useState<string | null>(
     null,
   );
@@ -1792,6 +1796,44 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
     [runProposalCreation],
   );
 
+  // An admin proposal's description is its label, which the proposer writes and the multisig
+  // client cannot check. Signing one is refused until the recipe in the label has been rebuilt
+  // and shown to produce exactly the transaction being signed. Always checked afresh here.
+  const assertLabelVerified = useCallback(
+    async (ms: Multisig, proposal: Proposal) => {
+      if (proposal.metadata.proposalType !== "custom") return;
+      if (!midenClient) throw new UserFacingError("The Miden client is not ready, so this proposal cannot be checked before signing.");
+      const binding = await verifyAdminLabel(proposal, ms.accountId, (recipe) => deriveAdminCommitment(midenClient, ms.accountId, recipe));
+      setLabelBindings((all) => ({ ...all, [proposal.id]: binding }));
+      if (binding.status !== "verified") throw new UserFacingError(binding.message);
+    },
+    [midenClient],
+  );
+
+  // The same check in the background, so the lists show a description only once it is verified.
+  // One proposal at a time, and never while an operation runs: the rebuild executes in the VM.
+  const labelChecksStarted = useRef(new Set<string>());
+  const labelCheckRunning = useRef(false);
+  useEffect(() => {
+    labelChecksStarted.current = new Set();
+    setLabelBindings({});
+  }, [multisig]);
+  useEffect(() => {
+    if (!multisig || !midenClient || accountOperationBusy || labelCheckRunning.current) return;
+    const next = proposals.find((p) => labelBindingDue(p, accountNonce) && !labelChecksStarted.current.has(p.id));
+    if (!next) return;
+    labelChecksStarted.current.add(next.id);
+    labelCheckRunning.current = true;
+    setLabelBindings((all) => ({ ...all, [next.id]: { status: "checking" } }));
+    void verifyAdminLabel(next, multisig.accountId, (recipe) => deriveAdminCommitment(midenClient, multisig.accountId, recipe))
+      .then((binding) => {
+        labelCheckRunning.current = false;
+        // Storing the outcome re-runs this effect, which takes the next proposal. A result for
+        // an account that was left in the meantime is dropped (its map was reset above).
+        if (multisigRef.current === multisig) setLabelBindings((all) => ({ ...all, [next.id]: binding }));
+      });
+  }, [multisig, midenClient, proposals, accountNonce, accountOperationBusy, labelBindings]);
+
   const handleSignProposal = useCallback(
     async (proposalId: string) => {
       if (!multisig) return;
@@ -1815,6 +1857,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         if (action.action !== "sign") {
           throw new Error(action.statusLabel);
         }
+        await assertLabelVerified(multisig, fresh);
         await multisig.signProposal(proposalId);
         setProposals(multisig.listProposals());
       } catch (err) {
@@ -1828,7 +1871,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         setSigningProposal(null);
       }
     },
-    [activeCommitment, detectedConfig, multisig, walletSource, accountNonce],
+    [activeCommitment, detectedConfig, multisig, walletSource, accountNonce, assertLabelVerified],
   );
 
   const loadedAccountId = multisig?.accountId ?? null;
@@ -2449,6 +2492,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         const unreachable = proposal && switchGuardianProblem(proposal);
         if (unreachable) throw new UserFacingError(unreachable);
         await ensurePrivateNotesClearRef.current(multisig);
+        if (proposal) await assertLabelVerified(multisig, proposal);
         const json = await multisig.signProposalOffline(proposalId);
         navigator.clipboard.writeText(json);
         setProposals(multisig.listProposals());
@@ -2457,7 +2501,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         setError(operationErrorMessage(err, (e) => `Failed to sign offline: ${e instanceof Error ? e.message : "Unknown"}`));
       }
     },
-    [multisig],
+    [multisig, assertLabelVerified],
   );
 
   const handleImportProposal = useCallback(
@@ -2574,6 +2618,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       handleCancelProposal,
       cancelingProposal,
       dismissedProposalIds,
+      labelBindings,
       proposalHistory,
       proposalStats,
       unlockAccount,
@@ -2682,6 +2727,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       handleCancelProposal,
       cancelingProposal,
       dismissedProposalIds,
+      labelBindings,
       proposalHistory,
       proposalStats,
       unlockAccount,
