@@ -5,6 +5,7 @@ import React, { useState, useMemo } from "react";
 import { useMultisig } from "@/contexts/MultisigContext";
 import { truncateHex, copyToClipboard } from "@/lib/helpers";
 import { SignerChip } from "@/components/SignerChip";
+import { NetworkBadge } from "@/components/NetworkBadge";
 import { AccountId, AccountInterface, NetworkId } from "@miden-sdk/miden-sdk";
 import { MIDEN_NETWORK } from "@/config/psm";
 import { BECH32_PREFIX } from "@/lib/midenNetwork";
@@ -155,6 +156,7 @@ const TaskBar: React.FC<TaskBarProps> = () => {
 
         {/* Center — guardian status + wallet source */}
         <div className="flex items-center gap-3">
+          <NetworkBadge />
           {/* Guardian Status Badge */}
           <div className="relative">
             <button

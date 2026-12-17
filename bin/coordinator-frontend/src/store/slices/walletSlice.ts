@@ -4,7 +4,6 @@ export interface WalletFormData {
   walletName: string;
   signatureThreshold: string;
   totalSigners: string;
-  network: string;
   signerAddresses: string[];
   signerPublicKeys: string[];
 }
@@ -21,7 +20,6 @@ const initialState: WalletState = {
     walletName: '',
     signatureThreshold: '',
     totalSigners: '',
-    network: 'Miden Network',
     signerAddresses: [''],
     signerPublicKeys: [''],
   },

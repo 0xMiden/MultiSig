@@ -62,8 +62,8 @@ import {
   waitForClientParts,
   type StartupState,
 } from "@/lib/clientStartup";
-import { readNodeIdentity } from "@/lib/nodeRegistration";
-import { LOCAL_KEY_SCHEME_KEY, loadOrCreateSigner, localKeysAllowedOnNode } from "@/lib/signerOptions";
+import { assertSupportedNode, readNodeStatus } from "@/lib/nodeRegistration";
+import { LOCAL_KEY_SCHEME_KEY, MAINNET_GENESIS, loadOrCreateSigner, localKeysAllowedOnNode } from "@/lib/signerOptions";
 import type { SignerInfo } from "@/types/psm";
 import type { WalletSource } from "@/wallets/types";
 import { canExecute, getProposalActionState, proposalsToVerify } from "@/lib/proposalActions";
@@ -247,6 +247,8 @@ export interface MultisigContextValue {
   generatingSigner: boolean;
   /** Whether local keys are offered: the build allows them and the node did not rule them out. */
   localKeysAvailable: boolean;
+  /** What the node said about its network: not asked yet, mainnet, another network, or it could not be asked. */
+  nodeNetwork: "pending" | "mainnet" | "other" | "unconfirmed";
 
   // Operations
   handleCreate: (
@@ -361,6 +363,8 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
   const [generatingSigner, setGeneratingSigner] = useState(false);
   // False once the node turned out to be one local keys are refused on (see startClient).
   const [localKeysAvailable, setLocalKeysAvailable] = useState(LOCAL_KEYS_ENABLED);
+  // True once the node reported mainnet's genesis: the header badge shows it whatever the build is labelled.
+  const [nodeNetwork, setNodeNetwork] = useState<"pending" | "mainnet" | "other" | "unconfirmed">("pending");
   const [multisig, setMultisig] = useState<Multisig | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pendingCandidateWarning, setPendingCandidateWarning] = useState<
@@ -915,8 +919,19 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       // second client on the same store would leak the first, and a failed
       // second build could reset the store under it.
       // Asked once per start: the store check and the local-key check both need it.
-      let identity: ReturnType<typeof readNodeIdentity> | null = null;
-      const nodeIdentity = () => (identity ??= readNodeIdentity(MIDEN_RPC_URL));
+      // The genesis is read whatever the node's version: which network this is
+      // does not depend on the protocol generation. Only the store check, which
+      // speaks the protocol, requires a supported version.
+      let status: ReturnType<typeof readNodeStatus> | null = null;
+      const nodeStatus = () => (status ??= readNodeStatus(MIDEN_RPC_URL));
+      const nodeIdentity = () => nodeStatus().then(assertSupportedNode);
+      void nodeStatus().then(
+        (node) => setNodeNetwork(node.genesis.toLowerCase() === MAINNET_GENESIS ? "mainnet" : "other"),
+        (reason) => {
+          console.warn("Could not ask the node which network it is; the network badge shows this deployment's setting only.", reason);
+          setNodeNetwork("unconfirmed");
+        },
+      );
       let client = midenClientRef.current;
       if (!client) {
         // Holds the store's shared lock from before it is opened, so another
@@ -946,7 +961,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         try {
           // The build's network label is a setting; ask the node which network this is.
           const genesis = process.env.NODE_ENV === "production"
-            ? await nodeIdentity().then((node) => node.genesis, () => null)
+            ? await nodeStatus().then((node) => node.genesis, () => null)
             : null;
           if (!localKeysAllowedOnNode({ nodeEnv: process.env.NODE_ENV, genesis })) {
             // Take local keys out of the menus, and off as the selected signer.
@@ -2335,6 +2350,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       executingProposal,
       generatingSigner,
       localKeysAvailable,
+      nodeNetwork,
 
       handleCreate,
       handleLoad,
@@ -2434,6 +2450,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       executingProposal,
       generatingSigner,
       localKeysAvailable,
+      nodeNetwork,
       handleCreate,
       handleLoad,
       handleSync,
