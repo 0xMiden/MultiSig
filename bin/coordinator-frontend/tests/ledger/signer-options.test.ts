@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MAINNET_GENESIS, loadOrCreateSigner, localKeysAllowedOnNode, localKeysEnabled, paraEnabled, signerAlternatives } from '../../src/lib/signerOptions';
+import { MAINNET_GENESIS, initialLocalKeyScheme, loadOrCreateSigner, localKeysAllowedOnNode, localKeysEnabled, paraEnabled, signerAlternatives } from '../../src/lib/signerOptions';
 
 describe('localKeysEnabled (a signing key kept unencrypted in the browser)', () => {
   it('is always on in a development build', () => {
@@ -102,5 +102,18 @@ describe('loadOrCreateSigner (two tabs starting at once)', () => {
     await s.save('existing');
     await expect(loadOrCreateSigner({ load: s.load, create: s.create, save: s.save, lock: exclusive() })).resolves.toBe('existing');
     expect(s.made).toBe(0);
+  });
+});
+
+describe('initialLocalKeyScheme (which of the two local keys signs)', () => {
+  it('is ECDSA by default: its transactions prove in about a third of the time of Falcon ones', () => {
+    expect(initialLocalKeyScheme(null)).toBe('ecdsa');
+    expect(initialLocalKeyScheme('')).toBe('ecdsa');
+    expect(initialLocalKeyScheme('rsa')).toBe('ecdsa');
+  });
+
+  it('keeps the scheme the user chose', () => {
+    expect(initialLocalKeyScheme('falcon')).toBe('falcon');
+    expect(initialLocalKeyScheme('ecdsa')).toBe('ecdsa');
   });
 });
