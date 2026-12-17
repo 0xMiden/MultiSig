@@ -1,5 +1,4 @@
 import {
-  isProposalActionable,
   type DetectedMultisigConfig,
   type Proposal,
 } from '@openzeppelin/miden-multisig-client';
@@ -66,16 +65,6 @@ export function getProposalActionState(
     };
   }
 
-  if (proposal.verification.status === 'unchecked') {
-    return {
-      ...common,
-      action: 'none',
-      actionLabel: 'Checking…',
-      statusLabel: 'Checking proposal…',
-      disabled: true,
-    };
-  }
-
   if (proposal.verification.status === 'failed') {
     return proposal.verification.retryable
       ? {
@@ -94,7 +83,7 @@ export function getProposalActionState(
         };
   }
 
-  if (isProposalActionable(proposal)) {
+  if (canExecute(proposal)) {
     return {
       ...common,
       action: 'execute',
@@ -151,4 +140,28 @@ export function getProposalActionState(
     statusLabel: `${signatureCount}/${requiredSignatures} signed`,
     disabled: false,
   };
+}
+
+/**
+ * Whether a proposal with its signatures can be executed. Multisig client 0.21
+ * leaves a proposal this client built `unchecked` (one from Guardian's listing
+ * is always verified or failed), and verifies it itself before signing and
+ * before executing, so only a failed verification holds a proposal back.
+ */
+export function canExecute(proposal: Proposal): boolean {
+  return proposal.status === 'ready' && proposal.verification.status !== 'failed';
+}
+
+/**
+ * The open proposals whose verification failed for a passing reason, which a
+ * sync retries without being asked. Each is tried once (`tried`), so a
+ * proposal that keeps failing cannot loop.
+ */
+export function proposalsToVerify(proposals: readonly Proposal[], tried: ReadonlySet<string>): Proposal[] {
+  return proposals.filter(
+    (proposal) =>
+      proposal.status !== 'finalized'
+      && proposal.verification.status === 'failed' && proposal.verification.retryable
+      && !tried.has(proposal.id),
+  );
 }

@@ -1,6 +1,6 @@
 'use client';
 
-import { GUARDIAN_ENDPOINT, LOCAL_KEYS_ENABLED } from '@/config/psm';
+import { GUARDIAN_ENDPOINT, PARA_ENABLED } from '@/config/psm';
 import { GuardianChoices } from '@/components/GuardianChoices';
 import React, { useState, useEffect, useRef } from 'react';
 import { useMultisig } from '@/contexts/MultisigContext';
@@ -12,10 +12,12 @@ export function AppHeader() {
   const {
     signer,
     generatingSigner,
+    localKeysAvailable,
     activeScheme,
     multisig,
     walletSource,
     setWalletSource,
+    setLocalKeyScheme,
     paraSession,
     midenWalletSession,
     connectMidenWallet,
@@ -105,7 +107,7 @@ export function AppHeader() {
                   <button type="button" onClick={ledger.disconnect} className="ml-3 text-red-600 underline">Disconnect</button>
                 </div>}
                 {ledger.error && !ledger.open && <p role="alert" className="text-[10px] text-red-700">{ledger.error}</p>}
-                {LOCAL_KEYS_ENABLED && (
+                {localKeysAvailable && (
                   <button
                     onClick={() => { setWalletSource('local'); setWalletPopoverOpen(false); }}
                     className={`w-full text-left px-3 py-2 text-[11px] rounded-sm border ${
@@ -116,7 +118,7 @@ export function AppHeader() {
                   </button>
                 )}
 
-                {paraSession.connected ? (
+                {!PARA_ENABLED ? null : paraSession.connected ? (
                   <button
                     onClick={() => { setWalletSource('para'); setWalletPopoverOpen(false); }}
                     className={`w-full text-left px-3 py-2 text-[11px] rounded-sm border ${
@@ -133,7 +135,7 @@ export function AppHeader() {
                     CONNECT PARA WALLET
                   </button>
                 )}
-                {paraSession.connected && paraSession.commitment && (
+                {PARA_ENABLED && paraSession.connected && paraSession.commitment && (
                   <div
                     className="text-[10px] text-gray-500 px-3 cursor-pointer hover:text-black break-all"
                     onClick={() => handleCopy(paraSession.commitment!, 'Para commitment')}
@@ -209,11 +211,17 @@ export function AppHeader() {
                   )}
                   <div>
                     <div className="flex items-center gap-2 mb-1">
-                      <span className={`px-2 py-0.5 text-[10px] rounded-sm ${
-                        activeScheme === 'falcon' && walletSource === 'local' ? 'bg-[#FF5500] text-white' : 'bg-gray-100 text-gray-600'
-                      }`}>
+                      <button
+                        type="button"
+                        onClick={() => setLocalKeyScheme('falcon')}
+                        disabled={walletSource !== 'local' || activeScheme === 'falcon'}
+                        title={activeScheme === 'falcon' ? undefined : 'Sign with this key'}
+                        className={`px-2 py-0.5 text-[10px] rounded-sm ${
+                          activeScheme === 'falcon' && walletSource === 'local' ? 'bg-[#FF5500] text-white' : 'bg-gray-100 text-gray-600 enabled:hover:bg-gray-200'
+                        }`}
+                      >
                         FALCON
-                      </span>
+                      </button>
                       {activeScheme === 'falcon' && walletSource === 'local' && (
                         <span className="text-[10px] text-gray-400">active</span>
                       )}
@@ -228,11 +236,17 @@ export function AppHeader() {
                   </div>
                   <div>
                     <div className="flex items-center gap-2 mb-1">
-                      <span className={`px-2 py-0.5 text-[10px] rounded-sm ${
-                        activeScheme === 'ecdsa' && walletSource === 'local' ? 'bg-[#FF5500] text-white' : 'bg-gray-100 text-gray-600'
-                      }`}>
+                      <button
+                        type="button"
+                        onClick={() => setLocalKeyScheme('ecdsa')}
+                        disabled={walletSource !== 'local' || activeScheme === 'ecdsa'}
+                        title={activeScheme === 'ecdsa' ? undefined : 'Sign with this key'}
+                        className={`px-2 py-0.5 text-[10px] rounded-sm ${
+                          activeScheme === 'ecdsa' && walletSource === 'local' ? 'bg-[#FF5500] text-white' : 'bg-gray-100 text-gray-600 enabled:hover:bg-gray-200'
+                        }`}
+                      >
                         ECDSA
-                      </span>
+                      </button>
                       {activeScheme === 'ecdsa' && walletSource === 'local' && (
                         <span className="text-[10px] text-gray-400">active</span>
                       )}

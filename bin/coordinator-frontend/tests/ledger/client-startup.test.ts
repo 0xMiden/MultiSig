@@ -36,11 +36,11 @@ function fakeLocks() {
 
 describe('startWithStoreCheck (review 10: reset only on an SDK version change)', () => {
   it('starts without touching a store this SDK version wrote, and keeps the marker', async () => {
-    const storage = memoryStorage({ [STORE_VERSION_KEY]: '0.17.3' });
+    const storage = memoryStorage({ [STORE_VERSION_KEY]: '0.19.2' });
     const reset = vi.fn(async () => {});
-    await expect(startWithStoreCheck({ create: async () => 'client', reset, sdkVersion: '0.17.3', storage })).resolves.toBe('client');
+    await expect(startWithStoreCheck({ create: async () => 'client', reset, sdkVersion: '0.19.2', storage })).resolves.toBe('client');
     expect(reset).not.toHaveBeenCalled();
-    expect(storage.data.get(STORE_VERSION_KEY)).toBe('0.17.3');
+    expect(storage.data.get(STORE_VERSION_KEY)).toBe('0.19.2');
   });
 
   it('resets a store written by another SDK version before starting', async () => {
@@ -50,18 +50,18 @@ describe('startWithStoreCheck (review 10: reset only on an SDK version change)',
     await startWithStoreCheck({
       create: async () => { order.push('create'); return 'client'; },
       reset: async () => { order.push('reset'); },
-      sdkVersion: '0.17.3', storage, onReset,
+      sdkVersion: '0.19.2', storage, onReset,
     });
     expect(order).toEqual(['reset', 'create']);
-    expect(onReset.mock.calls[0][0]).toMatch(/written by Miden SDK 0\.17\.1; this app runs 0\.17\.3/);
-    expect(storage.data.get(STORE_VERSION_KEY)).toBe('0.17.3');
+    expect(onReset.mock.calls[0][0]).toMatch(/written by Miden SDK 0\.17\.1; this app runs 0\.19\.2/);
+    expect(storage.data.get(STORE_VERSION_KEY)).toBe('0.19.2');
   });
 
   it('never wipes a same-version store on a start failure: reports it instead', async () => {
-    const storage = memoryStorage({ [STORE_VERSION_KEY]: '0.17.3' });
+    const storage = memoryStorage({ [STORE_VERSION_KEY]: '0.19.2' });
     const reset = vi.fn(async () => {});
     await expect(startWithStoreCheck({
-      create: async () => { throw new Error('transient IndexedDB error'); }, reset, sdkVersion: '0.17.3', storage,
+      create: async () => { throw new Error('transient IndexedDB error'); }, reset, sdkVersion: '0.19.2', storage,
     })).rejects.toThrow('transient IndexedDB error');
     expect(reset).not.toHaveBeenCalled();
   });
@@ -73,11 +73,11 @@ describe('startWithStoreCheck (review 10: reset only on an SDK version change)',
     const onReset = vi.fn();
     await expect(startWithStoreCheck({
       create: async () => { if (++attempts === 1) throw new Error('UpgradeError'); return 'client'; },
-      reset, sdkVersion: '0.17.3', storage, onReset,
+      reset, sdkVersion: '0.19.2', storage, onReset,
     })).resolves.toBe('client');
     expect(reset).toHaveBeenCalledTimes(1);
     expect(onReset.mock.calls[0][1]).toBe('untracked-version');
-    expect(storage.data.get(STORE_VERSION_KEY)).toBe('0.17.3');
+    expect(storage.data.get(STORE_VERSION_KEY)).toBe('0.19.2');
   });
 
   it('announces the pre-version reset that succeeded even when the retry fails to start', async () => {
@@ -87,7 +87,7 @@ describe('startWithStoreCheck (review 10: reset only on an SDK version change)',
     await expect(startWithStoreCheck({
       create: async () => { order.push('create'); throw new Error('bad store'); },
       reset: async () => { order.push('reset'); },
-      sdkVersion: '0.17.3', storage, onReset,
+      sdkVersion: '0.19.2', storage, onReset,
     })).rejects.toThrow(/could not start/);
     expect(order).toEqual(['create', 'reset', 'onReset', 'create']);
     expect(onReset.mock.calls[0][1]).toBe('untracked-version');
@@ -97,7 +97,7 @@ describe('startWithStoreCheck (review 10: reset only on an SDK version change)',
     let attempt = 0;
     await expect(startWithStoreCheck({
       create: async () => { throw new Error(++attempt === 1 ? 'first' : 'second'); },
-      reset: async () => {}, sdkVersion: '0.17.3', storage: memoryStorage(),
+      reset: async () => {}, sdkVersion: '0.19.2', storage: memoryStorage(),
     })).rejects.toThrow(/could not start.*second.*first/);
   });
 });
@@ -110,13 +110,13 @@ describe('startWithStoreCheck: the store must belong to the network this app tar
   const MAINNET = 'https://rpc.cedar.miden.io genesis 0x059cbb01';
 
   it('resets a store that belongs to another network before starting', async () => {
-    const storage = memoryStorage({ [STORE_VERSION_KEY]: '0.17.3', [STORE_NETWORK_KEY]: TESTNET });
+    const storage = memoryStorage({ [STORE_VERSION_KEY]: '0.19.2', [STORE_NETWORK_KEY]: TESTNET });
     const order: string[] = [];
     const onReset = vi.fn();
     await startWithStoreCheck({
       create: async () => { order.push('create'); return 'client'; },
       reset: async () => { order.push('reset'); },
-      sdkVersion: '0.17.3', network: async () => MAINNET, storage, onReset,
+      sdkVersion: '0.19.2', network: async () => MAINNET, storage, onReset,
     });
     expect(order).toEqual(['reset', 'create']);
     expect(onReset.mock.calls[0][0]).toMatch(/belongs to another network/);
@@ -126,24 +126,24 @@ describe('startWithStoreCheck: the store must belong to the network this app tar
   });
 
   it('does not announce a network reset that failed', async () => {
-    const storage = memoryStorage({ [STORE_VERSION_KEY]: '0.17.3', [STORE_NETWORK_KEY]: TESTNET });
+    const storage = memoryStorage({ [STORE_VERSION_KEY]: '0.19.2', [STORE_NETWORK_KEY]: TESTNET });
     const onReset = vi.fn();
     await expect(startWithStoreCheck({
       create: async () => 'client',
       reset: async () => { throw new Error('other tab'); },
-      sdkVersion: '0.17.3', network: async () => MAINNET, storage, onReset,
+      sdkVersion: '0.19.2', network: async () => MAINNET, storage, onReset,
     })).rejects.toThrow(/other tab/);
     expect(onReset).not.toHaveBeenCalled();
   });
 
   it('announces a network reset that succeeded even when the client then fails to start', async () => {
-    const storage = memoryStorage({ [STORE_VERSION_KEY]: '0.17.3', [STORE_NETWORK_KEY]: TESTNET });
+    const storage = memoryStorage({ [STORE_VERSION_KEY]: '0.19.2', [STORE_NETWORK_KEY]: TESTNET });
     const order: string[] = [];
     const onReset = vi.fn((_reason: string, _kind: string) => { order.push('onReset'); });
     await expect(startWithStoreCheck({
       create: async () => { order.push('create'); throw new Error('wasm'); },
       reset: async () => { order.push('reset'); },
-      sdkVersion: '0.17.3', network: async () => MAINNET, storage, onReset,
+      sdkVersion: '0.19.2', network: async () => MAINNET, storage, onReset,
     })).rejects.toThrow(/wasm/);
     expect(order).toEqual(['reset', 'onReset', 'create']);
     expect(onReset.mock.calls[0][1]).toBe('network');
@@ -158,7 +158,7 @@ describe('startWithStoreCheck: the store must belong to the network this app tar
     const slow = startWithStoreCheck({
       create: async () => 'slow',
       reset: async () => {},
-      sdkVersion: '0.17.3',
+      sdkVersion: '0.19.2',
       network: async () => { entered(); return probe; },
       networkTimeoutMs: 60_000,
       storage,
@@ -167,7 +167,7 @@ describe('startWithStoreCheck: the store must belong to the network this app tar
     await startWithStoreCheck({
       create: async () => 'fast',
       reset: async () => {},
-      sdkVersion: '0.17.3',
+      sdkVersion: '0.19.2',
       network: async () => MAINNET,
       storage,
     });
@@ -177,11 +177,11 @@ describe('startWithStoreCheck: the store must belong to the network this app tar
   });
 
   it('starts without touching a store from this network', async () => {
-    const storage = memoryStorage({ [STORE_VERSION_KEY]: '0.17.3', [STORE_NETWORK_KEY]: MAINNET });
+    const storage = memoryStorage({ [STORE_VERSION_KEY]: '0.19.2', [STORE_NETWORK_KEY]: MAINNET });
     const reset = vi.fn(async () => {});
     const network = vi.fn(async () => MAINNET);
     await expect(startWithStoreCheck({
-      create: async () => 'client', reset, sdkVersion: '0.17.3', network, storage,
+      create: async () => 'client', reset, sdkVersion: '0.19.2', network, storage,
     })).resolves.toBe('client');
     expect(network).toHaveBeenCalledTimes(1);
     expect(reset).not.toHaveBeenCalled();
@@ -190,7 +190,7 @@ describe('startWithStoreCheck: the store must belong to the network this app tar
   it('resets once for an SDK version change and records the network, so the next start keeps the store', async () => {
     const storage = memoryStorage({ [STORE_VERSION_KEY]: '0.17.1' });
     const reset = vi.fn(async () => {});
-    const start = () => startWithStoreCheck({ create: async () => 'client', reset, sdkVersion: '0.17.3', network: async () => MAINNET, storage });
+    const start = () => startWithStoreCheck({ create: async () => 'client', reset, sdkVersion: '0.19.2', network: async () => MAINNET, storage });
     await start();
     await start();
     expect(reset).toHaveBeenCalledTimes(1);
@@ -201,7 +201,7 @@ describe('startWithStoreCheck: the store must belong to the network this app tar
     const storage = memoryStorage({ [STORE_VERSION_KEY]: '0.17.1', [STORE_NETWORK_KEY]: TESTNET });
     const reset = vi.fn(async () => {});
     const onReset = vi.fn();
-    const start = () => startWithStoreCheck({ create: async () => 'client', reset, sdkVersion: '0.17.3', network: async () => MAINNET, storage, onReset });
+    const start = () => startWithStoreCheck({ create: async () => 'client', reset, sdkVersion: '0.19.2', network: async () => MAINNET, storage, onReset });
     await start();
     await start();
     expect(reset).toHaveBeenCalledTimes(1);
@@ -214,7 +214,7 @@ describe('startWithStoreCheck: the store must belong to the network this app tar
     const storage = memoryStorage({ [STORE_VERSION_KEY]: 'another network', [STORE_NETWORK_KEY]: MAINNET });
     const onReset = vi.fn();
     await startWithStoreCheck({
-      create: async () => 'client', reset: async () => {}, sdkVersion: '0.17.3', network: async () => MAINNET, storage, onReset,
+      create: async () => 'client', reset: async () => {}, sdkVersion: '0.19.2', network: async () => MAINNET, storage, onReset,
     });
     expect(onReset).toHaveBeenCalledTimes(1);
     expect(onReset.mock.calls[0][1]).toBe('version');
@@ -224,9 +224,9 @@ describe('startWithStoreCheck: the store must belong to the network this app tar
     const storage = memoryStorage();
     const reset = vi.fn(async () => {});
     await startWithStoreCheck({
-      create: async () => 'client', reset, sdkVersion: '0.17.3', network: async () => { throw new Error('node unreachable'); }, storage,
+      create: async () => 'client', reset, sdkVersion: '0.19.2', network: async () => { throw new Error('node unreachable'); }, storage,
     });
-    await startWithStoreCheck({ create: async () => 'client', reset, sdkVersion: '0.17.3', network: async () => MAINNET, storage });
+    await startWithStoreCheck({ create: async () => 'client', reset, sdkVersion: '0.19.2', network: async () => MAINNET, storage });
     expect(reset).not.toHaveBeenCalled();
     expect(storage.data.get(STORE_NETWORK_KEY)).toBe(MAINNET);
   });
@@ -235,9 +235,9 @@ describe('startWithStoreCheck: the store must belong to the network this app tar
     const storage = memoryStorage({ [STORE_VERSION_KEY]: '0.17.1', [STORE_NETWORK_KEY]: TESTNET });
     const reset = vi.fn(async () => {});
     await startWithStoreCheck({
-      create: async () => 'client', reset, sdkVersion: '0.17.3', network: async () => { throw new Error('node unreachable'); }, storage,
+      create: async () => 'client', reset, sdkVersion: '0.19.2', network: async () => { throw new Error('node unreachable'); }, storage,
     });
-    await startWithStoreCheck({ create: async () => 'client', reset, sdkVersion: '0.17.3', network: async () => MAINNET, storage });
+    await startWithStoreCheck({ create: async () => 'client', reset, sdkVersion: '0.19.2', network: async () => MAINNET, storage });
     expect(reset).toHaveBeenCalledTimes(1);
     expect(storage.data.get(STORE_NETWORK_KEY)).toBe(MAINNET);
   });
@@ -248,23 +248,23 @@ describe('startWithStoreCheck: the store must belong to the network this app tar
     const reset = vi.fn(async () => {});
     await startWithStoreCheck({
       create: async () => { if (++creates === 1) throw new Error('legacy'); return 'client'; },
-      reset, sdkVersion: '0.17.3', network: async () => { throw new Error('node down'); }, storage,
+      reset, sdkVersion: '0.19.2', network: async () => { throw new Error('node down'); }, storage,
     });
     expect(reset).toHaveBeenCalledTimes(1);
     expect(storage.data.get(STORE_NETWORK_KEY)).toBe('unconfirmed');
     await startWithStoreCheck({
-      create: async () => 'client', reset, sdkVersion: '0.17.3', network: async () => MAINNET, storage,
+      create: async () => 'client', reset, sdkVersion: '0.19.2', network: async () => MAINNET, storage,
     });
     expect(reset).toHaveBeenCalledTimes(1);
     expect(storage.data.get(STORE_NETWORK_KEY)).toBe(MAINNET);
   });
 
   it('resets once a version-tracked store from before network tracking: it may be another network\'s', async () => {
-    const storage = memoryStorage({ [STORE_VERSION_KEY]: '0.17.3' });
+    const storage = memoryStorage({ [STORE_VERSION_KEY]: '0.19.2' });
     const reset = vi.fn(async () => {});
     const onReset = vi.fn();
     await startWithStoreCheck({
-      create: async () => 'client', reset, sdkVersion: '0.17.3', network: async () => MAINNET, storage, onReset,
+      create: async () => 'client', reset, sdkVersion: '0.19.2', network: async () => MAINNET, storage, onReset,
     });
     expect(reset).toHaveBeenCalledTimes(1);
     expect(onReset.mock.calls[0][0]).toMatch(/predates network tracking/);
@@ -274,17 +274,17 @@ describe('startWithStoreCheck: the store must belong to the network this app tar
   it('records the network of a fresh store without resetting', async () => {
     const storage = memoryStorage();
     const reset = vi.fn(async () => {});
-    await startWithStoreCheck({ create: async () => 'client', reset, sdkVersion: '0.17.3', network: async () => MAINNET, storage });
+    await startWithStoreCheck({ create: async () => 'client', reset, sdkVersion: '0.19.2', network: async () => MAINNET, storage });
     expect(reset).not.toHaveBeenCalled();
     expect(storage.data.get(STORE_NETWORK_KEY)).toBe(MAINNET);
   });
 
   it('skips the network check when the node cannot be reached, and keeps the recorded network', async () => {
-    const storage = memoryStorage({ [STORE_VERSION_KEY]: '0.17.3', [STORE_NETWORK_KEY]: MAINNET });
+    const storage = memoryStorage({ [STORE_VERSION_KEY]: '0.19.2', [STORE_NETWORK_KEY]: MAINNET });
     const reset = vi.fn(async () => {});
     const network = vi.fn(async (): Promise<string> => { throw new Error('node unreachable'); });
     await expect(startWithStoreCheck({
-      create: async () => 'client', reset, sdkVersion: '0.17.3', network, storage,
+      create: async () => 'client', reset, sdkVersion: '0.19.2', network, storage,
     })).resolves.toBe('client');
     expect(network).toHaveBeenCalledTimes(1);
     expect(reset).not.toHaveBeenCalled();
@@ -292,10 +292,10 @@ describe('startWithStoreCheck: the store must belong to the network this app tar
   });
 
   it('stops waiting for a node that does not answer, and starts without the check', async () => {
-    const storage = memoryStorage({ [STORE_VERSION_KEY]: '0.17.3', [STORE_NETWORK_KEY]: MAINNET });
+    const storage = memoryStorage({ [STORE_VERSION_KEY]: '0.19.2', [STORE_NETWORK_KEY]: MAINNET });
     const reset = vi.fn(async () => {});
     await expect(startWithStoreCheck({
-      create: async () => 'client', reset, sdkVersion: '0.17.3',
+      create: async () => 'client', reset, sdkVersion: '0.19.2',
       network: () => new Promise<string>(() => {}), networkTimeoutMs: 20, storage,
     })).resolves.toBe('client');
     expect(reset).not.toHaveBeenCalled();
@@ -398,7 +398,7 @@ describe('startHoldingStoreLock (re-review of #33: a failed start gives the lock
     startHoldingStoreLock({
       create,
       reset: () => resetStoreExclusively('MidenClientDB', { locks, remove: async () => {} }),
-      sdkVersion: '0.17.3',
+      sdkVersion: '0.19.2',
       storage,
     }, locks);
 
@@ -419,7 +419,7 @@ describe('startHoldingStoreLock (re-review of #33: a failed start gives the lock
     await expect(start(locks, storage, async () => { throw new Error('wasm download failed'); })).rejects.toThrow('wasm download failed');
     expect(held()).toBe(0);
     await expect(start(locks, storage, async () => 'client')).resolves.toBe('client');
-    expect(storage.data.get(STORE_VERSION_KEY)).toBe('0.17.3');
+    expect(storage.data.get(STORE_VERSION_KEY)).toBe('0.19.2');
   });
 });
 
