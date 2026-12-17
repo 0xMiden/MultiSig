@@ -45,11 +45,32 @@ NEXT_PUBLIC_MIDEN_REGISTRATION_CODE=guardian
 | `NEXT_PUBLIC_MIDEN_RPC_URL` | Full Miden RPC URL, e.g. `https://rpc.testnet.miden.io` | none (required) |
 | `NEXT_PUBLIC_MIDEN_NOTE_TRANSPORT_URL` | Full note transport URL, e.g. `https://transport.miden.io` | none (required) |
 | `NEXT_PUBLIC_OTHER_NETWORK_APP_URL` | Where multisigs on other networks are reached (e.g. the testnet site from the mainnet one), named when local data left by another network is cleared | none |
-| `NEXT_PUBLIC_MIDEN_PROVER_URL` | Full remote prover URL, or `local` to prove in the browser | `local` |
+| `NEXT_PUBLIC_MIDEN_PROVER_URL` | Full remote prover URL, or `local` to prove in the browser. See [Proving in the browser](#proving-in-the-browser) for when a remote prover is needed | `local` |
 | `NEXT_PUBLIC_MIDEN_REGISTRATION_CODE` | Default registration invitation code on devnet, local and custom networks (testnet pre-fills `00000`; mainnet requires the creator's code) | `guardian` |
 | `NEXT_PUBLIC_PARA_API_KEY` | Enables Para signing. Without it Para is not offered anywhere in the app | none |
 | `NEXT_PUBLIC_LOCAL_KEYS_ENABLED` | `true` offers local keys (a signing key kept unencrypted in the browser) in a production build on testnet, devnet or a local node. Ignored on mainnet and custom networks; at start-up the app also asks the node, and refuses local keys if its genesis is mainnet's or it cannot be reached. Development builds always offer them | off |
 | `NEXT_PUBLIC_PARA_ENVIRONMENT` | Para environment matching the key: `sandbox`, `beta` (for `beta_…` keys), `production`, or `development` (Para's local stack) | `development` |
+
+### Proving in the browser
+
+A transaction stays valid for a short time after it is built (about 54 seconds
+on mainnet), and executing, proving and submitting must fit inside it. Proving
+runs single-threaded in the browser. Measured on SDK 0.19.2 with a production
+build, a multisig receiving one note, on a 12-core laptop, one run each:
+
+| Multisig | Signer keys | Proving | Result |
+|---|---|---|---|
+| 1-of-1 | ECDSA (Ledger; local keys by default) | about 19 s | executed |
+| 2-of-3 | ECDSA | about 20 s | executed |
+| 1-of-1 | Falcon | about 61 s | "the transaction expired before it could be submitted" |
+
+So an ECDSA multisig can prove in the browser, with less margin on slower
+machines. A Falcon multisig needs
+`NEXT_PUBLIC_MIDEN_PROVER_URL`. A remote prover sees the full transaction
+witness, including private note contents.
+
+Local keys sign with ECDSA unless the user picks Falcon in the header's KEYS
+menu, which is possible while no account is loaded.
 
 The app has no built-in network endpoints: RPC, note transport and prover come from these variables as plain `http(s)` origins such as `https://rpc.testnet.miden.io`, with no path, query or credentials (SDK shorthands such as `testnet` are rejected), and a missing or invalid value stops the app at start-up with a message naming the variable. Likewise there is no fallback Guardian URL. This prevents an RC/devnet browser client from silently connecting to the previous public deployment.
 

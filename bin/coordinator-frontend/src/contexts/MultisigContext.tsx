@@ -63,7 +63,7 @@ import {
   type StartupState,
 } from "@/lib/clientStartup";
 import { readNodeIdentity } from "@/lib/nodeRegistration";
-import { MAINNET_GENESIS, loadOrCreateSigner, localKeysAllowedOnNode } from "@/lib/signerOptions";
+import { LOCAL_KEY_SCHEME_KEY, MAINNET_GENESIS, loadOrCreateSigner, localKeysAllowedOnNode } from "@/lib/signerOptions";
 import type { SignerInfo } from "@/types/psm";
 import type { WalletSource } from "@/wallets/types";
 import { canExecute, getProposalActionState, proposalsToVerify } from "@/lib/proposalActions";
@@ -314,6 +314,8 @@ export interface MultisigContextValue {
   handleImportProposal: (json: string) => Promise<void>;
   handleDisconnect: () => void;
   setWalletSource: (source: WalletSource) => void;
+  /** Choose which local key (ECDSA or Falcon) signs; refused while an account is loaded. */
+  setLocalKeyScheme: (scheme: SignatureScheme) => void;
   /** Private notes of executed sends not yet delivered to their recipient. */
   undeliveredNotes: UndeliveredNote[];
   /** Try again to deliver this account's undelivered private notes. */
@@ -613,6 +615,17 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
 
   // Null means "not connected": an external wallet source never borrows the
   // browser's local key.
+  // Chooses which local key signs. An account binds its signer when it is
+  // created or loaded, so the choice is open only while none is loaded.
+  const setLocalKeyScheme = useCallback((scheme: SignatureScheme) => {
+    if (multisig) {
+      toast.error("Log out of this account to change the key type.");
+      return;
+    }
+    try { localStorage.setItem(LOCAL_KEY_SCHEME_KEY, scheme); } catch { /* the choice then lasts for this visit */ }
+    setSigner((current) => (current ? { ...current, activeScheme: scheme } : current));
+  }, [multisig]);
+
   const activeCommitment = useMemo(() => {
     if (walletSource === "ledger") return ledger.signer?.commitment ?? null;
     if (walletSource === "para")
@@ -2359,6 +2372,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       handleImportProposal,
       handleDisconnect,
       setWalletSource,
+      setLocalKeyScheme,
       clientStartup,
       retryClientStartup: startClient,
       storeResetNotice: storeResetNoticeText,
@@ -2390,6 +2404,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       accountOperationBusy,
       ledger,
       setWalletSource,
+      setLocalKeyScheme,
       midenClient,
       multisigClient,
       signer,
