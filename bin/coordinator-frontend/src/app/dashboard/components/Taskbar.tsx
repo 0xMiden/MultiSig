@@ -1,5 +1,5 @@
 "use client";
-import { LOCAL_KEYS_ENABLED, PARA_ENABLED } from "@/config/psm";
+import { PARA_ENABLED } from "@/config/psm";
 import { GuardianChoices } from "@/components/GuardianChoices";
 import React, { useState, useMemo } from "react";
 import { useMultisig } from "@/contexts/MultisigContext";
@@ -33,6 +33,7 @@ const TaskBar: React.FC<TaskBarProps> = () => {
     handleSync,
     multisig,
     paraSession,
+    localKeysAvailable,
     midenWalletSession,
     connectMidenWallet,
     openParaModal,
@@ -207,7 +208,7 @@ const TaskBar: React.FC<TaskBarProps> = () => {
 
           {/* Wallet Source Segmented Control */}
           <div className="flex items-center h-8 bg-[rgba(245,245,245,1)] rounded-[8px] p-0.5">
-            {LOCAL_KEYS_ENABLED && (
+            {localKeysAvailable && (
               <button
                 onClick={() => setWalletSource('local')}
                 className={`flex items-center px-3 h-full text-[11px] font-[500] rounded-[6px] transition-all ${
