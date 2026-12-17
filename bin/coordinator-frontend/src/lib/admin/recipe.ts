@@ -140,6 +140,48 @@ function base32Decode(input: string): string {
   return bytesToUtf8(new Uint8Array(out));
 }
 
+const isString = (v: unknown): v is string => typeof v === 'string' && v.length > 0;
+/** A u64 carried as a decimal string. */
+const isDecimal = (v: unknown): v is string => typeof v === 'string' && /^\d+$/.test(v);
+const isWordHex = (v: unknown): v is string => typeof v === 'string' && /^0x[0-9a-f]{64}$/i.test(v);
+
+/** The fields each action's arguments must have, beyond `action` itself. */
+const ACTION_ARGS: Record<AdminAction, (a: Record<string, unknown>) => boolean> = {
+  set_max_supply: (a) => isDecimal(a.maxSupply),
+  set_min_burn: (a) => isDecimal(a.minBurn),
+  set_note_fee: (a) => isString(a.noteScriptRoot) && isDecimal(a.feeAmount),
+  rbac_grant: (a) => isString(a.role) && isString(a.accountId),
+  rbac_revoke: (a) => isString(a.role) && isString(a.accountId),
+  rbac_set_admin: (a) => isString(a.role) && (a.adminRole === null || isString(a.adminRole)),
+  rbac_renounce: (a) => isString(a.role),
+  set_attester: (a) => isString(a.commitment) && typeof a.enabled === 'boolean',
+  pause: () => true,
+  unpause: () => true,
+  blocklist: (a) => isString(a.accountId) && typeof a.blocked === 'boolean',
+};
+
+/**
+ * Whether `value` is a well-formed recipe. A label's payload is written by whoever proposes, and a
+ * stored recipe by whatever wrote this origin's storage, so both are checked before anything
+ * describes or rebuilds them.
+ */
+export function isAdminRecipe(value: unknown): value is AdminRecipe {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const r = value as Record<string, unknown>;
+  const args = r.actionArgs as Record<string, unknown> | null | undefined;
+  return (
+    r.recipeVersion === 1
+    && typeof r.action === 'string' && Object.hasOwn(ACTION_ARGS, r.action)
+    && isString(r.senderAccountId) && isString(r.faucetId) && isString(r.feeFaucetId) && isString(r.networkId)
+    && (r.target === undefined || (LABEL_PREFIXES as readonly unknown[]).includes(r.target))
+    && isWordHex(r.saltHex)
+    && Number.isSafeInteger(r.boundBlockNum) && (r.boundBlockNum as number) >= 0
+    && (r.noteIdHex === undefined || typeof r.noteIdHex === 'string')
+    && typeof args === 'object' && args !== null && args.action === r.action
+    && ACTION_ARGS[r.action as AdminAction](args)
+  );
+}
+
 /**
  * Encodes a recipe into a note label of the form `<target prefix><base32>` (`usdcx_v1_` / `agg_v1_`),
  * where the payload is the JSON-serialized recipe with `noteIdHex` stripped
@@ -162,8 +204,8 @@ export function decodeRecipeLabel(label: string): AdminRecipe | null {
   if (!kind) return null;
   try {
     const json = base32Decode(label.slice(profileOf(kind).labelPrefix.length));
-    const recipe = JSON.parse(json) as AdminRecipe;
-    return recipeTarget(recipe) === kind ? recipe : null;
+    const recipe: unknown = JSON.parse(json);
+    return isAdminRecipe(recipe) && recipeTarget(recipe) === kind ? recipe : null;
   } catch {
     return null;
   }
@@ -211,7 +253,8 @@ export function loadRecipe(proposalId: string): AdminRecipe | null {
   try {
     const raw = window.localStorage.getItem(storageKey(proposalId));
     if (raw === null) return null;
-    return JSON.parse(raw) as AdminRecipe;
+    const recipe: unknown = JSON.parse(raw);
+    return isAdminRecipe(recipe) ? recipe : null;
   } catch {
     return null;
   }
