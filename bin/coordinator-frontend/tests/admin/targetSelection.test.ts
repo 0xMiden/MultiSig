@@ -117,7 +117,7 @@ describe('resolveShownTarget (one console at a time, chosen by tab)', () => {
 
 describe('proposalBelongsTo (each tab lists only its contract\'s proposals)', () => {
   const label = (target: AdminRecipe['target']) =>
-    encodeRecipeLabel({ recipeVersion: 1, action: 'pause', senderAccountId: '0xms', faucetId: target === 'agglayer' ? '0xb' : '0xa', target, args: {} } as AdminRecipe);
+    encodeRecipeLabel({ recipeVersion: 1, action: 'pause', senderAccountId: '0xms', faucetId: target === 'agglayer' ? '0xb' : '0xa', target, feeFaucetId: '0xfee', networkId: 'testnet', actionArgs: { action: 'pause' }, saltHex: '0x' + '1'.repeat(64), boundBlockNum: 1 });
   it('attributes a proposal by the contract kind in its recipe label', () => {
     expect(proposalBelongsTo({ proposalType: 'custom', rawProposalType: label('agglayer') }, 'agglayer')).toBe(true);
     expect(proposalBelongsTo({ proposalType: 'custom', rawProposalType: label('agglayer') }, 'usdcx')).toBe(false);

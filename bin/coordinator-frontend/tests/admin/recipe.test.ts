@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  encodeRecipeLabel, decodeRecipeLabel, deriveAdminSerial, recipeContractStatus, recipeTarget, type AdminRecipe,
+  encodeRecipeLabel, decodeRecipeLabel, deriveAdminSerial, isAdminRecipe, recipeContractStatus, recipeTarget, type AdminRecipe,
 } from '@/lib/admin/recipe';
 
 const salt = '0x' + '1'.repeat(64);
@@ -99,4 +99,60 @@ it('decodes a legacy usdcx_v1_ label to the recipe it was made from', () => {
     saltHex: '0x' + 'ab'.repeat(32), boundBlockNum: 123456,
   });
   expect(recipeTarget(decodeRecipeLabel(legacy)!)).toBe('usdcx');
+});
+
+// The label is written by whoever proposes: a payload that is not a recipe must decode to
+// null, never reach the code that describes or rebuilds it.
+describe('a label whose payload is not a well-formed recipe', () => {
+  const labelOf = (payload: unknown) => encodeRecipeLabel(payload as AdminRecipe);
+  const allActions: AdminRecipe['actionArgs'][] = [
+    { action: 'set_max_supply', maxSupply: '1000' },
+    { action: 'set_min_burn', minBurn: '5' },
+    { action: 'set_note_fee', noteScriptRoot: '0x' + 'a'.repeat(64), feeAmount: '7' },
+    { action: 'rbac_grant', role: 'PAUSER', accountId: '0xabc' },
+    { action: 'rbac_revoke', role: 'PAUSER', accountId: '0xabc' },
+    { action: 'rbac_set_admin', role: 'PAUSER', adminRole: null },
+    { action: 'rbac_set_admin', role: 'PAUSER', adminRole: 'ADMIN' },
+    { action: 'rbac_renounce', role: 'PAUSER' },
+    { action: 'set_attester', commitment: '0x' + 'b'.repeat(64), enabled: true },
+    { action: 'pause' },
+    { action: 'unpause' },
+    { action: 'blocklist', accountId: '0xabc', blocked: false },
+  ];
+
+  it('accepts every action the console can propose', () => {
+    for (const actionArgs of allActions) {
+      const recipe = { ...r, action: actionArgs.action, actionArgs };
+      expect(isAdminRecipe(recipe), actionArgs.action).toBe(true);
+      expect(decodeRecipeLabel(labelOf(recipe))).toEqual(recipe);
+    }
+  });
+
+  it.each([
+    ['an empty object', {}],
+    ['an array', []],
+    ['a string', 'pause'],
+    ['null', null],
+    ['an unknown action', { ...r, action: 'mint', actionArgs: { action: 'mint' } }],
+    ['arguments for another action', { ...r, action: 'pause', actionArgs: { action: 'unpause' } }],
+    ['missing arguments', { ...r, actionArgs: undefined }],
+    ['a number where a decimal string is required', { ...r, actionArgs: { action: 'set_max_supply', maxSupply: 1000 } }],
+    ['a non-decimal amount', { ...r, actionArgs: { action: 'set_max_supply', maxSupply: '1e3' } }],
+    ['a missing account id', { ...r, action: 'rbac_grant', actionArgs: { action: 'rbac_grant', role: 'PAUSER' } }],
+    ['a non-boolean flag', { ...r, action: 'blocklist', actionArgs: { action: 'blocklist', accountId: '0xabc', blocked: 'yes' } }],
+    ['another recipe version', { ...r, recipeVersion: 2 }],
+    ['a missing sender', { ...r, senderAccountId: undefined }],
+    ['a contract id that is not a string', { ...r, faucetId: 7 }],
+    ['a salt that is not a word', { ...r, saltHex: '0x12' }],
+    ['a negative bound block', { ...r, boundBlockNum: -1 }],
+    ['a fractional bound block', { ...r, boundBlockNum: 1.5 }],
+    ['an unknown contract kind', { ...r, target: 'bridge2' }],
+  ])('rejects %s', (_name, payload) => {
+    expect(isAdminRecipe(payload)).toBe(false);
+    // Whatever can be put into a label at all must decode to null.
+    const target = (payload as { target?: unknown } | null)?.target;
+    const encodable = typeof payload === 'object' && payload !== null && !Array.isArray(payload)
+      && (target === undefined || target === 'usdcx' || target === 'agglayer');
+    if (encodable) expect(decodeRecipeLabel(labelOf(payload))).toBeNull();
+  });
 });
