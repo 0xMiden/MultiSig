@@ -7,17 +7,27 @@ import wasmUrl from '@/lib/usdcxAdminWasm/usdcx_admin_notes_bg.wasm?url';
 import { deriveAdminSerial, type AdminRecipe } from '@/lib/admin/recipe';
 
 let ready = false;
+let loading: Promise<void> | undefined;
 
 /**
  * Initializes the vendored `usdcx-admin-notes` WASM module for browser use. Idempotent: safe to
- * call on every admin-console mount. Tests never call this — they load the wasm synchronously
- * via `initSync` (see `tests/roundtrip/deserialize.test.ts`) and then call
- * `__setInitializedForTests()` below.
+ * call on every admin-console mount, and callers that arrive while it is still loading share the
+ * one load rather than each fetching and instantiating the module. A failed load is not kept:
+ * every caller waiting on it gets the error, and the next call tries again. Tests never call
+ * this — they load the wasm synchronously via `initSync` (see `tests/roundtrip/deserialize.test.ts`)
+ * and then call `__setInitializedForTests()` below.
  */
-export async function initAdminWasm(): Promise<void> {
-  if (ready) return;
-  await init({ module_or_path: wasmUrl });
-  ready = true;
+export function initAdminWasm(): Promise<void> {
+  if (ready) return Promise.resolve();
+  loading ??= (async () => {
+    try {
+      await init({ module_or_path: wasmUrl });
+      ready = true;
+    } finally {
+      loading = undefined;
+    }
+  })();
+  return loading;
 }
 
 /**
