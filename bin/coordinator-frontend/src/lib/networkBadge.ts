@@ -1,0 +1,34 @@
+import type { MidenNetwork } from '@/lib/midenNetwork';
+
+export interface NetworkBadgeInfo {
+  label: string;
+  /** Only mainnet holds funds of value; the badge is drawn solid for it. */
+  realFunds: boolean;
+  title: string;
+}
+
+const LABELS: Record<MidenNetwork, string> = {
+  mainnet: 'MAINNET',
+  testnet: 'TESTNET',
+  devnet: 'DEVNET',
+  local: 'LOCAL NODE',
+  custom: 'CUSTOM NETWORK',
+};
+
+const NAMES: Record<MidenNetwork, string> = {
+  mainnet: 'Miden mainnet',
+  testnet: 'Miden testnet',
+  devnet: 'Miden devnet',
+  local: 'a local node',
+  custom: 'a custom network',
+};
+
+/** What the header shows so a user always knows which network this deployment is on. */
+export function networkBadge(network: MidenNetwork): NetworkBadgeInfo {
+  const realFunds = network === 'mainnet';
+  return {
+    label: LABELS[network],
+    realFunds,
+    title: `This app is connected to ${NAMES[network]}. Funds ${realFunds ? 'are real' : 'have no value'}.`,
+  };
+}
