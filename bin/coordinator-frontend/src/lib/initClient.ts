@@ -1,4 +1,5 @@
 import { MidenClient, AuthSecretKey } from '@miden-sdk/miden-sdk';
+import { LOCAL_KEY_SCHEME_KEY, initialLocalKeyScheme } from '@/lib/signerOptions';
 import { MIDEN_DB_NAME, MIDEN_RPC_URL, MIDEN_NOTE_TRANSPORT_URL, MIDEN_PROVER_URL } from '@/config/psm';
 import { normalizeCommitment } from '@/lib/helpers';
 import type { SignerInfo } from '@/types/psm';
@@ -72,7 +73,7 @@ export async function loadSignerKeys(): Promise<SignerInfo | null> {
     return {
       falcon: { commitment: falconCommitment, secretKey: falconSecretKey },
       ecdsa: { commitment: ecdsaCommitment, secretKey: ecdsaSecretKey },
-      activeScheme: 'falcon',
+      activeScheme: savedLocalKeyScheme(),
     };
   } catch (err) {
     throw new Error(`The local signer keys could not be decoded, so none were replaced: ${err instanceof Error ? err.message : String(err)}`);
@@ -156,6 +157,17 @@ export function initializeSigner(): SignerInfo {
   return {
     falcon: { commitment: falconCommitment, secretKey: falconSecretKey },
     ecdsa: { commitment: ecdsaCommitment, secretKey: ecdsaSecretKey },
-    activeScheme: 'falcon',
+    activeScheme: savedLocalKeyScheme(),
   };
+}
+
+/** The local key scheme chosen earlier in this browser, ECDSA when none was. */
+function savedLocalKeyScheme(): 'ecdsa' | 'falcon' {
+  let saved: string | null = null;
+  try {
+    saved = globalThis.localStorage?.getItem(LOCAL_KEY_SCHEME_KEY) ?? null;
+  } catch {
+    // Storage can be unavailable (private mode, blocked site data): use the default.
+  }
+  return initialLocalKeyScheme(saved);
 }
