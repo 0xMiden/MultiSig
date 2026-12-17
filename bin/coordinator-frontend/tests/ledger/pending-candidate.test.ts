@@ -9,6 +9,7 @@ import {
   msUntilUnlockable,
   releasePendingCandidate,
   UNLOCK_AFTER_MS,
+  cancelDecision,
 } from '../../src/lib/pendingCandidate';
 
 function guardianError(status: number, code: string, message: string): GuardianHttpError {
@@ -198,5 +199,38 @@ describe('pushed-execution marker', () => {
     expect(executionWasPushed('0xdef')).toBe(false);
     clearExecutionPushed('0xabc');
     expect(executionWasPushed('0xABC')).toBe(false);
+  });
+});
+
+describe('cancelDecision (what discarding a proposal does once Guardian was asked to release it)', () => {
+  it('discards when Guardian released the execution', () => {
+    expect(cancelDecision({ outcome: 'abandoned' })).toEqual({ kind: 'discard' });
+  });
+
+  it('discards when Guardian holds no execution for the proposal', () => {
+    expect(cancelDecision({ error: guardianError(404, 'delta_not_found', 'no delta') })).toEqual({ kind: 'discard' });
+  });
+
+  it('records the proposal as executed, not discarded, when its transaction landed after all', () => {
+    expect(cancelDecision({ outcome: 'landed' })).toEqual({
+      kind: 'executed',
+      message: 'This transaction was executed after all, so it was not discarded.',
+    });
+  });
+
+  it('keeps the proposal while Guardian still holds its execution', () => {
+    for (const outcome of ['retained', 'timeout'] as const) {
+      expect(cancelDecision({ outcome })).toEqual({
+        kind: 'unresolved',
+        message: 'Guardian still holds an execution of this proposal, which may yet land. It was not discarded; try again in a moment.',
+      });
+    }
+  });
+
+  it('keeps the proposal when Guardian could not be asked', () => {
+    expect(cancelDecision({ error: new TypeError('Failed to fetch') })).toEqual({
+      kind: 'unresolved',
+      message: 'Guardian could not be asked whether this proposal is being executed (Failed to fetch). It was not discarded; try again.',
+    });
   });
 });

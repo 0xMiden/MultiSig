@@ -9,7 +9,7 @@ import { describeAdminRecipe } from '@/lib/admin/describe';
 import { useAdminNoteConsumption } from '@/hooks/useAdminNoteConsumption';
 import { useMultisig } from '@/contexts/MultisigContext';
 import { useAdminTarget } from '@/contexts/AdminTargetContext';
-import type { ConsumptionState } from '@/lib/admin/consumption';
+import { canRetryExecution, type ConsumptionState } from '@/lib/admin/consumption';
 import { labelBindingDue, shownDescription } from '@/lib/admin/labelBinding';
 
 const STATE_LABELS: Record<ConsumptionState, string> = {
@@ -53,13 +53,9 @@ function AdminProposalRow({ proposal }: { proposal: Proposal }) {
   const { configured } = useAdminTarget();
   const unknownContract = recipe !== null && recipeContractStatus(recipe, configured) === 'unknown_contract';
 
-  // A fully-signed admin proposal that never executed (or whose execution did
-  // not land) can be retried — this re-syncs and re-executes at the current
-  // chain tip. If its signed block binding has since expired, the retry fails
-  // the same way and Discard is the resolution. Retry does nothing useful once
-  // the action has actually applied, or once another transaction took the
-  // proposal's nonce slot (`outdated`): then only Discard remains.
-  const canRetry = state === 'threshold_reached' || state === 'failed' || state === 'awaiting_consumption';
+  // Retry re-syncs and re-executes a fully signed proposal that has not executed. If its signed
+  // block binding has expired, the retry fails the same way and Discard is the resolution.
+  const canRetry = canRetryExecution(state);
   const isRetrying = executingProposal === proposal.id;
 
   return (

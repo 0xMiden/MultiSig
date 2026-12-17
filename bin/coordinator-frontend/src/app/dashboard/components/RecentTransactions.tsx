@@ -3,7 +3,7 @@ import React, { useState } from "react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import media from "../../../../public/media";
-import { isProposalActionable } from "@openzeppelin/miden-multisig-client";
+import { canExecute } from "@/lib/proposalActions";
 import { useMultisig } from "@/contexts/MultisigContext";
 import { useActivity } from "@/hooks/useActivity";
 import { RecentTransactionsProps } from "@/types";
@@ -27,7 +27,7 @@ function GroupLabel({ children }: { children: React.ReactNode }) {
  */
 const RecentTransactions: React.FC<RecentTransactionsProps> = ({ fixedHeight = false }) => {
   const router = useRouter();
-  const { proposals: live, handleCancelProposal, cancelingProposal, handleExecuteProposal, executingProposal } = useMultisig();
+  const { proposals: live, handleCancelProposal, cancelingProposal, handleExecuteProposal, executingProposal, accountNonce } = useMultisig();
   const { transactions, proposals, discarded, loading, error } = useActivity();
   const [showDiscarded, setShowDiscarded] = useState(false);
 
@@ -86,7 +86,10 @@ const RecentTransactions: React.FC<RecentTransactionsProps> = ({ fixedHeight = f
             {proposals.length > 0 && <GroupLabel>Proposals · not on chain yet</GroupLabel>}
             {proposals.map((p) => {
               const liveProposal = live.find((x) => x.id === p.id);
-              const canRetry = !!liveProposal && isProposalActionable(liveProposal);
+              // The rule the Execute button uses: ready, not failed verification, and its nonce
+              // slot not taken by another transaction.
+              const canRetry = !!liveProposal && canExecute(liveProposal)
+                && (accountNonce === null || BigInt(liveProposal.nonce) > accountNonce);
               const isRetrying = executingProposal === p.id;
               const isDiscarding = cancelingProposal === p.id;
               return (

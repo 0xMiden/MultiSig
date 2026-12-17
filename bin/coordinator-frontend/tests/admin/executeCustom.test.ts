@@ -77,3 +77,35 @@ describe('executeCustomProposal', () => {
     expect(ms.prepareCustomExecution).not.toHaveBeenCalled();
   });
 });
+
+// `prepareCustomExecution` pushes the execution to Guardian, which then holds the account's lock.
+// Everything after it can still fail, and the caller releases the lock only if it was told.
+describe('runCustomExecution and the Guardian lock', () => {
+  const built = { request: { serialize: () => FIXED_BYTES } };
+
+  it('reports the push as soon as Guardian has it, even when building the final request then fails', async () => {
+    const order: string[] = [];
+    const ms = {
+      prepareCustomExecution: vi.fn(async () => { order.push('prepare'); return SENTINEL_ADVICE; }),
+      submitTransaction: vi.fn(),
+    };
+    const onPushed = vi.fn(() => { order.push('pushed'); });
+    const buildBuilder = vi.fn(async () => { order.push('build'); throw new Error('rebuild failed'); });
+
+    await expect(
+      runCustomExecution(ms as never, recipe, vi.fn().mockResolvedValue(built), buildBuilder, 'proposal-1', onPushed),
+    ).rejects.toThrow('rebuild failed');
+
+    expect(order).toEqual(['prepare', 'pushed', 'build']);
+    expect(ms.submitTransaction).not.toHaveBeenCalled();
+  });
+
+  it('reports no push when Guardian refused the execution', async () => {
+    const ms = { prepareCustomExecution: vi.fn().mockRejectedValue(new Error('binding mismatch')), submitTransaction: vi.fn() };
+    const onPushed = vi.fn();
+    await expect(
+      runCustomExecution(ms as never, recipe, vi.fn().mockResolvedValue(built), vi.fn(), 'proposal-1', onPushed),
+    ).rejects.toThrow('binding mismatch');
+    expect(onPushed).not.toHaveBeenCalled();
+  });
+});

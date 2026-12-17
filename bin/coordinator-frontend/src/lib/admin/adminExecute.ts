@@ -49,9 +49,14 @@ export async function runCustomExecution(
   buildReq: (recipe: AdminRecipe) => Promise<BuiltCustomExecutionRequest>,
   buildBuilder: (recipe: AdminRecipe) => Promise<BuiltCustomExecutionBuilder>,
   proposalId: string,
+  onPushed?: () => void,
 ): Promise<void> {
   const { request } = await buildReq(recipe);
   const advice = await ms.prepareCustomExecution(proposalId, request.serialize());
+  // `prepareCustomExecution` has pushed the execution to Guardian, which now holds the account's
+  // lock for it. Say so before anything else can fail: the caller releases the lock on a failure
+  // only when it knows the push happened.
+  onPushed?.();
 
   const { builder } = await buildBuilder(recipe);
   await ms.submitTransaction(proposalId, builder.extendAdviceMap(advice).build());
@@ -72,6 +77,8 @@ export async function executeCustomProposal(
   ms: CustomExecutionSubmitter,
   client: MidenClient,
   proposal: CustomExecutionProposal,
+  /** Called once Guardian holds this execution (and so the account's lock). */
+  onPushed?: () => void,
 ): Promise<void> {
   const recipe =
     loadRecipe(proposal.id) ??
@@ -86,5 +93,6 @@ export async function executeCustomProposal(
     (r) => buildAdminTransactionRequest(client, r),
     (r) => buildAdminTransactionRequestBuilder(client, r),
     proposal.id,
+    onPushed,
   );
 }

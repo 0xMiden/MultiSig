@@ -10,7 +10,8 @@ import { AdminTargetSwitcher } from '@/components/admin/AdminTargetSwitcher';
 import { resolveActionSender, type ActionSender } from '@/lib/admin/directAction';
 import { noRolesSentence, showsActionCards } from '@/lib/admin/targetSelection';
 import { actionFormKey, type AdminTarget } from '@/lib/admin/target';
-import { decodeRecipeLabel, type AdminAction, type AdminRecipe } from '@/lib/admin/recipe';
+import { type AdminAction, type AdminRecipe } from '@/lib/admin/recipe';
+import { inflightAdminRecipes } from '@/lib/admin/guardrails';
 import { AdminFundingCard } from './components/AdminFundingCard';
 import { FaucetStateCard } from './components/FaucetStateCard';
 import { BridgeStateCard } from './components/BridgeStateCard';
@@ -43,19 +44,17 @@ const FORM_OF: Record<AdminAction, ComponentType<ActionFormProps>> = {
 };
 
 export default function AdminPage() {
-  const { proposals, multisig, walletSource, midenWalletSession } = useMultisig();
+  const { proposals, multisig, walletSource, midenWalletSession, dismissedProposalIds } = useMultisig();
   const { state, configured, active, activeKind, shownTarget, shownEvaluation } = useAdminTarget();
   const configuredTargets = configured;
   const faucetBytesState = useMemo(() => bytesStateOf(shownEvaluation, state), [shownEvaluation, state]);
 
   // Other not-yet-finalized admin proposals, for the revoke-in-flight guardrail. Memoized so a
   // guardrail check doesn't get a new array identity on every render for no reason.
-  const inflightRecipes = useMemo<AdminRecipe[]>(() => {
-    return proposals
-      .filter((p) => p.metadata.proposalType === 'custom' && p.status !== 'finalized')
-      .map((p) => (p.metadata.proposalType === 'custom' ? decodeRecipeLabel(p.metadata.rawProposalType) : null))
-      .filter((r): r is AdminRecipe => r !== null);
-  }, [proposals]);
+  const inflightRecipes = useMemo<AdminRecipe[]>(
+    () => inflightAdminRecipes(proposals, dismissedProposalIds),
+    [proposals, dismissedProposalIds],
+  );
 
   if (!isAdminMode) {
     return (
