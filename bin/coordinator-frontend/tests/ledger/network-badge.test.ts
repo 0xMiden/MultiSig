@@ -83,3 +83,14 @@ describe('a build whose label and node disagree', () => {
     expect(networkBadge('testnet', { nodeIsMainnet: false })).toEqual(networkBadge('testnet'));
   });
 });
+
+describe('a node that could not be asked which network it is', () => {
+  it('keeps the label but says the node did not confirm it', () => {
+    expect(networkBadge('testnet', { nodeUnconfirmed: true })).toEqual({
+      label: 'TESTNET',
+      realFunds: false,
+      title: 'This app is set up for Miden testnet, but the node could not confirm which network it is. Check before sending funds.',
+    });
+    expect(networkBadge('mainnet', { nodeUnconfirmed: true })).toEqual(networkBadge('mainnet'));
+  });
+});

@@ -29,9 +29,11 @@ export interface NetworkBadgeFacts {
   networkSettingInvalid?: boolean;
   /** The node this app reached reports mainnet's genesis. */
   nodeIsMainnet?: boolean;
+  /** The node could not be asked which network it is, so the label is the build's setting only. */
+  nodeUnconfirmed?: boolean;
 }
 
-export function networkBadge(network: MidenNetwork, { networkSettingInvalid = false, nodeIsMainnet = false }: NetworkBadgeFacts = {}): NetworkBadgeInfo {
+export function networkBadge(network: MidenNetwork, { networkSettingInvalid = false, nodeIsMainnet = false, nodeUnconfirmed = false }: NetworkBadgeFacts = {}): NetworkBadgeInfo {
   // The label is a setting; the node is the fact. A build set up for another
   // network but connected to mainnet must never say its funds have no value.
   if (nodeIsMainnet && network !== 'mainnet') {
@@ -48,6 +50,14 @@ export function networkBadge(network: MidenNetwork, { networkSettingInvalid = fa
       label: 'NETWORK NOT CONFIGURED',
       realFunds: false,
       title: 'This deployment has no valid network setting. Do not send funds.',
+    };
+  }
+  // A test-network label the node did not confirm is only the build's word for it.
+  if (nodeUnconfirmed && network !== 'mainnet') {
+    return {
+      label: LABELS[network],
+      realFunds: false,
+      title: `This app is set up for ${NAMES[network]}, but the node could not confirm which network it is. Check before sending funds.`,
     };
   }
   const realFunds = network === 'mainnet';
