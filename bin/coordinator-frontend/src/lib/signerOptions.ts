@@ -29,3 +29,46 @@ export function signerAlternatives({ para, localKeys }: { para: boolean; localKe
   const names = ['Ledger', ...(para ? ['Para'] : []), ...(localKeys ? ['local keys'] : [])];
   return names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}`;
 }
+
+/** Genesis commitment of Miden mainnet, as the node's Status reports it. */
+export const MAINNET_GENESIS = '0x059cbb0195177b6e39f64f489912ef503cd8d3dffdf1a38b31f3cb504d1ebcef';
+
+/**
+ * Whether local keys may be set up against the node this app reached. The
+ * build's network label is a setting; the node's genesis is the fact. A
+ * production build refuses local keys on mainnet and when the node could not
+ * be asked (`genesis` null). Development builds are not restricted.
+ */
+export function localKeysAllowedOnNode({ nodeEnv, genesis }: { nodeEnv: string | undefined; genesis: string | null }): boolean {
+  if (nodeEnv !== 'production') return true;
+  return genesis !== null && genesis.toLowerCase() !== MAINNET_GENESIS;
+}
+
+type Exclusive = <T>(run: () => Promise<T>) => Promise<T>;
+
+/** One holder at a time across this origin's tabs (Web Locks); runs directly where the API is missing. */
+const acrossTabs: Exclusive = (run) =>
+  typeof navigator !== 'undefined' && navigator.locks
+    ? (navigator.locks.request('miden-multisig-signer-keys', run) as ReturnType<typeof run>)
+    : run();
+
+/**
+ * The stored local signer, or a new one generated and saved. Held under a
+ * cross-tab lock: two tabs starting together would otherwise both find no
+ * key, each generate one, and the later save would replace the key the other
+ * tab is already using.
+ */
+export function loadOrCreateSigner<T>({ load, create, save, lock = acrossTabs }: {
+  load: () => Promise<T | null>;
+  create: () => T;
+  save: (signer: T) => Promise<void>;
+  lock?: Exclusive;
+}): Promise<T> {
+  return lock(async () => {
+    const stored = await load();
+    if (stored) return stored;
+    const created = create();
+    await save(created);
+    return created;
+  });
+}
