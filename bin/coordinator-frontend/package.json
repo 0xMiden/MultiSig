@@ -61,7 +61,7 @@
   },
   "overrides": {
     "postcss": "$postcss",
-    "ws": "8.22.0",
+    "ws": "8.23.3",
     "@farcaster/miniapp-sdk": "0.3.0",
     "source-map-js": "1.2.2",
     "@miden-sdk/miden-sdk": "$@miden-sdk/miden-sdk"
