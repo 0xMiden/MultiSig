@@ -88,10 +88,13 @@ export async function findLockedCandidate(
       // Several open proposals can share a nonce (Guardian 0.18.1 labels each
       // with the account nonce it reaches): the candidate is the one whose
       // summary Guardian holds. Empty when none matches.
+      // A lone proposal at the nonce is checked the same way: the local list
+      // can be stale, and the candidate may be a transaction it does not hold.
+      // Only a candidate Guardian returns without its summary is taken on trust.
       const sharing = proposals.filter((p) => p.nonce === proposal.nonce);
+      const data = delta.deltaPayload?.txSummary?.data;
       let proposalId = proposal.id;
-      if (sharing.length > 1) {
-        const data = delta.deltaPayload?.txSummary?.data;
+      if (typeof data === 'string' || sharing.length > 1) {
         const commitment = typeof data === 'string' ? commitmentOf(data) : '';
         proposalId = sharing.find((p) => commitment && sameWord(p.id, commitment))?.id ?? '';
       }
