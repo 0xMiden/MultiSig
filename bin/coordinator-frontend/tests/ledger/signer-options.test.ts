@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { localKeysEnabled, paraEnabled, signerAlternatives } from '../../src/lib/signerOptions';
+import { MAINNET_GENESIS, loadOrCreateSigner, localKeysAllowedOnNode, localKeysEnabled, paraEnabled, signerAlternatives } from '../../src/lib/signerOptions';
 
 describe('localKeysEnabled (a signing key kept unencrypted in the browser)', () => {
   it('is always on in a development build', () => {
@@ -36,5 +36,71 @@ describe('signerAlternatives', () => {
     expect(signerAlternatives({ para: true, localKeys: false })).toBe('Ledger or Para');
     expect(signerAlternatives({ para: false, localKeys: true })).toBe('Ledger or local keys');
     expect(signerAlternatives({ para: true, localKeys: true })).toBe('Ledger, Para or local keys');
+  });
+});
+
+describe('localKeysAllowedOnNode (the node, not the build label, says which network this is)', () => {
+  const TESTNET_GENESIS = '0x280189b64c3a22c9d8e6e6c2cd567f58c528fee3b73724a6d855066642d7e567';
+
+  it('refuses local keys in a production build whose node is mainnet, whatever the build was labelled', () => {
+    expect(localKeysAllowedOnNode({ nodeEnv: 'production', genesis: MAINNET_GENESIS })).toBe(false);
+    expect(localKeysAllowedOnNode({ nodeEnv: 'production', genesis: MAINNET_GENESIS.toUpperCase().replace('0X', '0x') })).toBe(false);
+  });
+
+  it('refuses them in a production build when the node could not be asked', () => {
+    expect(localKeysAllowedOnNode({ nodeEnv: 'production', genesis: null })).toBe(false);
+  });
+
+  it('allows them in a production build on another network', () => {
+    expect(localKeysAllowedOnNode({ nodeEnv: 'production', genesis: TESTNET_GENESIS })).toBe(true);
+  });
+
+  it('leaves development builds as they were', () => {
+    expect(localKeysAllowedOnNode({ nodeEnv: 'development', genesis: null })).toBe(true);
+    expect(localKeysAllowedOnNode({ nodeEnv: 'development', genesis: MAINNET_GENESIS })).toBe(true);
+  });
+});
+
+describe('loadOrCreateSigner (two tabs starting at once)', () => {
+  const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 1));
+  function store() {
+    let saved: string | null = null;
+    let made = 0;
+    return {
+      load: async () => { await tick(); return saved; },
+      create: () => { made += 1; return `key-${made}`; },
+      save: async (key: string) => { await tick(); saved = key; },
+      get made() { return made; },
+      get saved() { return saved; },
+    };
+  }
+  // What the Web Locks API gives two tabs: one holder at a time.
+  function exclusive() {
+    let tail: Promise<unknown> = Promise.resolve();
+    return <T>(run: () => Promise<T>): Promise<T> => {
+      const next = tail.then(run, run);
+      tail = next.catch(() => undefined);
+      return next;
+    };
+  }
+
+  it('generates one key and gives both tabs the same one', async () => {
+    const s = store();
+    const lock = exclusive();
+    const [a, b] = await Promise.all([
+      loadOrCreateSigner({ load: s.load, create: s.create, save: s.save, lock }),
+      loadOrCreateSigner({ load: s.load, create: s.create, save: s.save, lock }),
+    ]);
+    expect(s.made).toBe(1);
+    expect(a).toBe('key-1');
+    expect(b).toBe('key-1');
+    expect(s.saved).toBe('key-1');
+  });
+
+  it('returns the stored key without generating', async () => {
+    const s = store();
+    await s.save('existing');
+    await expect(loadOrCreateSigner({ load: s.load, create: s.create, save: s.save, lock: exclusive() })).resolves.toBe('existing');
+    expect(s.made).toBe(0);
   });
 });

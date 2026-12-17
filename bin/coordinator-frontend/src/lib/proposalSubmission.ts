@@ -50,16 +50,35 @@ const retrying = new WeakSet<object>();
  * with that method.
  */
 export function retryProposalSubmission(multisig: object, options: RetryOptions = {}): boolean {
-  const target = multisig as { guardian?: unknown; setGuardianClient?: (client: unknown) => void };
+  const target = multisig as GuardianUser;
   if (!wrapGuardian(target.guardian, options)) return false;
+  usedBy(target.guardian as object, target);
   const setGuardianClient = target.setGuardianClient;
   if (typeof setGuardianClient === 'function') {
     target.setGuardianClient = function setAndWrap(client: unknown) {
       setGuardianClient.call(multisig, client);
-      wrapGuardian(client, options);
+      if (wrapGuardian(client, options)) usedBy(client as object, target);
     };
   }
   return true;
+}
+
+interface GuardianUser { guardian?: unknown; setGuardianClient?: (client: unknown) => void }
+
+// The multisigs that were given each wrapped Guardian client. A retry goes
+// ahead only while one of them still points at that client: after a Guardian
+// switch, a waiting retry must not submit to the Guardian the user left.
+const users = new WeakMap<object, Set<GuardianUser>>();
+function usedBy(client: object, multisig: GuardianUser): void {
+  const set = users.get(client) ?? new Set<GuardianUser>();
+  set.add(multisig);
+  users.set(client, set);
+}
+function stillInUse(client: object): boolean {
+  const set = users.get(client);
+  if (!set) return true;
+  for (const multisig of set) if (multisig.guardian === client) return true;
+  return false;
 }
 
 function wrapGuardian(client: unknown, options: RetryOptions): boolean {
@@ -82,6 +101,7 @@ function wrapGuardian(client: unknown, options: RetryOptions): boolean {
         if (attempt >= attempts || !isTransientGuardianError(error)) throw error;
         onRetry?.(attempt, error);
         await sleep(delaysMs[Math.min(attempt - 1, delaysMs.length - 1)] ?? 0);
+        if (!stillInUse(guardian)) throw error;
       }
     }
   };

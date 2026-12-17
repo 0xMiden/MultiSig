@@ -48,7 +48,7 @@ NEXT_PUBLIC_MIDEN_REGISTRATION_CODE=guardian
 | `NEXT_PUBLIC_MIDEN_PROVER_URL` | Full remote prover URL, or `local` to prove in the browser | `local` |
 | `NEXT_PUBLIC_MIDEN_REGISTRATION_CODE` | Default registration invitation code on devnet, local and custom networks (testnet pre-fills `00000`; mainnet requires the creator's code) | `guardian` |
 | `NEXT_PUBLIC_PARA_API_KEY` | Enables Para signing. Without it Para is not offered anywhere in the app | none |
-| `NEXT_PUBLIC_LOCAL_KEYS_ENABLED` | `true` offers local keys (a signing key kept unencrypted in the browser) in a production build on testnet, devnet or a local node. Ignored on mainnet and custom networks. Development builds always offer them | off |
+| `NEXT_PUBLIC_LOCAL_KEYS_ENABLED` | `true` offers local keys (a signing key kept unencrypted in the browser) in a production build on testnet, devnet or a local node. Ignored on mainnet and custom networks; at start-up the app also asks the node, and refuses local keys if its genesis is mainnet's or it cannot be reached. Development builds always offer them | off |
 | `NEXT_PUBLIC_PARA_ENVIRONMENT` | Para environment matching the key: `sandbox`, `beta` (for `beta_…` keys), `production`, or `development` (Para's local stack) | `development` |
 
 The app has no built-in network endpoints: RPC, note transport and prover come from these variables as plain `http(s)` origins such as `https://rpc.testnet.miden.io`, with no path, query or credentials (SDK shorthands such as `testnet` are rejected), and a missing or invalid value stops the app at start-up with a message naming the variable. Likewise there is no fallback Guardian URL. This prevents an RC/devnet browser client from silently connecting to the previous public deployment.
