@@ -3,7 +3,7 @@
 //!
 //! Interop is bytes-only: `Word`/`NoteScriptRoot`/`Account` cross the
 //! boundary as serialized bytes (round-tripped with the `@miden-sdk` types on the
-//! JS side, which share the same 0.17 serialization); account ids cross as hex.
+//! JS side, which share the same 0.19 serialization); account ids cross as hex.
 //! Each builder returns a serialized `Note` (`Uint8Array`); the frontend
 //! deserializes it with `@miden-sdk`'s `Note.deserialize`.
 

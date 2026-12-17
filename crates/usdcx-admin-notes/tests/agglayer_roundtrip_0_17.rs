@@ -1,5 +1,5 @@
 //! Round-trip guard for the AggLayer bridge: the RBAC and pause notes this crate builds are
-//! consumed by a deployed-equivalent 0.17 bridge (the published `miden-agglayer` crate's own
+//! consumed by a deployed-equivalent 0.19 bridge (the published `miden-agglayer` crate's own
 //! builder), and its role gates are enforced on chain.
 
 use miden_protocol::account::{Account, StorageSlotName, StorageSlotPatch};
