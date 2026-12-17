@@ -136,9 +136,10 @@ describe('findLockedCandidate', () => {
     const commitmentOf = (data: string) => (data === 'summary-of-b' ? '0xB' : '0xff');
     const lookup = await findLockedCandidate(multisig, [{ id: '0xa', nonce: 5 }, { id: '0xb', nonce: 5 }], commitmentOf);
     expect(lookup).toEqual({ kind: 'found', candidate: { proposalId: '0xb', nonce: 5, lockedAt: Date.parse(lockedAt) } });
-    // Never blames one of them when the summary matches none.
+    // Never blames one of them when the summary matches none: the candidate is
+    // named by its own commitment, which is its proposal id.
     const unknown = await findLockedCandidate(multisig, [{ id: '0xa', nonce: 5 }, { id: '0xc', nonce: 5 }], commitmentOf);
-    expect(unknown).toMatchObject({ kind: 'found', candidate: { proposalId: '' } });
+    expect(unknown).toMatchObject({ kind: 'found', candidate: { proposalId: '0xB' } });
   });
 
   it('never names a lone proposal at the nonce when Guardian holds another transaction there', async () => {
@@ -148,9 +149,17 @@ describe('findLockedCandidate', () => {
     const commitmentOf = (data: string) => (data === 'summary-of-b' ? '0xB' : '0xff');
     // A stale local list holds only 0xa at nonce 5; Guardian's candidate is 0xb.
     const stale = await findLockedCandidate(multisig, [{ id: '0xa', nonce: 5 }], commitmentOf);
-    expect(stale).toMatchObject({ kind: 'found', candidate: { proposalId: '', nonce: 5 } });
+    // It is named by the commitment of the summary Guardian holds, so it can
+    // still be unlocked when a sync never brings that proposal into the list.
+    expect(stale).toMatchObject({ kind: 'found', candidate: { proposalId: '0xB', nonce: 5 } });
     const matching = await findLockedCandidate(multisig, [{ id: '0xb', nonce: 5 }], commitmentOf);
     expect(matching).toMatchObject({ kind: 'found', candidate: { proposalId: '0xb' } });
+  });
+
+  it('names no proposal when several share the nonce and Guardian returns no summary to tell them apart', async () => {
+    const multisig = withDeltas({ 5: async () => ({ status: { status: 'candidate', timestamp: lockedAt } }) });
+    const lookup = await findLockedCandidate(multisig, [{ id: '0xa', nonce: 5 }, { id: '0xb', nonce: 5 }]);
+    expect(lookup).toMatchObject({ kind: 'found', candidate: { proposalId: '' } });
   });
 
   it('reports none when no open proposal is a candidate', async () => {
