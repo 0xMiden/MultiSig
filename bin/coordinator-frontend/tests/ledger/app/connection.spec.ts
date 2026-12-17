@@ -63,7 +63,7 @@ for(const {route,cookie} of [{route:'/dashboard/home',cookie:true},{route:'/logi
     await page.addInitScript(()=>{
       if(sessionStorage.getItem('seeded'))return;
       sessionStorage.setItem('seeded','1');
-      localStorage.setItem('midenStoreSdkVersion','0.19.0');
+      localStorage.setItem('midenStoreSdkVersion','0.19.2');
       localStorage.setItem('midenStoreNetwork','https://rpc.other.example genesis 0x00');
     });
     await page.goto(route);
