@@ -36,7 +36,8 @@ jobs:
 
   frontend:
     name: frontend
-    runs-on: ubuntu-latest
+    # Playwright 1.56 has no browser build for Ubuntu 26.04, which ubuntu-latest now is.
+    runs-on: ubuntu-24.04
     if: github.event.pull_request.draft == false
     defaults:
       run:
