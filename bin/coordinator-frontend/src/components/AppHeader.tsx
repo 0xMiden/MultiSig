@@ -1,6 +1,6 @@
 'use client';
 
-import { GUARDIAN_ENDPOINT, LOCAL_KEYS_ENABLED } from '@/config/psm';
+import { GUARDIAN_ENDPOINT, LOCAL_KEYS_ENABLED, PARA_ENABLED } from '@/config/psm';
 import { GuardianChoices } from '@/components/GuardianChoices';
 import React, { useState, useEffect, useRef } from 'react';
 import { useMultisig } from '@/contexts/MultisigContext';
@@ -120,7 +120,7 @@ export function AppHeader() {
                   </button>
                 )}
 
-                {paraSession.connected ? (
+                {!PARA_ENABLED ? null : paraSession.connected ? (
                   <button
                     onClick={() => { setWalletSource('para'); setWalletPopoverOpen(false); }}
                     className={`w-full text-left px-3 py-2 text-[11px] rounded-sm border ${
@@ -137,7 +137,7 @@ export function AppHeader() {
                     CONNECT PARA WALLET
                   </button>
                 )}
-                {paraSession.connected && paraSession.commitment && (
+                {PARA_ENABLED && paraSession.connected && paraSession.commitment && (
                   <div
                     className="text-[10px] text-gray-500 px-3 cursor-pointer hover:text-black break-all"
                     onClick={() => handleCopy(paraSession.commitment!, 'Para commitment')}

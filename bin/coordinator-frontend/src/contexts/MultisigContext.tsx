@@ -52,7 +52,7 @@ import {
   type LatestPrivateNote,
 } from "@/lib/multisigApi";
 import type { ExternalSignerParams } from "@/lib/multisigApi";
-import { CONFIG_ERRORS, GUARDIAN_ENDPOINT, LOCAL_KEYS_ENABLED, MIDEN_DB_NAME, MIDEN_NETWORK, MIDEN_RPC_URL, MIDEN_SDK_VERSION, OTHER_NETWORK_APP_URL } from "@/config/psm";
+import { CONFIG_ERRORS, GUARDIAN_ENDPOINT, LOCAL_KEYS_ENABLED, PARA_ENABLED, MIDEN_DB_NAME, MIDEN_NETWORK, MIDEN_RPC_URL, MIDEN_SDK_VERSION, OTHER_NETWORK_APP_URL } from "@/config/psm";
 import { assertInvitationCodeValid, fundsOnRegistration, invitationCodeRequired } from "@/lib/midenNetwork";
 import {
   assertConfigured,
@@ -66,7 +66,7 @@ import {
 import { readNodeIdentity } from "@/lib/nodeRegistration";
 import type { SignerInfo } from "@/types/psm";
 import type { WalletSource } from "@/wallets/types";
-import { getProposalActionState } from "@/lib/proposalActions";
+import { getProposalActionState, proposalsToVerify } from "@/lib/proposalActions";
 import { useParaSession } from "@/hooks/useParaSession";
 import { useLedgerSession, type LedgerSession } from "@/hooks/useLedgerSession";
 import { deployedGuardianUrlProblem, normalizeGuardianUrl, switchGuardianProblem } from "@/lib/guardianUrl";
@@ -437,6 +437,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
     if (typeof window === "undefined") return "miden-wallet";
     const saved = localStorage.getItem("currentWalletSource") as WalletSource | null;
     if (saved === "local" && !LOCAL_KEYS_ENABLED) return "miden-wallet";
+    if (saved === "para" && !PARA_ENABLED) return "miden-wallet";
     return saved ?? "miden-wallet";
   });
   const [paraModalOpen, setParaModalOpen] = useState(false);
@@ -520,6 +521,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
   const setWalletSource = useCallback((source: WalletSource) => {
     if (source === walletSource) return;
     if (source === "local" && !LOCAL_KEYS_ENABLED) return;
+    if (source === "para" && !PARA_ENABLED) return;
     if (accountOperationBusy) {
       toast.error("Finish or cancel the current account operation before switching wallets.");
       return;
@@ -1478,12 +1480,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       }
     }
 
-    const retryable = proposals.filter(
-      (proposal) =>
-        proposal.verification.status === "failed"
-        && proposal.verification.retryable
-        && !automaticVerificationRetries.current.has(proposal.id),
-    );
+    const retryable = proposalsToVerify(proposals, automaticVerificationRetries.current);
     if (retryable.length === 0 || syncingState || walletSource === "ledger") return;
 
     retryable.forEach((proposal) => automaticVerificationRetries.current.add(proposal.id));
@@ -1927,7 +1924,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
   }, [checkPrivateNotes]);
 
   /**
-   * Asks Guardian to abandon the candidate at `nonce` and reports the outcome.
+   * Asks Guardian to abandon `candidate` and reports the outcome.
    * Guardian re-checks the chain first and refuses if the transaction landed.
    */
   const releaseLock = useCallback(
@@ -1944,7 +1941,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       try {
         let outcome;
         try {
-          outcome = await releasePendingCandidate(ms, candidate.nonce, { cancelled: () => !stillCurrent() });
+          outcome = await releasePendingCandidate(ms, candidate, { cancelled: () => !stillCurrent() });
         } catch (err) {
           if (!stillCurrent()) return;
           setPendingCandidateWarning(null);
