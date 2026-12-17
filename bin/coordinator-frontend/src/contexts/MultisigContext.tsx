@@ -83,7 +83,7 @@ import {
 import { readNodeIdentity } from "@/lib/nodeRegistration";
 import type { SignerInfo } from "@/types/psm";
 import type { WalletSource } from "@/wallets/types";
-import { getProposalActionState } from "@/lib/proposalActions";
+import { getProposalActionState, proposalsToVerify } from "@/lib/proposalActions";
 import { useParaSession } from "@/hooks/useParaSession";
 import { useLedgerSession, type LedgerSession } from "@/hooks/useLedgerSession";
 import { deployedGuardianUrlProblem, normalizeGuardianUrl, switchGuardianProblem } from "@/lib/guardianUrl";
@@ -1531,12 +1531,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       }
     }
 
-    const retryable = proposals.filter(
-      (proposal) =>
-        proposal.verification.status === "failed"
-        && proposal.verification.retryable
-        && !automaticVerificationRetries.current.has(proposal.id),
-    );
+    const retryable = proposalsToVerify(proposals, automaticVerificationRetries.current);
     if (retryable.length === 0 || syncingState || walletSource === "ledger") return;
 
     retryable.forEach((proposal) => automaticVerificationRetries.current.add(proposal.id));
