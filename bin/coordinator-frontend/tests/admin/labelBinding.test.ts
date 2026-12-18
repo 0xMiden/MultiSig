@@ -92,3 +92,12 @@ describe('shownDescription (what the list shows for each outcome)', () => {
     expect(shownDescription(undefined, false)).toEqual({ show: true, tone: 'muted', note: 'As described by its proposer; no longer checked, since it cannot be signed.' });
   });
 });
+
+describe('a proposal that was checked and then executed', () => {
+  it('keeps showing its description as checked, not as the proposer\'s word', () => {
+    expect(shownDescription({ status: 'verified' }, false)).toEqual({ show: true, tone: 'ok', note: null });
+  });
+  it('still never shows a mismatched one', () => {
+    expect(shownDescription({ status: 'mismatch', message: 'm' }, false)).toEqual({ show: false, tone: 'danger', note: 'm' });
+  });
+});
