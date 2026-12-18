@@ -63,3 +63,33 @@ describe('fetchFaucetAccount', () => {
     await expect(fetchFaucetAccount(client, FAUCET)).rejects.toThrow('account not found on the node');
   });
 });
+
+// Every configured contract is read in parallel, every 30 s and right after each Sync: the
+// client's sync must not run once per contract, nor again right after the app synced.
+describe('fetchFaucetAccount syncs the client once per read', () => {
+  it('shares one sync between contracts read at the same time', async () => {
+    let finish: () => void = () => undefined;
+    const { client, sync } = fakeClient({
+      get: vi.fn(async () => fakeAccount('local')),
+      sync: () => new Promise<void>((resolve) => { finish = resolve; }),
+    });
+    const reads = Promise.all([fetchFaucetAccount(client, FAUCET), fetchFaucetAccount(client, '0x1'), fetchFaucetAccount(client, '0x2')]);
+    await Promise.resolve();
+    finish();
+    await reads;
+    expect(sync).toHaveBeenCalledTimes(1);
+  });
+
+  it('syncs again for a later read', async () => {
+    const { client, sync } = fakeClient({ get: vi.fn(async () => fakeAccount('local')) });
+    await fetchFaucetAccount(client, FAUCET);
+    await fetchFaucetAccount(client, FAUCET);
+    expect(sync).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not sync when the client was just synced', async () => {
+    const { client, sync } = fakeClient({ get: vi.fn(async () => fakeAccount('local')) });
+    await expect(fetchFaucetAccount(client, FAUCET, { synced: true })).resolves.toEqual(fakeAccount('local'));
+    expect(sync).not.toHaveBeenCalled();
+  });
+});

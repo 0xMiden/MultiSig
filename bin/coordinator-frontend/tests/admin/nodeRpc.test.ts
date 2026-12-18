@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { fetchAccountTransactions, MAX_SYNC_PAGES } from '@/lib/history/nodeRpc';
+import { fetchAccountTransactions, MAX_SYNC_PAGES, NODE_REQUEST_TIMEOUT_MS } from '@/lib/history/nodeRpc';
 import { miden } from '@/lib/history/proto/miden_node';
 
 const ACCOUNT = '0x93a6e276fa374b417db5b93f716e0d';
@@ -128,5 +128,53 @@ describe('the accept header nodeRpc sends', () => {
     await expect(fetchAccountTransactions(ACCOUNT)).rejects.toThrow(
       /grpc-status 3: server does not support any of the specified application\/vnd\.miden content types/,
     );
+  });
+});
+
+// A request the node never answers must not hold the history (and the proposals it marks
+// executed) forever, and a history the page no longer shows must stop fetching.
+describe('node requests end', () => {
+  /** A node that never answers; each request ends only when its signal aborts. */
+  function stubSilentNode() {
+    const signals: AbortSignal[] = [];
+    vi.stubGlobal('fetch', (_url: string, init: RequestInit) => {
+      const signal = init.signal!;
+      signals.push(signal);
+      return new Promise((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason ?? new Error('aborted')));
+      });
+    });
+    return signals;
+  }
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('time out when the node does not answer', async () => {
+    vi.useFakeTimers();
+    const signals = stubSilentNode();
+    const pending = fetchAccountTransactions(ACCOUNT);
+    const outcome = expect(pending).rejects.toThrow(/did not answer/);
+    await vi.advanceTimersByTimeAsync(NODE_REQUEST_TIMEOUT_MS + 1);
+    await outcome;
+    expect(signals).toHaveLength(1);
+  });
+
+  it('stop when the caller aborts, without asking for further pages', async () => {
+    const signals = stubSilentNode();
+    const controller = new AbortController();
+    const pending = fetchAccountTransactions(ACCOUNT, 0, controller.signal);
+    controller.abort();
+    await expect(pending).rejects.toThrow();
+    expect(signals).toHaveLength(1);
+  });
+
+  it('are not started for a caller that already aborted', async () => {
+    const signals = stubSilentNode();
+    const controller = new AbortController();
+    controller.abort();
+    await expect(fetchAccountTransactions(ACCOUNT, 0, controller.signal)).rejects.toThrow();
+    expect(signals).toHaveLength(0);
   });
 });
