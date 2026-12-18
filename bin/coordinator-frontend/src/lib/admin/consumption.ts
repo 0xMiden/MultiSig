@@ -159,16 +159,41 @@ export async function getNetworkNoteConsumption(
     if (isNoteNotFound(err)) return 'not_found';
     throw err;
   }
+  return consumptionFromNetworkStatus(info);
+}
+
+/**
+ * The status mapping of {@link getNetworkNoteConsumption}. A discarded note without an error has no
+ * `detail`: the note may be the faucet's or the bridge's, and {@link noteRejection} names it.
+ */
+export function consumptionFromNetworkStatus(
+  info: { status: string; lastError?: string | null },
+): NetworkNoteConsumption {
   const detail = info.lastError ?? undefined;
   switch (info.status) {
     case 'NullifierCommitted':
       return { state: 'applied' };
     case 'Discarded':
-      return { state: 'failed', detail: detail ?? 'The faucet discarded this note.' };
+      return { state: 'failed', detail };
     default:
       // 'Pending' | 'NullifierInflight' (and any future pending-like status).
       return { state: 'awaiting_consumption', detail };
   }
+}
+
+/**
+ * The line a row shows for an admin note the contract (`contractNoun`: the faucet or the bridge)
+ * rejected: its error while it is retried or once discarded, or that it was discarded without one.
+ * `null` when the note was not rejected.
+ */
+export function noteRejection(
+  contractNoun: string,
+  state: string,
+  detail: string | undefined,
+): { heading: string; detail: string | null } | null {
+  if (detail) return { heading: `${contractNoun} rejected the note:`, detail };
+  if (state === 'failed') return { heading: `${contractNoun} discarded this note.`, detail: null };
+  return null;
 }
 
 const sameId = (a: string, b: string) => a.replace(/^0x/i, '').toLowerCase() === b.replace(/^0x/i, '').toLowerCase();

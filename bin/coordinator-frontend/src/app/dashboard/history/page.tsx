@@ -47,7 +47,10 @@ function consumptionLabel(note: HistoryNote): { text: string; tone: 'green' | 'a
     case 'applied':
       return { text: `applied by the ${by}`, tone: 'green' };
     case 'failed':
-      return { text: `rejected by the ${by}: ${note.consumption.detail ?? ''}`, tone: 'red' };
+      return {
+        text: note.consumption.detail ? `rejected by the ${by}: ${note.consumption.detail}` : `discarded by the ${by}`,
+        tone: 'red',
+      };
     case 'awaiting_consumption':
       return {
         text: note.consumption.detail ? `awaiting consumption (last error: ${note.consumption.detail})` : 'awaiting consumption',

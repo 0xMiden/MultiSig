@@ -4,7 +4,7 @@ import { Note } from '@miden-sdk/miden-sdk';
 import type { Proposal } from '@openzeppelin/miden-multisig-client';
 import { initSync } from '@/lib/usdcxAdminWasm/usdcx_admin_notes';
 import { __setInitializedForTests, buildAdminNoteBytes } from '@/lib/admin/noteBuilders';
-import { canRetryExecution, deriveStateFromProposal, markExecutedCustomProposals, resolveAdminNoteId } from '@/lib/admin/consumption';
+import { canRetryExecution, consumptionFromNetworkStatus, deriveStateFromProposal, markExecutedCustomProposals, noteRejection, resolveAdminNoteId } from '@/lib/admin/consumption';
 import type { AdminRecipe } from '@/lib/admin/recipe';
 
 // Wraps the real `buildAdminNoteBytes` in a `vi.fn` (delegating to the actual implementation, so
@@ -223,5 +223,27 @@ describe('canRetryExecution', () => {
     for (const state of ['executed', 'awaiting_consumption', 'applied', 'failed', 'outdated', 'collecting', 'created'] as const) {
       expect(canRetryExecution(state), state).toBe(false);
     }
+  });
+});
+
+// The same admin notes go to the USDCx faucet and to the AggLayer bridge: the wording names the
+// contract that actually rejected the note.
+describe('how a rejected admin note is worded', () => {
+  it('does not name a faucet in the node status mapping', () => {
+    expect(consumptionFromNetworkStatus({ status: 'Discarded' })).toEqual({ state: 'failed', detail: undefined });
+    expect(consumptionFromNetworkStatus({ status: 'Discarded', lastError: 'boom' })).toEqual({ state: 'failed', detail: 'boom' });
+    expect(consumptionFromNetworkStatus({ status: 'NullifierCommitted' })).toEqual({ state: 'applied' });
+    expect(consumptionFromNetworkStatus({ status: 'Pending', lastError: 'x' })).toEqual({ state: 'awaiting_consumption', detail: 'x' });
+  });
+  it('names the bridge for a bridge note and the faucet for a faucet note', () => {
+    expect(noteRejection('AggLayer bridge', 'failed', 'boom')).toEqual({ heading: 'AggLayer bridge rejected the note:', detail: 'boom' });
+    expect(noteRejection('USDCx faucet', 'awaiting_consumption', 'x')).toEqual({ heading: 'USDCx faucet rejected the note:', detail: 'x' });
+  });
+  it('says the contract discarded the note when the node gave no error', () => {
+    expect(noteRejection('AggLayer bridge', 'failed', undefined)).toEqual({ heading: 'AggLayer bridge discarded this note.', detail: null });
+  });
+  it('shows nothing for a note not rejected', () => {
+    expect(noteRejection('USDCx faucet', 'awaiting_consumption', undefined)).toBeNull();
+    expect(noteRejection('USDCx faucet', 'applied', undefined)).toBeNull();
   });
 });
