@@ -85,16 +85,18 @@ export async function findLockedCandidate(
       if (delta.status.status !== 'candidate') continue;
       const lockedAt = Date.parse(delta.status.timestamp ?? '');
       if (!Number.isFinite(lockedAt)) return { kind: 'unknown', reason: 'Guardian returned no lock time' };
+      // A proposal's id is the commitment of its summary, so the candidate is
+      // named by the summary Guardian holds, whether or not the local list
+      // (which can be stale) has it; Guardian checks the id again on abandon.
       // Several open proposals can share a nonce (Guardian 0.18.1 labels each
-      // with the account nonce it reaches): the candidate is the one whose
-      // summary Guardian holds. Empty when none matches.
+      // with the account nonce it reaches): without a summary, a lone proposal
+      // is taken on trust and several are left unnamed.
       const sharing = proposals.filter((p) => p.nonce === proposal.nonce);
-      let proposalId = proposal.id;
-      if (sharing.length > 1) {
-        const data = delta.deltaPayload?.txSummary?.data;
-        const commitment = typeof data === 'string' ? commitmentOf(data) : '';
-        proposalId = sharing.find((p) => commitment && sameWord(p.id, commitment))?.id ?? '';
-      }
+      const data = delta.deltaPayload?.txSummary?.data;
+      const commitment = typeof data === 'string' ? commitmentOf(data) : '';
+      const proposalId = commitment
+        ? sharing.find((p) => sameWord(p.id, commitment))?.id ?? commitment
+        : sharing.length === 1 ? proposal.id : '';
       return { kind: 'found', candidate: { proposalId, nonce: proposal.nonce, lockedAt } };
     } catch (error) {
       if (error instanceof GuardianHttpError && error.code === 'delta_not_found') continue;
@@ -142,7 +144,13 @@ export interface ReleaseOptions {
 type AbandonApi = Pick<Multisig, 'abandonCandidate' | 'abandonStatus'>;
 
 /**
- * Ask Guardian to abandon the candidate at `nonce` and wait for the outcome.
+ * Ask Guardian to abandon `candidate` and wait for the outcome.
+ *
+ * Guardian abandons one delta, named by its nonce and proposal id, and the
+ * request returns that delta's commitment. Another delta can take the nonce
+ * afterwards, so the outcome is polled by the commitment. A candidate this
+ * page could not match to a proposal (`findLockedCandidate` left its id empty)
+ * is refused before Guardian is asked.
  *
  * Guardian only releases the account after its worker confirms, over a short
  * quarantine, that the transaction did not land on-chain; if it did land the
@@ -153,12 +161,17 @@ type AbandonApi = Pick<Multisig, 'abandonCandidate' | 'abandonStatus'>;
  */
 export async function releasePendingCandidate(
   multisig: AbandonApi,
-  nonce: number,
+  { nonce, proposalId }: Pick<LockedCandidate, 'nonce' | 'proposalId'>,
   { pollIntervalMs = 3_000, timeoutMs = 120_000, sleep = defaultSleep, cancelled = () => false }: ReleaseOptions = {},
 ): Promise<ReleaseOutcome> {
+  if (!proposalId) {
+    throw new Error('Guardian holds an execution this page cannot match to a proposal. Sync and try again.');
+  }
+  let commitment: string;
   try {
-    const request = await multisig.abandonCandidate(nonce);
+    const request = await multisig.abandonCandidate(nonce, proposalId);
     if (request.state === 'abandoned' || request.state === 'retained') return request.state;
+    commitment = request.commitment;
   } catch (error) {
     if (error instanceof GuardianHttpError && error.code === 'candidate_landed') return 'landed';
     throw error;
@@ -167,7 +180,7 @@ export async function releasePendingCandidate(
   for (let waited = 0; waited < timeoutMs; waited += pollIntervalMs) {
     await sleep(pollIntervalMs);
     if (cancelled()) return 'timeout';
-    const status = await multisig.abandonStatus(nonce);
+    const status = await multisig.abandonStatus(nonce, commitment);
     if (status !== 'waiting') return status;
   }
   return 'timeout';
@@ -175,4 +188,37 @@ export async function releasePendingCandidate(
 
 function defaultSleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** What discarding a proposal does, given how Guardian answered the request to release it. */
+export type CancelDecision =
+  | { kind: 'discard' }
+  /** Its transaction landed: it is recorded as executed, not hidden as discarded. */
+  | { kind: 'executed'; message: string }
+  /** Guardian may still land it, or could not be asked: nothing is recorded. */
+  | { kind: 'unresolved'; message: string };
+
+/**
+ * A discard is recorded in this browser only and hides the proposal, so it must not hide one whose
+ * transaction landed or may still land. `result` is {@link releasePendingCandidate}'s outcome, or
+ * the error it threw.
+ */
+export function cancelDecision(result: { outcome: ReleaseOutcome } | { error: unknown }): CancelDecision {
+  if ('outcome' in result) {
+    if (result.outcome === 'abandoned') return { kind: 'discard' };
+    if (result.outcome === 'landed') {
+      return { kind: 'executed', message: 'This transaction was executed after all, so it was not discarded.' };
+    }
+    return {
+      kind: 'unresolved',
+      message: 'Guardian still holds an execution of this proposal, which may yet land. It was not discarded; try again in a moment.',
+    };
+  }
+  // Guardian holds no execution for this proposal: there is nothing to release.
+  if (result.error instanceof GuardianHttpError && result.error.code === 'delta_not_found') return { kind: 'discard' };
+  const reason = result.error instanceof Error ? result.error.message : String(result.error);
+  return {
+    kind: 'unresolved',
+    message: `Guardian could not be asked whether this proposal is being executed (${reason}). It was not discarded; try again.`,
+  };
 }

@@ -1,0 +1,120 @@
+import { describe, expect, it, vi } from 'vitest';
+import { encodeRecipeLabel, type AdminRecipe } from '@/lib/admin/recipe';
+import { labelBindingDue, labelCheckScope, shownDescription, verifyAdminLabel } from '@/lib/admin/labelBinding';
+
+const ACCOUNT = '0x4bee5b4b817054c102ff75615ca1c3';
+const ID = '0x' + 'ab'.repeat(32);
+const recipe: AdminRecipe = {
+  recipeVersion: 1, action: 'pause', senderAccountId: ACCOUNT, faucetId: '0xfff',
+  feeFaucetId: '0xfee', networkId: 'testnet', actionArgs: { action: 'pause' },
+  saltHex: '0x' + '1'.repeat(64), boundBlockNum: 42,
+};
+const proposalWith = (label: string | undefined, id = ID) =>
+  ({ id, metadata: { proposalType: 'custom', rawProposalType: label } });
+
+describe('verifyAdminLabel (the description a cosigner reads is written by the proposer)', () => {
+  it('accepts a label that rebuilds exactly the transaction the proposal commits to', async () => {
+    const derive = vi.fn(async () => ID.toUpperCase().replace('0X', '0x'));
+    await expect(verifyAdminLabel(proposalWith(encodeRecipeLabel(recipe)), ACCOUNT, derive)).resolves.toEqual({ status: 'verified' });
+    expect(derive).toHaveBeenCalledWith(recipe);
+  });
+
+  it('refuses a label that describes another transaction than the one to be signed', async () => {
+    const lying = encodeRecipeLabel({ ...recipe, action: 'unpause', actionArgs: { action: 'unpause' } });
+    const result = await verifyAdminLabel(proposalWith(lying), ACCOUNT, async () => '0x' + 'cd'.repeat(32));
+    expect(result).toEqual({
+      status: 'mismatch',
+      message: 'This proposal\'s description does not match the transaction it would sign. Do not sign it.',
+    });
+  });
+
+  it('refuses a label that names another account as the sender, without rebuilding anything', async () => {
+    const derive = vi.fn();
+    const other = encodeRecipeLabel({ ...recipe, senderAccountId: '0x000000000000000000000000000001' });
+    await expect(verifyAdminLabel(proposalWith(other), ACCOUNT, derive)).resolves.toMatchObject({ status: 'mismatch' });
+    expect(derive).not.toHaveBeenCalled();
+  });
+
+  it('refuses a custom proposal with no description this console can read', async () => {
+    const derive = vi.fn();
+    for (const label of [undefined, 'something_else', 'usdcx_v1_notbase32!!']) {
+      await expect(verifyAdminLabel(proposalWith(label), ACCOUNT, derive)).resolves.toEqual({
+        status: 'unreadable',
+        message: 'This proposal carries no description this console can read, so there is nothing to check before signing it.',
+      });
+    }
+    expect(derive).not.toHaveBeenCalled();
+  });
+
+  it('reports a check that could not run as such, never as a match', async () => {
+    const result = await verifyAdminLabel(proposalWith(encodeRecipeLabel(recipe)), ACCOUNT, async () => { throw new Error('node unreachable'); });
+    expect(result).toEqual({ status: 'unverifiable', message: 'The description could not be checked against the transaction: node unreachable' });
+  });
+
+  it('compares account ids and commitments whatever their hex spelling', async () => {
+    const spelled = encodeRecipeLabel({ ...recipe, senderAccountId: ACCOUNT.toUpperCase().replace('0X', '0x') });
+    await expect(verifyAdminLabel(proposalWith(spelled, ID.slice(2)), ACCOUNT, async () => ID)).resolves.toEqual({ status: 'verified' });
+  });
+});
+
+describe('labelBindingDue (which proposals are checked in the background)', () => {
+  const p = (over: object) => ({ id: ID, nonce: 6, status: 'pending', metadata: { proposalType: 'custom' }, ...over });
+  it('checks an open custom proposal that is still current', () => {
+    expect(labelBindingDue(p({}), 5n)).toBe(true);
+    expect(labelBindingDue(p({ status: 'ready' }), null)).toBe(true);
+  });
+  it('skips built-in types, which the multisig client verifies itself', () => {
+    expect(labelBindingDue(p({ metadata: { proposalType: 'p2id' } }), 5n)).toBe(false);
+  });
+  it('skips a finished proposal and one whose nonce slot is taken: neither can be rebuilt on the current state', () => {
+    expect(labelBindingDue(p({ status: 'finalized' }), 5n)).toBe(false);
+    expect(labelBindingDue(p({}), 6n)).toBe(false);
+    expect(labelBindingDue(p({}), 7n)).toBe(false);
+  });
+});
+
+describe('shownDescription (what the list shows for each outcome)', () => {
+  it('shows the description only once it is verified', () => {
+    expect(shownDescription({ status: 'verified' }, true)).toEqual({ show: true, tone: 'ok', note: null });
+  });
+  it('shows a warning instead of the description on a mismatch or an unreadable label', () => {
+    expect(shownDescription({ status: 'mismatch', message: 'm' }, true)).toEqual({ show: false, tone: 'danger', note: 'm' });
+    expect(shownDescription({ status: 'unreadable', message: 'u' }, true)).toEqual({ show: false, tone: 'danger', note: 'u' });
+  });
+  it('holds the description back while the check runs', () => {
+    expect(shownDescription({ status: 'checking' }, true)).toEqual({ show: false, tone: 'muted', note: 'Checking this description against the transaction…' });
+    expect(shownDescription(undefined, true)).toMatchObject({ show: false, tone: 'muted' });
+  });
+  it('holds the description back when the check could not run; signing checks again', () => {
+    expect(shownDescription({ status: 'unverifiable', message: 'x' }, true)).toEqual({ show: false, tone: 'warn', note: 'x Signing checks again.' });
+  });
+  it('shows a proposal that is no longer current as history, marked as not checked', () => {
+    expect(shownDescription(undefined, false)).toEqual({ show: true, tone: 'muted', note: 'As described by its proposer; no longer checked, since it cannot be signed.' });
+  });
+});
+
+describe('a proposal that was checked and then executed', () => {
+  it('keeps showing its description as checked, not as the proposer\'s word', () => {
+    expect(shownDescription({ status: 'verified' }, false)).toEqual({ show: true, tone: 'ok', note: null });
+  });
+  it('still never shows a mismatched one', () => {
+    expect(shownDescription({ status: 'mismatch', message: 'm' }, false)).toEqual({ show: false, tone: 'danger', note: 'm' });
+  });
+  it('still never shows one whose label proved unreadable', () => {
+    expect(shownDescription({ status: 'unreadable', message: 'u' }, false)).toEqual({ show: false, tone: 'danger', note: 'u' });
+  });
+});
+
+// Label results are kept per account, not per Multisig object: executing a proposal reloads the
+// same account into a new object, and a description checked minutes earlier must stay checked.
+describe('labelCheckScope (when label results are dropped)', () => {
+  it('is the same for a reload of the same account', () => {
+    expect(labelCheckScope('0xABC')).toBe(labelCheckScope('0xabc'));
+    expect(labelCheckScope('abc')).toBe(labelCheckScope('0xabc'));
+  });
+  it('differs for another account and is null with none loaded', () => {
+    expect(labelCheckScope('0xabc')).not.toBe(labelCheckScope('0xdef'));
+    expect(labelCheckScope(null)).toBeNull();
+    expect(labelCheckScope(undefined)).toBeNull();
+  });
+});

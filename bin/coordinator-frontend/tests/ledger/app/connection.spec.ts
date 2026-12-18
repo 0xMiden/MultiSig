@@ -13,7 +13,7 @@ test('production app loads the real USB SDK and opens the Ledger dialog',async({
   page.on('request',request=>{if(/miden_client_web[^/]*\.wasm$/.test(new URL(request.url()).pathname))midenWasm.push(request.url());});
   await page.goto('/login');
   // The wallet button names the source and whether it is connected.
-  await page.getByRole('button',{name:/^MIDEN WALLET( · NOT CONNECTED)?$/}).click();
+  await page.getByRole('button',{name:/^BREAD( · NOT CONNECTED)?$/}).click();
   await page.getByRole('button',{name:'CONNECT LEDGER (USB)',exact:true}).click();
   await expect(page.getByRole('dialog',{name:'Connect Ledger'})).toBeVisible();
   await expect(page.getByRole('button',{name:'Choose USB device'})).toBeEnabled({timeout:15000});
@@ -48,7 +48,7 @@ const varint=(n:number)=>{const out:number[]=[];do{out.push((n&127)|(n>127?128:0
 const field=(number:number,bytes:number[])=>[...varint(number*8+2),...varint(bytes.length),...bytes];
 const frame=(flag:number,bytes:number[])=>[flag,(bytes.length>>>24)&255,(bytes.length>>>16)&255,(bytes.length>>>8)&255,bytes.length&255,...bytes];
 const STATUS_BODY=Buffer.from([
-  ...frame(0,[...field(1,[...Buffer.from('0.17.3')]),...field(2,field(1,Array(32).fill(0x11)))]),
+  ...frame(0,[...field(1,[...Buffer.from('0.18.4')]),...field(2,field(1,Array(32).fill(0x11)))]),
   ...frame(128,[...Buffer.from('grpc-status:0\r\n')]),
 ]);
 for(const {route,cookie} of [{route:'/dashboard/home',cookie:true},{route:'/login',cookie:false}]){
@@ -63,7 +63,7 @@ for(const {route,cookie} of [{route:'/dashboard/home',cookie:true},{route:'/logi
     await page.addInitScript(()=>{
       if(sessionStorage.getItem('seeded'))return;
       sessionStorage.setItem('seeded','1');
-      localStorage.setItem('midenStoreSdkVersion','0.17.3');
+      localStorage.setItem('midenStoreSdkVersion','0.19.2');
       localStorage.setItem('midenStoreNetwork','https://rpc.other.example genesis 0x00');
     });
     await page.goto(route);

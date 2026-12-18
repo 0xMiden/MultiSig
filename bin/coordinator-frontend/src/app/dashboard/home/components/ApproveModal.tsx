@@ -4,9 +4,9 @@ import { useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { useMultisig } from "@/contexts/MultisigContext";
 import { toast } from "sonner";
-import { getProposalActionState } from "@/lib/proposalActions";
+import { getProposalActionState, openProposals } from "@/lib/proposalActions";
 import { ProposalActionButton } from "@/components/ProposalActionButton";
-import { signEach } from "@/lib/batchSign";
+import { batchSignDisabled, signEach } from "@/lib/batchSign";
 
 interface ApproveModalProps {
   open: boolean;
@@ -26,6 +26,8 @@ const ApproveModal = ({ open, onClose }: ApproveModalProps) => {
     handleSignProposal,
     syncingState,
     accountNonce,
+    dismissedProposalIds,
+    accountOperationBusy,
   } = useMultisig();
 
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -33,9 +35,10 @@ const ApproveModal = ({ open, onClose }: ApproveModalProps) => {
   const [failures, setFailures] = useState<Record<string, string>>({});
   const [batchSigning, setBatchSigning] = useState(false);
 
+  // Discarded in this browser: not offered for signing.
   const pendingProposals = useMemo(
-    () => proposals.filter(p => p.status === "pending" || p.status === "ready"),
-    [proposals]
+    () => openProposals(proposals, dismissedProposalIds),
+    [proposals, dismissedProposalIds]
   );
 
   const signableProposals = useMemo(
@@ -220,7 +223,7 @@ const ApproveModal = ({ open, onClose }: ApproveModalProps) => {
                 {selectedIds.length > 0 && (
                   <button
                     onClick={handleSignSelected}
-                    disabled={batchSigning}
+                    disabled={batchSignDisabled({ batchSigning, accountOperationBusy })}
                     className="h-9 px-4 rounded-[8px] bg-[#FF5500] hover:bg-[#E64A00] text-white text-[12px] font-[500] transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
                   >
                     {batchSigning ? "Signing…" : `Sign selected (${selectedIds.length})`}

@@ -1,4 +1,5 @@
 import { MidenClient, AuthSecretKey } from '@miden-sdk/miden-sdk';
+import { LOCAL_KEY_SCHEME_KEY, initialLocalKeyScheme } from '@/lib/signerOptions';
 import { MIDEN_DB_NAME, MIDEN_RPC_URL, MIDEN_NOTE_TRANSPORT_URL, MIDEN_PROVER_URL } from '@/config/psm';
 import { normalizeCommitment } from '@/lib/helpers';
 import type { SignerInfo } from '@/types/psm';
@@ -72,7 +73,7 @@ export async function loadSignerKeys(): Promise<SignerInfo | null> {
     return {
       falcon: { commitment: falconCommitment, secretKey: falconSecretKey },
       ecdsa: { commitment: ecdsaCommitment, secretKey: ecdsaSecretKey },
-      activeScheme: 'falcon',
+      activeScheme: savedLocalKeyScheme(),
     };
   } catch (err) {
     throw new Error(`The local signer keys could not be decoded, so none were replaced: ${err instanceof Error ? err.message : String(err)}`);
@@ -93,6 +94,10 @@ export async function createMidenClient(rpcUrl = MIDEN_RPC_URL): Promise<MidenCl
   // advances the cursor past the current tip, causing the client to miss
   // public notes minted before tag registration. Tags are added in
   // handleCreate/handleLoad/handleSync and the first sync happens there.
+  //
+  // A store that will not open is not deleted here: startWithStoreCheck
+  // (clientStartup.ts) decides, keeps a same-version store, and resets only
+  // under the exclusive store lock, telling the user.
   const client = await MidenClient.create({
     rpcUrl,
     noteTransportUrl: MIDEN_NOTE_TRANSPORT_URL,
@@ -113,6 +118,17 @@ export function initializeSigner(): SignerInfo {
   return {
     falcon: { commitment: falconCommitment, secretKey: falconSecretKey },
     ecdsa: { commitment: ecdsaCommitment, secretKey: ecdsaSecretKey },
-    activeScheme: 'falcon',
+    activeScheme: savedLocalKeyScheme(),
   };
+}
+
+/** The local key scheme chosen earlier in this browser, ECDSA when none was. */
+function savedLocalKeyScheme(): 'ecdsa' | 'falcon' {
+  let saved: string | null = null;
+  try {
+    saved = globalThis.localStorage?.getItem(LOCAL_KEY_SCHEME_KEY) ?? null;
+  } catch {
+    // Storage can be unavailable (private mode, blocked site data): use the default.
+  }
+  return initialLocalKeyScheme(saved);
 }

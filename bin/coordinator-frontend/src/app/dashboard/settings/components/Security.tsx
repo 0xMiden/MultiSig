@@ -1,5 +1,5 @@
 import React from "react";
-import { LOCAL_KEYS_ENABLED } from "@/config/psm";
+import { PARA_ENABLED } from "@/config/psm";
 import { useMultisig } from "@/contexts/MultisigContext";
 import { copyToClipboard } from "@/lib/helpers";
 import { toast } from "sonner";
@@ -12,6 +12,7 @@ const Security = () => {
     activeScheme,
     signer,
     paraSession,
+    localKeysAvailable,
     midenWalletSession,
     connectMidenWallet,
     disconnectMidenWallet,
@@ -31,7 +32,7 @@ const Security = () => {
         <div className="border border-gray-200 rounded-[10px] p-6">
           <h3 className="text-[16px] font-[500] mb-4">WALLET SOURCE</h3>
           <div className="flex gap-3 mb-4">
-            {LOCAL_KEYS_ENABLED && (
+            {localKeysAvailable && (
               <button
                 onClick={() => setWalletSource('local')}
                 className={`px-4 py-2 text-[12px] border rounded-sm ${
@@ -41,17 +42,19 @@ const Security = () => {
                 LOCAL KEYS
               </button>
             )}
-            <button
-              onClick={() => {
-                if (paraSession.connected) setWalletSource('para');
-                else openParaModal();
-              }}
-              className={`px-4 py-2 text-[12px] border rounded-sm ${
-                walletSource === 'para' ? 'bg-[#FF5500] text-white border-[#FF5500]' : 'border-gray-200 hover:border-[#FF5500]'
-              }`}
-            >
-              PARA WALLET {paraSession.connected ? '(connected)' : ''}
-            </button>
+            {PARA_ENABLED && (
+              <button
+                onClick={() => {
+                  if (paraSession.connected) setWalletSource('para');
+                  else openParaModal();
+                }}
+                className={`px-4 py-2 text-[12px] border rounded-sm ${
+                  walletSource === 'para' ? 'bg-[#FF5500] text-white border-[#FF5500]' : 'border-gray-200 hover:border-[#FF5500]'
+                }`}
+              >
+                PARA WALLET {paraSession.connected ? '(connected)' : ''}
+              </button>
+            )}
             <button
               onClick={() => {
                 if (midenWalletSession.connected) setWalletSource('miden-wallet');
@@ -61,7 +64,7 @@ const Security = () => {
                 walletSource === 'miden-wallet' ? 'bg-[#FF5500] text-white border-[#FF5500]' : 'border-gray-200 hover:border-[#FF5500]'
               }`}
             >
-              MIDEN WALLET {midenWalletSession.connected ? '(connected)' : ''}
+              BREAD {midenWalletSession.connected ? '(connected)' : ''}
             </button>
           </div>
 
@@ -77,19 +80,19 @@ const Security = () => {
             </div>
           </div>
 
-          {/* Disconnect Miden Wallet */}
+          {/* Disconnect Bread */}
           {midenWalletSession.connected && walletSource === 'miden-wallet' && (
             <button
               onClick={disconnectMidenWallet}
               className="mt-3 px-4 py-2 text-[12px] border border-red-300 text-red-600 rounded-sm hover:bg-red-50"
             >
-              DISCONNECT MIDEN WALLET
+              DISCONNECT BREAD
             </button>
           )}
         </div>
 
         {/* Local Signer Keys Section */}
-        {LOCAL_KEYS_ENABLED && signer && (
+        {localKeysAvailable && signer && (
           <div className="border border-gray-200 rounded-[10px] p-6">
             <h3 className="text-[16px] font-[500] mb-4">LOCAL SIGNER KEYS</h3>
             <div className="space-y-3">

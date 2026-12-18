@@ -1,5 +1,4 @@
 import {
-  isProposalActionable,
   type DetectedMultisigConfig,
   type Proposal,
 } from '@openzeppelin/miden-multisig-client';
@@ -66,16 +65,6 @@ export function getProposalActionState(
     };
   }
 
-  if (proposal.verification.status === 'unchecked') {
-    return {
-      ...common,
-      action: 'none',
-      actionLabel: 'Checking…',
-      statusLabel: 'Checking proposal…',
-      disabled: true,
-    };
-  }
-
   if (proposal.verification.status === 'failed') {
     return proposal.verification.retryable
       ? {
@@ -94,7 +83,7 @@ export function getProposalActionState(
         };
   }
 
-  if (isProposalActionable(proposal)) {
+  if (canExecute(proposal)) {
     return {
       ...common,
       action: 'execute',
@@ -151,4 +140,123 @@ export function getProposalActionState(
     statusLabel: `${signatureCount}/${requiredSignatures} signed`,
     disabled: false,
   };
+}
+
+/**
+ * Whether a proposal with its signatures can be executed. Multisig client 0.21
+ * leaves a proposal this client built `unchecked` (one from Guardian's listing
+ * is always verified or failed), and verifies it itself before signing and
+ * before executing, so only a failed verification holds a proposal back.
+ */
+export function canExecute(proposal: Proposal): boolean {
+  return proposal.status === 'ready' && proposal.verification.status !== 'failed';
+}
+
+/**
+ * The open proposals whose verification failed for a passing reason, which a
+ * sync retries without being asked. Each is tried once (`tried`), so a
+ * proposal that keeps failing cannot loop.
+ */
+export function proposalsToVerify(proposals: readonly Proposal[], tried: ReadonlySet<string>): Proposal[] {
+  return proposals.filter(
+    (proposal) =>
+      proposal.status !== 'finalized'
+      && proposal.verification.status === 'failed' && proposal.verification.retryable
+      && !tried.has(proposal.id),
+  );
+}
+
+/**
+ * The proposals that can still execute: open, not discarded in this browser, not outdated (their
+ * nonce slot taken, once the account nonce is known) and not failed verification for good.
+ * Background work and single-purpose checks consider only these.
+ */
+export function liveProposals<P extends {
+  id: string;
+  status: string;
+  nonce?: number;
+  verification?: { status: string; retryable?: boolean };
+}>(proposals: readonly P[], dismissed: ReadonlySet<string>, accountNonce: bigint | null): P[] {
+  return openProposals(proposals, dismissed).filter((p) =>
+    !(accountNonce !== null && p.nonce !== undefined && BigInt(p.nonce) <= accountNonce)
+    && !(p.verification?.status === 'failed' && p.verification.retryable === false));
+}
+
+/**
+ * Whether a live proposal already asks to bring receiving down to a single signer. One discarded
+ * here or outdated will never execute, so it must not hold back asking again.
+ */
+export function singleSignerReceivePending(
+  proposals: ReadonlyArray<Parameters<typeof liveProposals>[0][number] & {
+    metadata: { proposalType: string; targetProcedure?: string; targetThreshold?: number };
+  }>,
+  dismissed: ReadonlySet<string>,
+  accountNonce: bigint | null,
+): boolean {
+  return liveProposals(proposals, dismissed, accountNonce).some(
+    (p) =>
+      p.metadata.proposalType === 'update_procedure_threshold'
+      && p.metadata.targetProcedure === 'receive_asset'
+      && p.metadata.targetThreshold === 1,
+  );
+}
+
+/** The proposals still open and not discarded in this browser: what lists and background work consider. */
+export function openProposals<P extends { id: string; status: string }>(proposals: readonly P[], dismissed: ReadonlySet<string>): P[] {
+  return proposals.filter((p) => (p.status === 'pending' || p.status === 'ready') && !dismissed.has(p.id));
+}
+
+/**
+ * A synchronous lock for one account operation at a time. React state updates land a render
+ * later, so two clicks in the same tick would both pass a state check; this one does not.
+ */
+export interface OperationLock {
+  readonly holder: string | null;
+  /** Takes the lock for `id`; false while any operation holds it. */
+  tryAcquire(id: string): boolean;
+  /** Releases the lock if `id` holds it. */
+  release(id: string): void;
+}
+
+export function createOperationLock(): OperationLock {
+  let holder: string | null = null;
+  return {
+    get holder() {
+      return holder;
+    },
+    tryAcquire(id) {
+      if (holder !== null) return false;
+      holder = id;
+      return true;
+    },
+    release(id) {
+      if (holder === id) holder = null;
+    },
+  };
+}
+
+/** What runs on the account, as a proposal's action button sees it. */
+export interface ProposalButtonOps {
+  signingProposal: string | null;
+  executingProposal: string | null;
+  releasingCandidate: boolean;
+  /** Any account operation in flight (signing, executing, loading, syncing, …). */
+  accountOperationBusy: boolean;
+  /** This button's action is a retry and a sync is running. */
+  retrySyncing: boolean;
+}
+
+/**
+ * Whether a proposal's button is labelled as signing or executing, and whether it is disabled:
+ * every proposal's button is, while any account operation runs, not only the one in progress.
+ */
+export function proposalButtonBusy(
+  proposalId: string,
+  ops: ProposalButtonOps,
+): { signing: boolean; executing: boolean; busy: boolean } {
+  const signing = ops.signingProposal === proposalId;
+  const executing = ops.executingProposal === proposalId;
+  const busy = signing || executing || ops.signingProposal !== null || ops.executingProposal !== null
+    || ops.releasingCandidate || ops.accountOperationBusy || ops.retrySyncing;
+  return { signing, executing, busy };
 }

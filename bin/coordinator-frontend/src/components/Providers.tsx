@@ -8,7 +8,7 @@ import { Toaster } from 'sonner';
 
 import { store } from '../store';
 import { MultisigProvider, useMultisig } from '../contexts/MultisigContext';
-import { PARA_API_KEY, PARA_ENVIRONMENT } from '@/config/psm';
+import { PARA_API_KEY, PARA_ENABLED, PARA_ENVIRONMENT } from '@/config/psm';
 import { LedgerPanel } from './LedgerPanel';
 import { SessionGrantDialog } from './SessionGrantDialog';
 
@@ -61,15 +61,15 @@ export function Providers({ children }: { children: React.ReactNode }) {
   return (
     <QueryClientProvider client={queryClient}>
       <ParaProvider
-        waitForReady={Boolean(PARA_API_KEY)}
-        paraClientConfig={{ apiKey: PARA_API_KEY || 'placeholder', env: paraEnv }}
+        waitForReady={PARA_ENABLED}
+        paraClientConfig={{ apiKey: PARA_ENABLED ? PARA_API_KEY.trim() : 'placeholder', env: paraEnv }}
         config={{ appName: 'Miden Multisig' }}
       >
         <Provider store={store}>
           <MultisigProvider>
             {children}
             <LedgerPanelWrapper />
-            {PARA_API_KEY && <ParaModalWrapper />}
+            {PARA_ENABLED && <ParaModalWrapper />}
             <SessionGrantDialog />
             <Toaster position="bottom-right" />
           </MultisigProvider>
