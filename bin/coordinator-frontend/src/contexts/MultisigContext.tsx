@@ -31,7 +31,7 @@ import { normalizeCommitment } from "@/lib/helpers";
 import { buildAdminTransactionRequest, createAdminProposalWith, deriveAdminCommitment } from "@/lib/admin/adminRequest";
 import { labelBindingDue, verifyAdminLabel, type LabelBindingState } from "@/lib/admin/labelBinding";
 import { executeCustomProposal } from "@/lib/admin/adminExecute";
-import { acceptExecutedMatches, markExecutedCustomProposals } from "@/lib/admin/consumption";
+import { executedMatchesToRecord, markExecutedCustomProposals, observedProposalsFor } from "@/lib/admin/consumption";
 import { buildDirectAdminTransactionRequest, submitDirectAdminAction } from "@/lib/admin/directAction";
 import { useOnChainHistory, type OnChainHistory } from "@/hooks/useOnChainHistory";
 import { buildAdminNoteBytes } from "@/lib/admin/noteBuilders";
@@ -395,6 +395,8 @@ export interface MultisigContextValue {
 
 const MultisigContext = createContext<MultisigContextValue | null>(null);
 
+const NO_PROPOSALS: { accountId: string | null; list: Proposal[] } = { accountId: null, list: [] };
+
 export function useMultisig(): MultisigContextValue {
   const ctx = useContext(MultisigContext);
   if (!ctx) throw new Error("useMultisig must be used within MultisigProvider");
@@ -471,7 +473,12 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
     useState<DetectedMultisigConfig | null>(null);
   const [syncingState, setSyncingState] = useState(false);
 
-  const [proposals, setProposals] = useState<Proposal[]>([]);
+  // Guardian's proposals, with the account they were fetched for: during a load or a switch the
+  // list still belongs to the previous account (or is empty), and nothing may be recorded for the
+  // loaded account from it.
+  const [ownedProposals, setProposals] = useState<{ accountId: string | null; list: Proposal[] }>(NO_PROPOSALS);
+  const proposals = ownedProposals.list;
+  const proposalsAccountId = ownedProposals.accountId;
   const [proposalHistory, setProposalHistory] = useState<ProposalHistoryEntry[]>([]);
   const [creatingProposal, setCreatingProposal] = useState(false);
   const [signingProposal, setSigningProposal] = useState<string | null>(null);
@@ -558,7 +565,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
     else if (!guardianStateRef.current) setGuardianState(await ms.fetchState());
     setDetectedConfig(AccountInspector.fromAccount(ms.account));
     if (multisigRef.current === ms) setAccountNonce(ms.account.nonce().asInt());
-    setProposals(synced);
+    setProposals({ accountId: ms.accountId, list: synced });
     setConsumableNotes(notes);
   }, []);
 
@@ -599,7 +606,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
     // Multisig instances bind their signer at construction; require an explicit reload.
     setMultisig(null); setGuardianState(null); setDetectedConfig(null);
     setGuardianRegistrationRequired(false);
-    setProposals([]); setConsumableNotes([]);
+    setProposals(NO_PROPOSALS); setConsumableNotes([]);
     localStorage.setItem("currentWalletSource", source);
     setWalletSourceState(source);
   }, [walletSource, disconnectLedger, accountOperationBusy, localKeysAvailable]);
@@ -618,7 +625,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
     if (walletSource === "ledger" && (!ledger.signer || swapped)) {
       setMultisig(null); setGuardianState(null); setDetectedConfig(null);
       setGuardianRegistrationRequired(false);
-      setProposals([]); setConsumableNotes([]);
+      setProposals(NO_PROPOSALS); setConsumableNotes([]);
     }
   }, [walletSource, ledger.signer, multisig]);
 
@@ -1343,6 +1350,9 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
 
       setLoadingAccount(true);
       setMultisig(null);
+      // The previous account's proposals and nonce must not be judged against the one loading.
+      setProposals(NO_PROPOSALS);
+      setAccountNonce(null);
       setGuardianRegistrationRequired(false);
       setError(null);
       setDetectedConfig(null);
@@ -1658,7 +1668,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         await retryIfSessionDied(() => ms.syncState());
         if (multisigRef.current === ms) setAccountNonce(ms.account.nonce().asInt());
         const created = await create(ms);
-        if (multisigRef.current === ms) setProposals(ms.listProposals());
+        if (multisigRef.current === ms) setProposals({ accountId: ms.accountId, list: ms.listProposals() });
         toast.success(`${label} proposal created`);
         return created;
       } catch (err) {
@@ -1876,7 +1886,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         if (blockedSwitch) throw new UserFacingError(blockedSwitch);
         await ensurePrivateNotesClearRef.current(multisig);
         const synced = await multisig.syncProposals();
-        setProposals(synced);
+        setProposals({ accountId: multisig.accountId, list: synced });
         const fresh = synced.find((proposal) => proposal.id === proposalId);
         if (!fresh) throw new Error("Proposal no longer exists on Guardian.");
         const unreachable = switchGuardianProblem(fresh);
@@ -1887,7 +1897,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         }
         await assertLabelVerified(multisig, fresh);
         await multisig.signProposal(proposalId);
-        setProposals(multisig.listProposals());
+        setProposals({ accountId: multisig.accountId, list: multisig.listProposals() });
       } catch (err) {
         const message = operationErrorMessage(err, (e) =>
           walletSource !== "local"
@@ -1929,9 +1939,10 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       setProposalHistory([]);
       return;
     }
-    const map = recordObserved(loadedAccountId, proposals, Date.now(), verifiedLabels);
+    const observed = observedProposalsFor(loadedAccountId, proposalsAccountId, proposals);
+    const map = recordObserved(loadedAccountId, observed, Date.now(), verifiedLabels);
     setProposalHistory(historyEntries(map));
-  }, [proposals, loadedAccountId, verifiedLabels]);
+  }, [proposals, proposalsAccountId, loadedAccountId, verifiedLabels]);
 
   // The account's on-chain history from the node. Besides feeding the History page, it is the
   // one record of execution that does not depend on which browser pressed Execute: a custom
@@ -1955,12 +1966,14 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
     if (!loadedAccountId || executedOnChain.length === 0) return;
     let map: ReturnType<typeof recordExecuted> | null = null;
     // A label copied from an executed proposal matches its note too: a proposal Guardian still
-    // lists at a nonce the account has not reached is not marked (acceptExecutedMatches).
-    for (const m of acceptExecutedMatches(executedOnChain, proposals, accountNonce)) {
+    // lists at a nonce the account has not reached is not marked (acceptExecutedMatches), and
+    // nothing is until Guardian's proposals and the nonce are in for this account.
+    const view = { loadedAccountId, proposalsAccountId, proposals, accountNonce };
+    for (const m of executedMatchesToRecord(executedOnChain, view)) {
       map = recordExecuted(loadedAccountId, m.proposalId, m.txIdHex);
     }
     if (map) setProposalHistory(historyEntries(map));
-  }, [executedOnChain, loadedAccountId, proposals, accountNonce]);
+  }, [executedOnChain, loadedAccountId, proposals, proposalsAccountId, accountNonce]);
 
   // Hides a proposal in this browser only (stored per account), without asking Guardian anything.
   const dismissLocally = useCallback((accountId: string, proposalId: string) => {
@@ -2016,7 +2029,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         try {
           const synced = await ms.syncProposals();
           if (!stillCurrent()) return;
-          setProposals(synced);
+          setProposals({ accountId: ms.accountId, list: synced });
           await refreshAccount(ms);
         } catch {
           /* keep the current view if the refresh fails */
@@ -2294,7 +2307,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
             try {
               const synced = await ms.syncProposals();
               if (!stillCurrent()) return;
-              setProposals(synced);
+              setProposals({ accountId: ms.accountId, list: synced });
               proposalSurvived = synced.some((p) => p.id === candidate.proposalId && canExecute(p));
             } catch {
               if (!stillCurrent()) return;
@@ -2373,7 +2386,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         // cache — re-syncing here ensures getDeltaProposal inside executeProposal
         // finds a current, signed proposal instead of returning 404.
         const synced = await multisig.syncProposals();
-        setProposals(synced);
+        setProposals({ accountId: multisig.accountId, list: synced });
         const fresh = synced.find((p) => p.id === proposalId);
         if (!fresh) {
           throw new Error(
@@ -2449,7 +2462,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
           if (reloaded?.accountId === ms.accountId) void checkPrivateNotes(reloaded, privateDelivery ? 180_000 : 15_000, { fresh: true });
           return;
         }
-        setProposals(multisig.listProposals());
+        setProposals({ accountId: multisig.accountId, list: multisig.listProposals() });
         refreshOnChainHistory();
 
         // Sync after execution
@@ -2566,7 +2579,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         if (proposal) await assertLabelVerified(multisig, proposal);
         const json = await multisig.signProposalOffline(proposalId);
         navigator.clipboard.writeText(json);
-        setProposals(multisig.listProposals());
+        setProposals({ accountId: multisig.accountId, list: multisig.listProposals() });
         toast.success("Signed! Updated proposal JSON copied to clipboard");
       } catch (err) {
         setError(operationErrorMessage(err, (e) => `Failed to sign offline: ${e instanceof Error ? e.message : "Unknown"}`));
@@ -2584,7 +2597,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       try {
         await ensurePrivateNotesClearRef.current(multisig);
         const proposal = await multisig.importProposal(json.trim());
-        setProposals(multisig.listProposals());
+        setProposals({ accountId: multisig.accountId, list: multisig.listProposals() });
         toast.success(`Proposal imported: ${proposal.id.slice(0, 12)}...`);
       } catch (err) {
         setError(operationErrorMessage(err, (e) => `Failed to import: ${e instanceof Error ? e.message : "Unknown"}`));
@@ -2598,7 +2611,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
     setMultisig(null);
     setGuardianRegistrationRequired(false);
     setGuardianState(null);
-    setProposals([]);
+    setProposals(NO_PROPOSALS);
     setError(null);
     setDetectedConfig(null);
     setConsumableNotes([]);

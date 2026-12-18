@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Proposal } from '@openzeppelin/miden-multisig-client';
 import { encodeRecipeLabel, type AdminRecipe } from '@/lib/admin/recipe';
 import { shownDescription } from '@/lib/admin/labelBinding';
-import { acceptExecutedMatches, adminRowAction, markExecutedCustomProposals } from '@/lib/admin/consumption';
+import { acceptExecutedMatches, adminRowAction, executedMatchesToRecord, markExecutedCustomProposals, observedProposalsFor } from '@/lib/admin/consumption';
 import { describeProposal } from '@/lib/proposalHistory';
 import { buildActivity } from '@/lib/history/summary';
 import { claimNoteIds, feeFaucetForTags } from '@/lib/history/annotate';
@@ -46,6 +46,38 @@ describe('acceptExecutedMatches (a note seen on chain marks a proposal executed 
 
   it('accepts nothing for a listed proposal while the account nonce is unknown', () => {
     expect(acceptExecutedMatches([match('0xa')], [custom('0xa', { nonce: 1 })], null)).toEqual([]);
+  });
+
+  // While an account loads, Guardian's proposals are not in yet: an unlisted proposal is then
+  // unlisted only because nothing was fetched, and a copied label would mark it executed.
+  it('accepts nothing at all while the account nonce is unknown, listed or not', () => {
+    expect(acceptExecutedMatches([match('0xgone')], [], null)).toEqual([]);
+  });
+});
+
+describe('the Guardian view the history is judged against belongs to the loaded account', () => {
+  const match = (proposalId: string) => ({ proposalId, description: 'd', status: 'pending' as const, noteIdHex: '0xn', txIdHex: '0xt', blockNum: 1 });
+  const view = (over: object = {}) => ({ loadedAccountId: '0xAcc', proposalsAccountId: '0xacc', proposals: [custom('0xa', { nonce: 5 })], accountNonce: 5n as bigint | null, ...over });
+
+  it('records on-chain matches once the loaded account\'s proposals and nonce are in', () => {
+    expect(executedMatchesToRecord([match('0xgone'), match('0xa')], view()).map((m) => m.proposalId)).toEqual(['0xgone', '0xa']);
+  });
+  it('records nothing while the proposals shown are another account\'s or not fetched yet', () => {
+    expect(executedMatchesToRecord([match('0xgone')], view({ proposalsAccountId: '0xother' }))).toEqual([]);
+    expect(executedMatchesToRecord([match('0xgone')], view({ proposalsAccountId: null, proposals: [] }))).toEqual([]);
+  });
+  it('records nothing while the account nonce is unknown', () => {
+    expect(executedMatchesToRecord([match('0xgone')], view({ accountNonce: null }))).toEqual([]);
+  });
+  it('records nothing with no account loaded', () => {
+    expect(executedMatchesToRecord([match('0xgone')], view({ loadedAccountId: null }))).toEqual([]);
+  });
+
+  it('observes only proposals fetched for the loaded account', () => {
+    const proposals = [custom('0xa')];
+    expect(observedProposalsFor('0xacc', '0xACC', proposals)).toBe(proposals);
+    expect(observedProposalsFor('0xacc', '0xother', proposals)).toEqual([]);
+    expect(observedProposalsFor('0xacc', null, proposals)).toEqual([]);
   });
 });
 
