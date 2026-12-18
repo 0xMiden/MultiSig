@@ -9,6 +9,7 @@ import {
   buildDirectAdminTransactionRequest,
   currentSenderAccountId,
   recipeSenderChanged,
+  stepAfterGuardrails,
   faucetBech32ForBreadAddress,
   resolveActionSender,
   submitDirectAdminAction,
@@ -229,5 +230,20 @@ describe('the sender a held recipe was built for', () => {
     expect(recipeSenderChanged({ senderAccountId: SENDER }, SENDER)).toBe(false);
     expect(recipeSenderChanged({ senderAccountId: OTHER }, SENDER)).toBe(true);
     expect(recipeSenderChanged({ senderAccountId: SENDER }, null)).toBe(true);
+  });
+});
+
+// The guardrail check is awaited; the sender can change while it runs, which drops the recipe.
+// The card must then not move on to a review of a recipe that is gone.
+describe('stepAfterGuardrails', () => {
+  const OTHER = '0x020202000202022202020202020202';
+  it('moves on by the guardrail level while the sender is unchanged', () => {
+    expect(stepAfterGuardrails('ok', SENDER, SENDER)).toBe('review');
+    expect(stepAfterGuardrails('warn', SENDER, SENDER.toUpperCase().replace('0X', '0x'))).toBe('warn');
+    expect(stepAfterGuardrails('block', SENDER, SENDER)).toBe('form');
+  });
+  it('drops the result when the sender changed or went away during the check', () => {
+    expect(stepAfterGuardrails('ok', SENDER, OTHER)).toBe('stale');
+    expect(stepAfterGuardrails('warn', SENDER, null)).toBe('stale');
   });
 });

@@ -179,3 +179,17 @@ export function recipeSenderChanged(
 ): boolean {
   return recipe !== null && (current === null || normalizeHex(recipe.senderAccountId) !== normalizeHex(current));
 }
+
+/**
+ * Where an action form goes once its awaited guardrail check answers: on by the level, or `stale`
+ * when the sending account changed during the check (the recipe it was run on was dropped, and
+ * nothing of it may be shown or submitted).
+ */
+export function stepAfterGuardrails(
+  level: 'ok' | 'warn' | 'block',
+  builtFor: string,
+  currentSender: string | null,
+): 'form' | 'warn' | 'review' | 'stale' {
+  if (recipeSenderChanged({ senderAccountId: builtFor }, currentSender)) return 'stale';
+  return level === 'block' ? 'form' : level === 'warn' ? 'warn' : 'review';
+}
