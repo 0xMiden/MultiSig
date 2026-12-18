@@ -142,6 +142,22 @@ describe('startConsumptionPoll', () => {
     await vi.advanceTimersByTimeAsync(INTERVAL * 20);
     expect(h.results.at(-1)).toEqual({ state: 'applied' });
   });
+
+  it('clears a reported check error once the node answers again, even when it does not know the note', async () => {
+    let down = true;
+    const h = harness(async () => {
+      if (down) throw new Error('node down');
+      return 'not_found';
+    });
+    await vi.advanceTimersByTimeAsync(INTERVAL * 2); // three failures
+    expect(h.results.at(-1)).toEqual({ state: 'awaiting_consumption', checkError: 'node down' });
+    down = false;
+    await vi.advanceTimersByTimeAsync(INTERVAL * 20);
+    expect(h.results.at(-1)).toEqual({ state: 'awaiting_consumption' });
+    const errorsCleared = h.results.length;
+    await vi.advanceTimersByTimeAsync(INTERVAL * 5);
+    expect(h.results).toHaveLength(errorsCleared); // cleared once, not re-reported on every answer
+  });
 });
 
 describe('startConsumptionPoll: stopping', () => {

@@ -61,6 +61,7 @@ export function startConsumptionPoll(options: ConsumptionPollOptions): () => voi
   let timer: ReturnType<typeof setTimeout> | undefined;
   let consecutiveErrors = 0;
   let consecutiveNotFound = 0;
+  let errorReported = false;
   const backoff = (errors: number) => backoffFor(errors, maxErrors);
 
   /** The result of one check, or null when it establishes nothing new. */
@@ -83,9 +84,13 @@ export function startConsumptionPoll(options: ConsumptionPollOptions): () => voi
       consecutiveErrors = 0;
       if (result?.state === 'applied') return finish({ state: 'applied' });
       if (result?.state === 'failed') return finish(result);
+      // A check that answers replaces an error reported earlier; one that establishes nothing
+      // reports the plain waiting state once, so the error does not outlive the outage.
+      const shown = result ?? (errorReported ? { state: 'awaiting_consumption' as const } : null);
+      errorReported = false;
+      if (shown) onResult(shown);
       if (result) {
         consecutiveNotFound = 0;
-        onResult(result);
       } else if (++consecutiveNotFound >= maxNotFound) {
         // Neither the node nor this client knows the note: stop asking, claim nothing.
         stopped = true;
@@ -95,6 +100,7 @@ export function startConsumptionPoll(options: ConsumptionPollOptions): () => voi
       if (stopped) return;
       consecutiveErrors += 1;
       if (consecutiveErrors >= maxErrors) {
+        errorReported = true;
         onResult({ state: 'awaiting_consumption', checkError: err instanceof Error ? err.message : String(err) });
       }
     }
