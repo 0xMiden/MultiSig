@@ -175,6 +175,8 @@ export function AdminActionCard({
       setGuardrail(result);
       if (next !== 'form') setStep(next);
     } catch (err) {
+      // Like a result, an error about a recipe the sender change dropped is not shown.
+      if (run !== continueRun.current || recipeSenderChanged(draft, senderNow.current)) return;
       setFieldError(err instanceof Error ? err.message : 'Could not evaluate guardrails');
     } finally {
       setCheckingGuardrails(false);
