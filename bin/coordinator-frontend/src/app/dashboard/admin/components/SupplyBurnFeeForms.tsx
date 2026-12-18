@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { AdminActionCard } from './AdminActionCard';
 import { Field, textInputClass, readOnlyInputClass } from './fields';
-import { parseU64, parseMinBurn, parseNoteScriptRoot, ValidationError } from '@/lib/admin/validation';
+import { parseU64, parseMinBurn, parseNoteFeeArgs, ValidationError } from '@/lib/admin/validation';
 import { shortFaucetId, groupDigits } from '@/lib/tokenAmounts';
 import type { AdminRecipe } from '@/lib/admin/recipe';
 import type { ActionSender } from '@/lib/admin/directAction';
@@ -142,11 +142,7 @@ export function SetNoteFeeForm({ faucetBytesState, inflightRecipes, sender }: Gr
       faucetBytesState={faucetBytesState}
       inflightRecipes={inflightRecipes}
       sender={sender}
-      buildArgs={() => ({
-        action: 'set_note_fee',
-        noteScriptRoot: parseNoteScriptRoot(noteScriptRoot),
-        feeAmount: parseU64(feeAmount).toString(),
-      })}
+      buildArgs={() => parseNoteFeeArgs(target.feeFaucetId, noteScriptRoot, feeAmount)}
       onSubmitted={() => {
         setNoteScriptRoot('');
         setFeeAmount('');

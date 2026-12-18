@@ -178,7 +178,10 @@ export function isAdminRecipe(value: unknown): value is AdminRecipe {
   return (
     r.recipeVersion === 1
     && typeof r.action === 'string' && Object.hasOwn(ACTION_ARGS, r.action)
-    && isString(r.senderAccountId) && isString(r.faucetId) && isString(r.feeFaucetId) && isString(r.networkId)
+    && isString(r.senderAccountId) && isString(r.faucetId) && isString(r.networkId)
+    // Only set_note_fee builds the fee faucet into its note. With no fee faucet configured the
+    // target carries '', and every other action must still be proposable.
+    && typeof r.feeFaucetId === 'string' && (r.action !== 'set_note_fee' || r.feeFaucetId.length > 0)
     && (r.target === undefined || (LABEL_PREFIXES as readonly unknown[]).includes(r.target))
     && isWordHex(r.saltHex)
     && Number.isSafeInteger(r.boundBlockNum) && (r.boundBlockNum as number) >= 0

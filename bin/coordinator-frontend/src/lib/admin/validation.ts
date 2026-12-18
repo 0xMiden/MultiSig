@@ -1,5 +1,6 @@
 import { AccountId, Word } from '@miden-sdk/miden-sdk';
 import { BECH32_PREFIX } from '@/lib/midenNetwork';
+import type { AdminActionArgs } from '@/lib/admin/recipe';
 
 const U64_MAX = (1n << 64n) - 1n;
 
@@ -56,6 +57,23 @@ export function parseWordHex(input: string): string {
 
 export function parseNoteScriptRoot(input: string): string {
   return parseWord(input, 'NoteScriptRoot');
+}
+
+/**
+ * The set_note_fee form's args. The fee faucet is read-only and comes from the target: with none
+ * configured the note cannot be built, so the form is refused here rather than at build time.
+ */
+export function parseNoteFeeArgs(
+  feeFaucetId: string,
+  noteScriptRoot: string,
+  feeAmount: string,
+): Extract<AdminActionArgs, { action: 'set_note_fee' }> {
+  if (!feeFaucetId) throw new ValidationError('No fee faucet is configured for this network');
+  return {
+    action: 'set_note_fee',
+    noteScriptRoot: parseNoteScriptRoot(noteScriptRoot),
+    feeAmount: parseU64(feeAmount).toString(),
+  };
 }
 
 export function normalizeAccountId(input: string, networkId: string): string {

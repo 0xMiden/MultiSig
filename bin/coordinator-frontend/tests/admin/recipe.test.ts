@@ -167,3 +167,20 @@ describe('a label whose payload is not a well-formed recipe', () => {
     if (encodable) expect(decodeRecipeLabel(labelOf(payload))).toBeNull();
   });
 });
+
+// Only set_note_fee reads the fee faucet: with NEXT_PUBLIC_USDCX_FEE_FAUCET_ID unset the target's
+// feeFaucetId is '', and every other action must still be a well-formed recipe.
+describe('a recipe built without a configured fee faucet', () => {
+  it('is well formed for every action that does not read the fee faucet', () => {
+    expect(isAdminRecipe({ ...r, feeFaucetId: '' })).toBe(true);
+    expect(isAdminRecipe({ ...r, action: 'pause', actionArgs: { action: 'pause' }, feeFaucetId: '' })).toBe(true);
+  });
+  it('is refused for set_note_fee, which builds the fee into the note', () => {
+    const fee = { ...r, action: 'set_note_fee' as const, feeFaucetId: '', actionArgs: { action: 'set_note_fee' as const, noteScriptRoot: '0x' + 'a'.repeat(64), feeAmount: '7' } };
+    expect(isAdminRecipe(fee)).toBe(false);
+    expect(isAdminRecipe({ ...fee, feeFaucetId: '0xfee' })).toBe(true);
+  });
+  it('still refuses a fee faucet id that is not a string', () => {
+    expect(isAdminRecipe({ ...r, feeFaucetId: undefined })).toBe(false);
+  });
+});
