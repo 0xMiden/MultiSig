@@ -9,7 +9,7 @@ import { describeAdminRecipe } from '@/lib/admin/describe';
 import { useAdminNoteConsumption } from '@/hooks/useAdminNoteConsumption';
 import { useMultisig } from '@/contexts/MultisigContext';
 import { useAdminTarget } from '@/contexts/AdminTargetContext';
-import { adminRowAction, canRetryExecution, type ConsumptionState } from '@/lib/admin/consumption';
+import { adminRowAction, canRetryExecution, noteRejection, type ConsumptionState } from '@/lib/admin/consumption';
 import { labelBindingDue, shownDescription } from '@/lib/admin/labelBinding';
 
 const STATE_LABELS: Record<ConsumptionState, string> = {
@@ -40,7 +40,7 @@ const STATE_COLORS: Record<ConsumptionState, string> = {
  * stable across re-renders and `useAdminNoteConsumption`'s polling effect doesn't tear down and
  * restart on every render.
  */
-function AdminProposalRow({ proposal }: { proposal: Proposal }) {
+function AdminProposalRow({ proposal, contractNoun }: { proposal: Proposal; contractNoun: string }) {
   const rawProposalType = proposal.metadata.proposalType === 'custom' ? proposal.metadata.rawProposalType : null;
   // Keyed on the raw label string alone (not `proposal.metadata`, a fresh object every sync, and
   // not `proposal.id`, which eslint correctly flags as redundant: each row is one component
@@ -49,6 +49,7 @@ function AdminProposalRow({ proposal }: { proposal: Proposal }) {
   const { state, detail } = useAdminNoteConsumption(proposal, recipe);
   const { handleCancelProposal, handleHideProposal, cancelingProposal, handleExecuteProposal, executingProposal, labelBindings, accountNonce } = useMultisig();
   const rowAction = adminRowAction(state);
+  const rejection = noteRejection(contractNoun, state, detail);
   // The label is the proposer's word until it was rebuilt into this proposal's transaction.
   const display = shownDescription(labelBindings[proposal.id], labelBindingDue(proposal, accountNonce));
   const { configured } = useAdminTarget();
@@ -126,8 +127,8 @@ function AdminProposalRow({ proposal }: { proposal: Proposal }) {
           )}
         </div>
       </div>
-      {detail && (
-        // The faucet's own execution error for this note, from the node's network-tx-builder. Shown
+      {rejection && (
+        // The contract's own execution error for this note, from the node's network-tx-builder. Shown
         // whether the note has been `failed` (discarded) or is still being retried — a deterministic
         // rejection (e.g. "new max supply is less than current token supply") may be retried
         // indefinitely without ever being discarded, so this is often the only place the user sees why.
@@ -136,7 +137,7 @@ function AdminProposalRow({ proposal }: { proposal: Proposal }) {
             state === 'failed' ? 'bg-red-50 text-red-700' : 'bg-amber-50 text-amber-800'
           }`}
         >
-          <span className="font-[600]">Faucet rejected the note:</span> {detail}
+          <span className="font-[600]">{rejection.heading}</span>{rejection.detail && ` ${rejection.detail}`}
         </div>
       )}
     </div>
@@ -159,7 +160,7 @@ export function AdminProposalList({ proposals, target }: { proposals: Proposal[]
       <div className="text-[14px] font-[600] text-[#111] mb-1">{target.labels.contractShort} admin proposals</div>
       <div className="flex flex-col">
         {adminProposals.map((proposal) => (
-          <AdminProposalRow key={proposal.id} proposal={proposal} />
+          <AdminProposalRow key={proposal.id} proposal={proposal} contractNoun={target.labels.contractNoun} />
         ))}
       </div>
     </div>
