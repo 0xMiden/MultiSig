@@ -21,6 +21,11 @@ export interface ConsumptionPollOptions {
   intervalMs: number;
   /** Consecutive failed checks tolerated before the poll gives up with `failed`. */
   maxErrors: number;
+  /**
+   * Consecutive checks in which neither the node nor this client knows the note, after which the
+   * poll stops without a result (the row keeps its last state). Unbounded when absent.
+   */
+  maxNotFound?: number;
 }
 
 /**
@@ -37,10 +42,11 @@ export interface ConsumptionPollOptions {
  * poll keeps waiting without reporting. Any check that answers resets the failure count.
  */
 export function startConsumptionPoll(options: ConsumptionPollOptions): () => void {
-  const { networkStatus, locallyConsumed, onResult, intervalMs, maxErrors } = options;
+  const { networkStatus, locallyConsumed, onResult, intervalMs, maxErrors, maxNotFound = Infinity } = options;
   let stopped = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let consecutiveErrors = 0;
+  let consecutiveNotFound = 0;
 
   /** The result of one check, or null when it establishes nothing new. */
   const check = async (): Promise<AdminNoteConsumption | null> => {
@@ -62,13 +68,21 @@ export function startConsumptionPoll(options: ConsumptionPollOptions): () => voi
       consecutiveErrors = 0;
       if (result?.state === 'applied') return finish({ state: 'applied' });
       if (result?.state === 'failed') return finish(result);
-      if (result) onResult(result);
+      if (result) {
+        consecutiveNotFound = 0;
+        onResult(result);
+      } else if (++consecutiveNotFound >= maxNotFound) {
+        // Neither the node nor this client knows the note: stop asking, claim nothing.
+        stopped = true;
+        return;
+      }
     } catch {
       if (stopped) return;
       consecutiveErrors += 1;
       if (consecutiveErrors >= maxErrors) return finish({ state: 'failed' });
     }
-    timer = setTimeout(run, intervalMs);
+    // `onResult` may have cancelled the poll.
+    if (!stopped) timer = setTimeout(run, intervalMs);
   };
 
   void run();

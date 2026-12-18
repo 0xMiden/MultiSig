@@ -17,7 +17,7 @@ function deferred<T>() {
 
 const INTERVAL = 4_000;
 
-function harness(networkStatus: () => Promise<Net>, locallyConsumed: () => Promise<boolean> = async () => false) {
+function harness(networkStatus: () => Promise<Net>, locallyConsumed: () => Promise<boolean> = async () => false, extra: { maxNotFound?: number } = {}) {
   const results: AdminNoteConsumption[] = [];
   const net = vi.fn(networkStatus);
   const local = vi.fn(locallyConsumed);
@@ -27,6 +27,7 @@ function harness(networkStatus: () => Promise<Net>, locallyConsumed: () => Promi
     onResult: (r) => results.push(r),
     intervalMs: INTERVAL,
     maxErrors: 3,
+    ...extra,
   });
   return { results, net, local, cancel };
 }
@@ -122,5 +123,37 @@ describe('startConsumptionPoll', () => {
     expect(h.results.at(-1)).toEqual({ state: 'failed' });
     await vi.advanceTimersByTimeAsync(INTERVAL * 5);
     expect(h.net).toHaveBeenCalledTimes(6);
+  });
+});
+
+describe('startConsumptionPoll: stopping', () => {
+  it('schedules nothing more once its own result handler cancels it', async () => {
+    const net = vi.fn(async (): Promise<Net> => ({ state: 'awaiting_consumption' }));
+    let cancel = () => {};
+    cancel = startConsumptionPoll({
+      networkStatus: net,
+      locallyConsumed: async () => false,
+      onResult: () => cancel(),
+      intervalMs: INTERVAL,
+      maxErrors: 3,
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(net).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(INTERVAL * 5);
+    expect(net).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops asking about a note the node never heard of, after a bound, without claiming a result', async () => {
+    const { results, net } = harness(async () => 'not_found', async () => false, { maxNotFound: 3 });
+    await vi.advanceTimersByTimeAsync(INTERVAL * 20);
+    expect(net).toHaveBeenCalledTimes(3);
+    expect(results).toEqual([]);
+  });
+
+  it('counts only consecutive not-found answers toward that bound', async () => {
+    const answers: Net[] = ['not_found', 'not_found', { state: 'awaiting_consumption' }, 'not_found', 'not_found'];
+    const { net } = harness(async () => answers.shift() ?? 'not_found', async () => false, { maxNotFound: 3 });
+    await vi.advanceTimersByTimeAsync(INTERVAL * 20);
+    expect(net).toHaveBeenCalledTimes(6);
   });
 });
