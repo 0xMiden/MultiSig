@@ -83,7 +83,7 @@ import { readNodeIdentity } from "@/lib/nodeRegistration";
 import { LOCAL_KEY_SCHEME_KEY, loadOrCreateSigner, localKeysAllowedOnNode } from "@/lib/signerOptions";
 import type { SignerInfo } from "@/types/psm";
 import type { WalletSource } from "@/wallets/types";
-import { canExecute, createOperationLock, getProposalActionState, openProposals, proposalsToVerify } from "@/lib/proposalActions";
+import { canExecute, createOperationLock, getProposalActionState, liveProposals, openProposals, proposalsToVerify } from "@/lib/proposalActions";
 import { useParaSession } from "@/hooks/useParaSession";
 import { useLedgerSession, type LedgerSession } from "@/hooks/useLedgerSession";
 import { deployedGuardianUrlProblem, normalizeGuardianUrl, switchGuardianProblem } from "@/lib/guardianUrl";
@@ -1599,12 +1599,14 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       }
     }
 
-    const retryable = proposalsToVerify(proposals, automaticVerificationRetries.current);
+    // Only proposals that can still execute: one discarded here or outdated is not worth a sync.
+    const live = liveProposals(proposals, dismissedProposalIds, accountNonce);
+    const retryable = proposalsToVerify(live, automaticVerificationRetries.current);
     if (retryable.length === 0 || syncingState || walletSource === "ledger") return;
 
     retryable.forEach((proposal) => automaticVerificationRetries.current.add(proposal.id));
     void handleSync();
-  }, [handleSync, proposals, syncingState, walletSource]);
+  }, [handleSync, proposals, dismissedProposalIds, accountNonce, syncingState, walletSource]);
 
   /** On a 409, ask Guardian which open proposal holds the lock and since when. */
   const inspectAccountLock = useCallback(async (ms: Multisig) => {

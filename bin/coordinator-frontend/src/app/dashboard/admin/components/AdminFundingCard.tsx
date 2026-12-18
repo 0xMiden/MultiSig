@@ -7,6 +7,7 @@ import { useDashboardUI } from '@/contexts/DashboardUIContext';
 import { useMultisig } from '@/contexts/MultisigContext';
 import { describeExecutionError } from '@/lib/errors';
 import { getEffectiveThreshold } from '@/lib/procedures';
+import { singleSignerReceivePending } from '@/lib/proposalActions';
 
 /**
  * Funding for the acting multisig. Every admin transaction pays a fee, and prepays the faucet's
@@ -22,6 +23,7 @@ export function AdminFundingCard() {
     consumableNotes,
     proposals,
     dismissedProposalIds,
+    accountNonce,
     creatingProposal,
     handleCreateProcedureThresholdProposal,
   } = useMultisig();
@@ -42,15 +44,8 @@ export function AdminFundingCard() {
     detectedConfig.threshold,
     detectedConfig.procedureThresholds,
   );
-  const singleSignerPending = proposals.some(
-    (p) =>
-      p.status !== 'finalized' &&
-      // One this browser discarded will never execute here: it must not block asking again.
-      !dismissedProposalIds.has(p.id) &&
-      p.metadata.proposalType === 'update_procedure_threshold' &&
-      p.metadata.targetProcedure === 'receive_asset' &&
-      p.metadata.targetThreshold === 1,
-  );
+  // Discarded or outdated requests will never execute: they must not block asking again.
+  const singleSignerPending = singleSignerReceivePending(proposals, dismissedProposalIds, accountNonce);
 
   const requestSingleSigner = async () => {
     setRequesting(true);

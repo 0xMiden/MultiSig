@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canExecute, createOperationLock, getProposalActionState, proposalButtonBusy, proposalsToVerify } from '../../src/lib/proposalActions';
+import { canExecute, createOperationLock, getProposalActionState, liveProposals, singleSignerReceivePending, proposalButtonBusy, proposalsToVerify } from '../../src/lib/proposalActions';
 
 const SIGNER = `0x${'1'.repeat(64)}`;
 const config = { threshold: 2, signerCommitments: [SIGNER], procedureThresholds: [] } as never;
@@ -91,5 +91,44 @@ describe('signing is one operation at a time (Ledger, WASM and Guardian calls mu
   it('leaves buttons enabled when nothing runs', () => {
     expect(proposalButtonBusy('0xa', idle)).toEqual({ signing: false, executing: false, busy: false });
     expect(proposalButtonBusy('0xa', { ...idle, retrySyncing: true }).busy).toBe(true);
+  });
+});
+
+describe('liveProposals (what background work and single-purpose checks consider)', () => {
+  const p = (id: string, status: string, nonce: number, verification: object = { status: 'verified' }) => ({ id, status, nonce, verification });
+  const list = [
+    p('open', 'pending', 6), p('ready', 'ready', 7), p('done', 'finalized', 4), p('gone', 'pending', 8),
+    p('outdated', 'pending', 5), p('broken', 'ready', 9, { status: 'failed', retryable: false }),
+    p('flaky', 'pending', 9, { status: 'failed', retryable: true }),
+  ];
+  it('keeps open proposals not discarded here, not outdated and not failed for good', () => {
+    expect(liveProposals(list, new Set(['gone']), 5n).map((x) => x.id)).toEqual(['open', 'ready', 'flaky']);
+  });
+  it('keeps every open nonce while the account nonce is unknown', () => {
+    expect(liveProposals(list, new Set(), null).map((x) => x.id)).toEqual(['open', 'ready', 'gone', 'outdated', 'flaky']);
+  });
+  it('gives the background verification retry only live proposals', () => {
+    const failed = { status: 'failed', retryable: true };
+    const all = [p('dismissed', 'pending', 9, failed), p('outdated', 'pending', 5, failed), p('live', 'pending', 9, failed)] as never[];
+    expect(proposalsToVerify(liveProposals(all, new Set(['dismissed']), 5n), new Set()).map((x: { id: string }) => x.id)).toEqual(['live']);
+  });
+});
+
+describe('singleSignerReceivePending (whether asking for single-signer receive again is held back)', () => {
+  const ask = (id: string, nonce: number, status = 'pending') => ({
+    id, status, nonce, verification: { status: 'verified' },
+    metadata: { proposalType: 'update_procedure_threshold', targetProcedure: 'receive_asset', targetThreshold: 1 },
+  });
+  it('holds back while a live request exists', () => {
+    expect(singleSignerReceivePending([ask('a', 6)], new Set(), 5n)).toBe(true);
+  });
+  it('does not hold back for a request that is outdated, discarded or finished', () => {
+    expect(singleSignerReceivePending([ask('a', 5)], new Set(), 5n)).toBe(false);
+    expect(singleSignerReceivePending([ask('a', 6)], new Set(['a']), 5n)).toBe(false);
+    expect(singleSignerReceivePending([ask('a', 6, 'finalized')], new Set(), 5n)).toBe(false);
+  });
+  it('ignores other threshold proposals', () => {
+    const other = { ...ask('a', 6), metadata: { proposalType: 'update_procedure_threshold', targetProcedure: 'receive_asset', targetThreshold: 2 } };
+    expect(singleSignerReceivePending([other], new Set(), 5n)).toBe(false);
   });
 });

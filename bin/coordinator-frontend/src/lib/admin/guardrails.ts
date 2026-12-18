@@ -2,6 +2,7 @@ import { rbac_role_members } from '@/lib/usdcxAdminWasm/usdcx_admin_notes';
 import { initAdminWasm } from '@/lib/admin/noteBuilders';
 import { decodeRecipeLabel, recipeTarget, type AdminRecipe } from '@/lib/admin/recipe';
 import { roleLabel, type AdminTargetProfile } from '@/lib/admin/target';
+import { liveProposals } from '@/lib/proposalActions';
 
 /**
  * These guardrails are frontend-only safety conveniences -- the chain enforces none of them.
@@ -215,15 +216,23 @@ export async function runGuardrails(
 
 /**
  * The recipes of the open admin proposals a new one is weighed against. Finished proposals, ones
- * this browser discarded and labels that do not decode are left out: a discarded proposal that
- * still counted would keep blocking its replacement.
+ * this browser discarded, ones that can no longer execute (outdated, or failed verification for
+ * good) and labels that do not decode are left out: a proposal that still counted would keep
+ * blocking its replacement or warn about churn that cannot happen.
  */
 export function inflightAdminRecipes(
-  proposals: ReadonlyArray<{ id: string; status: string; metadata: { proposalType: string; rawProposalType?: string } }>,
+  proposals: ReadonlyArray<{
+    id: string;
+    status: string;
+    nonce?: number;
+    verification?: { status: string; retryable?: boolean };
+    metadata: { proposalType: string; rawProposalType?: string };
+  }>,
   dismissed: ReadonlySet<string>,
+  accountNonce: bigint | null = null,
 ): AdminRecipe[] {
-  return proposals
-    .filter((p) => p.metadata.proposalType === 'custom' && p.status !== 'finalized' && !dismissed.has(p.id))
+  return liveProposals(proposals, dismissed, accountNonce)
+    .filter((p) => p.metadata.proposalType === 'custom')
     .map((p) => (p.metadata.rawProposalType ? decodeRecipeLabel(p.metadata.rawProposalType) : null))
     .filter((r): r is AdminRecipe => r !== null);
 }

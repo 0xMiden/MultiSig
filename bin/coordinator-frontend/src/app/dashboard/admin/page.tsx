@@ -44,7 +44,7 @@ const FORM_OF: Record<AdminAction, ComponentType<ActionFormProps>> = {
 };
 
 export default function AdminPage() {
-  const { proposals, multisig, walletSource, midenWalletSession, dismissedProposalIds } = useMultisig();
+  const { proposals, multisig, walletSource, midenWalletSession, dismissedProposalIds, accountNonce } = useMultisig();
   const { state, configured, active, activeKind, shownTarget, shownEvaluation } = useAdminTarget();
   const configuredTargets = configured;
   const faucetBytesState = useMemo(() => bytesStateOf(shownEvaluation, state), [shownEvaluation, state]);
@@ -52,8 +52,8 @@ export default function AdminPage() {
   // Other not-yet-finalized admin proposals, for the revoke-in-flight guardrail. Memoized so a
   // guardrail check doesn't get a new array identity on every render for no reason.
   const inflightRecipes = useMemo<AdminRecipe[]>(
-    () => inflightAdminRecipes(proposals, dismissedProposalIds),
-    [proposals, dismissedProposalIds],
+    () => inflightAdminRecipes(proposals, dismissedProposalIds, accountNonce),
+    [proposals, dismissedProposalIds, accountNonce],
   );
 
   if (!isAdminMode) {
