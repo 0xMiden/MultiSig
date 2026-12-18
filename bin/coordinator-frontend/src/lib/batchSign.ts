@@ -24,3 +24,11 @@ export async function signEach(ids: readonly string[], sign: (id: string) => Pro
   }
   return result;
 }
+
+/**
+ * Whether "Sign selected" is held back: while the batch runs, and while any other account
+ * operation runs, during which every signature would refuse.
+ */
+export function batchSignDisabled(state: { batchSigning: boolean; accountOperationBusy: boolean }): boolean {
+  return state.batchSigning || state.accountOperationBusy;
+}
