@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { useMultisig } from '@/contexts/MultisigContext';
 import { useAdminTarget } from '@/contexts/AdminTargetContext';
@@ -9,7 +9,7 @@ import { describeAdminRecipe } from '@/lib/admin/describe';
 import { runGuardrails, type GuardrailResult } from '@/lib/admin/guardrails';
 import { ValidationError } from '@/lib/admin/validation';
 import { describeExecutionError } from '@/lib/errors';
-import { accountIdHexFromBech32, currentSenderAccountId, recipeSenderChanged, type ActionSender } from '@/lib/admin/directAction';
+import { accountIdHexFromBech32, currentSenderAccountId, recipeSenderChanged, stepAfterGuardrails, type ActionSender } from '@/lib/admin/directAction';
 import { shortFaucetId } from '@/lib/tokenAmounts';
 import type { FaucetBytesState } from '@/hooks/useAdminTargets';
 
@@ -89,9 +89,18 @@ export function AdminActionCard({
   // for the sender at Continue; if that changed (Bread connected or disconnected, the role check
   // switched the sender, another multisig loaded), it is dropped and the action starts again.
   const currentSender = currentSenderAccountId(sender, multisig?.accountId ?? null, breadAccountId);
+  // The sender as of the latest render, for code that resumes after an await.
+  const senderNow = useRef(currentSender);
+  // Bumped whenever a held recipe is dropped, so a check that resumes after it does nothing.
+  const continueRun = useRef(0);
+  useEffect(() => {
+    senderNow.current = currentSender;
+  }, [currentSender]);
   const senderChanged = recipeSenderChanged(recipe, currentSender);
   useEffect(() => {
     if (!senderChanged || submitting) return;
+    // A guardrail check still running was for the recipe dropped here.
+    continueRun.current += 1;
     setStep('form');
     setGuardrail(null);
     setRecipe(null);
@@ -156,11 +165,15 @@ export function AdminActionCard({
     }
 
     setCheckingGuardrails(true);
+    const run = ++continueRun.current;
     try {
       const result = await runGuardrails(faucetBytesState.bytes, target, draft, inflightRecipes);
+      // The sender may have changed while the check ran: the recipe was dropped, so nothing of
+      // this check is shown and the form stays where the sender change put it.
+      const next = stepAfterGuardrails(result.level, draft.senderAccountId, senderNow.current);
+      if (next === 'stale' || run !== continueRun.current) return;
       setGuardrail(result);
-      if (result.level === 'block') return;
-      setStep(result.level === 'warn' ? 'warn' : 'review');
+      if (next !== 'form') setStep(next);
     } catch (err) {
       setFieldError(err instanceof Error ? err.message : 'Could not evaluate guardrails');
     } finally {
