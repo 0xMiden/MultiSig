@@ -26,6 +26,12 @@ const POLL_INTERVAL_MS = 4_000;
  */
 export const MAX_CONSUMPTION_POLL_ERRORS = 5;
 
+/**
+ * How many checks in a row may find no record of the note (neither the node nor this client knows
+ * it, as for an old proposal still listed) before polling stops: 75 checks, five minutes.
+ */
+const MAX_NOT_FOUND_CHECKS = 75;
+
 export type { AdminNoteConsumption };
 
 /**
@@ -93,6 +99,7 @@ export function useAdminNoteConsumption(
         onResult: setResult,
         intervalMs: POLL_INTERVAL_MS,
         maxErrors: MAX_CONSUMPTION_POLL_ERRORS,
+        maxNotFound: MAX_NOT_FOUND_CHECKS,
       });
     })();
 

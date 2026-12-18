@@ -53,13 +53,23 @@ export const codec = {
     SyncTransactionsResponse.decode(bytes),
 };
 
+function decodeMessage(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
 /**
- * Splits a gRPC-web body into its message frames, throwing on a non-OK trailer status and on a
- * body that ends inside a frame: a cut-off response may be missing messages or the trailer that
- * carries the node's error, so it is never read as a complete answer.
+ * Splits a gRPC-web body into its message frames. A call counts as successful only with an explicit
+ * `grpc-status: 0`, in a trailer frame or (`headerStatusOk`) in the response headers: a body that
+ * ends without one, or inside a frame, may be missing messages or the node's error, so it is never
+ * read as a complete answer. A non-OK status throws with the node's message.
  */
-export function parseGrpcWebFrames(body: Uint8Array): Uint8Array[] {
+export function parseGrpcWebFrames(body: Uint8Array, { headerStatusOk = false }: { headerStatusOk?: boolean } = {}): Uint8Array[] {
   const messages: Uint8Array[] = [];
+  let ok = headerStatusOk;
   let off = 0;
   while (off < body.length) {
     if (body.length - off < 5) throw new Error('node returned a truncated gRPC-web frame header');
@@ -72,14 +82,17 @@ export function parseGrpcWebFrames(body: Uint8Array): Uint8Array[] {
     if (flag & 0x80) {
       const trailer = new TextDecoder().decode(frame);
       const status = /grpc-status:\s*(\d+)/i.exec(trailer);
-      if (status && status[1] !== '0') {
+      if (!status) continue;
+      if (status[1] !== '0') {
         const message = /grpc-message:\s*([^\r\n]*)/i.exec(trailer)?.[1] ?? '';
-        throw new Error(`node returned grpc-status ${status[1]}: ${decodeURIComponent(message)}`);
+        throw new Error(`node returned grpc-status ${status[1]}: ${decodeMessage(message)}`);
       }
+      ok = true;
     } else {
       messages.push(frame);
     }
   }
+  if (!ok) throw new Error('node returned no grpc-status trailer, so the response may be incomplete');
   return messages;
 }
 
@@ -97,20 +110,13 @@ async function unary(method: string, requestBytes: Uint8Array, accept?: string):
   // the status in the response headers and no body.
   const headerStatus = res.headers.get('grpc-status');
   if (headerStatus && headerStatus !== '0') {
-    const raw = res.headers.get('grpc-message') ?? '';
-    let message = raw;
-    try {
-      message = decodeURIComponent(raw);
-    } catch {
-      // Keep the message as sent.
-    }
-    throw new Error(`node returned grpc-status ${headerStatus}: ${message}`);
+    throw new Error(`node returned grpc-status ${headerStatus}: ${decodeMessage(res.headers.get('grpc-message') ?? '')}`);
   }
   let body = new Uint8Array(await res.arrayBuffer());
   if ((res.headers.get('content-type') ?? '').includes('text')) {
     body = Uint8Array.from(atob(new TextDecoder().decode(body)), (c) => c.charCodeAt(0));
   }
-  const messages = parseGrpcWebFrames(body);
+  const messages = parseGrpcWebFrames(body, { headerStatusOk: headerStatus === '0' });
   if (messages.length === 0) throw new Error(`node ${method} returned no message`);
   return messages[0];
 }

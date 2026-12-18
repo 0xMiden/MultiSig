@@ -238,6 +238,25 @@ describe('parseGrpcWebFrames', () => {
     expect(Array.from(msgs[0])).toEqual([1, 2, 3]);
   });
 
+  it('rejects a body that ends after its message without a trailer: the node never said the call succeeded', () => {
+    expect(() => parseGrpcWebFrames(frame(0, new Uint8Array([1, 2, 3])))).toThrow(/no grpc-status trailer/i);
+    expect(() => parseGrpcWebFrames(new Uint8Array())).toThrow(/no grpc-status trailer/i);
+  });
+
+  it('rejects a trailer without a grpc-status', () => {
+    const body = concat(frame(0, new Uint8Array([1])), frame(0x80, new TextEncoder().encode('grpc-message: hi\r\n')));
+    expect(() => parseGrpcWebFrames(body)).toThrow(/no grpc-status trailer/i);
+  });
+
+  it('accepts a body without a trailer when the response headers carried grpc-status 0', () => {
+    expect(parseGrpcWebFrames(frame(0, new Uint8Array([1, 2])), { headerStatusOk: true })).toHaveLength(1);
+  });
+
+  it('reports an error trailer whose message is not valid percent-encoding as sent', () => {
+    const body = frame(0x80, new TextEncoder().encode('grpc-status: 3\r\ngrpc-message: bad %E0%A4%A\r\n'));
+    expect(() => parseGrpcWebFrames(body)).toThrow('node returned grpc-status 3: bad %E0%A4%A');
+  });
+
   it('rejects a body cut off inside a frame header', () => {
     const body = concat(frame(0, new Uint8Array([1, 2, 3])), new Uint8Array([0x80, 0, 0]));
     expect(() => parseGrpcWebFrames(body)).toThrow(/truncated/i);
