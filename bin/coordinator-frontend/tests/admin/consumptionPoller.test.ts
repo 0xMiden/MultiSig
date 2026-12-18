@@ -110,19 +110,37 @@ describe('startConsumptionPoll', () => {
     expect(h.results).toEqual([{ state: 'applied' }]);
   });
 
-  it('tolerates transient failures and fails only after maxErrors in a row', async () => {
-    const script: (Net | Error)[] = [new Error('a'), new Error('b'), { state: 'awaiting_consumption' }, new Error('c'), new Error('d'), new Error('e')];
+  // Failing to ask is not the note failing: after maxErrors checks in a row fail, the row says the
+  // status could not be checked (never that the contract discarded the note), and the poll keeps
+  // asking, less often, so a node that comes back is noticed.
+  it('reports a status it could not check after maxErrors in a row, without calling the note failed', async () => {
+    const script: (Net | Error)[] = [new Error('a'), new Error('b'), { state: 'awaiting_consumption' }, new Error('c'), new Error('d'), new Error('node down')];
     const h = harness(async () => {
-      const next = script.shift()!;
+      const next = script.shift() ?? new Error('still down');
       if (next instanceof Error) throw next;
       return next;
     });
     await vi.advanceTimersByTimeAsync(INTERVAL * 4); // a, b, ok, c, d
     expect(h.results).toEqual([{ state: 'awaiting_consumption', detail: undefined }]);
-    await vi.advanceTimersByTimeAsync(INTERVAL); // e: third in a row
-    expect(h.results.at(-1)).toEqual({ state: 'failed' });
-    await vi.advanceTimersByTimeAsync(INTERVAL * 5);
-    expect(h.net).toHaveBeenCalledTimes(6);
+    await vi.advanceTimersByTimeAsync(INTERVAL); // third in a row
+    expect(h.results.at(-1)).toEqual({ state: 'awaiting_consumption', checkError: 'node down' });
+    expect(h.results.some((r) => r.state === 'failed')).toBe(false);
+  });
+
+  it('keeps polling, backing off, after the node fails maxErrors in a row, and recovers when it answers', async () => {
+    let down = true;
+    const h = harness(async () => {
+      if (down) throw new Error('node down');
+      return { state: 'applied' };
+    });
+    await vi.advanceTimersByTimeAsync(INTERVAL * 2); // three failures
+    const calls = h.net.mock.calls.length;
+    expect(calls).toBe(3);
+    await vi.advanceTimersByTimeAsync(INTERVAL); // backing off: not asked again yet
+    expect(h.net).toHaveBeenCalledTimes(3);
+    down = false;
+    await vi.advanceTimersByTimeAsync(INTERVAL * 20);
+    expect(h.results.at(-1)).toEqual({ state: 'applied' });
   });
 });
 

@@ -236,14 +236,21 @@ describe('how a rejected admin note is worded', () => {
     expect(consumptionFromNetworkStatus({ status: 'Pending', lastError: 'x' })).toEqual({ state: 'awaiting_consumption', detail: 'x' });
   });
   it('names the bridge for a bridge note and the faucet for a faucet note', () => {
-    expect(noteRejection('AggLayer bridge', 'failed', 'boom')).toEqual({ heading: 'AggLayer bridge rejected the note:', detail: 'boom' });
-    expect(noteRejection('USDCx faucet', 'awaiting_consumption', 'x')).toEqual({ heading: 'USDCx faucet rejected the note:', detail: 'x' });
+    expect(noteRejection('AggLayer bridge', { state: 'failed', detail: 'boom' })).toEqual({ heading: 'AggLayer bridge rejected the note:', detail: 'boom' });
+    expect(noteRejection('USDCx faucet', { state: 'awaiting_consumption', detail: 'x' })).toEqual({ heading: 'USDCx faucet rejected the note:', detail: 'x' });
   });
   it('says the contract discarded the note when the node gave no error', () => {
-    expect(noteRejection('AggLayer bridge', 'failed', undefined)).toEqual({ heading: 'AggLayer bridge discarded this note.', detail: null });
+    expect(noteRejection('AggLayer bridge', { state: 'failed' })).toEqual({ heading: 'AggLayer bridge discarded this note.', detail: null });
+  });
+  // A check that could not run says nothing about the contract.
+  it('says the status could not be checked when the check itself failed', () => {
+    expect(noteRejection('AggLayer bridge', { state: 'awaiting_consumption', checkError: 'node down' }))
+      .toEqual({ heading: "Could not check this note's status:", detail: 'node down' });
+    expect(noteRejection('USDCx faucet', { state: 'executed', checkError: 'bad id' }))
+      .toEqual({ heading: "Could not check this note's status:", detail: 'bad id' });
   });
   it('shows nothing for a note not rejected', () => {
-    expect(noteRejection('USDCx faucet', 'awaiting_consumption', undefined)).toBeNull();
-    expect(noteRejection('USDCx faucet', 'applied', undefined)).toBeNull();
+    expect(noteRejection('USDCx faucet', { state: 'awaiting_consumption' })).toBeNull();
+    expect(noteRejection('USDCx faucet', { state: 'applied' })).toBeNull();
   });
 });

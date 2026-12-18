@@ -182,17 +182,18 @@ export function consumptionFromNetworkStatus(
 }
 
 /**
- * The line a row shows for an admin note the contract (`contractNoun`: the faucet or the bridge)
- * rejected: its error while it is retried or once discarded, or that it was discarded without one.
- * `null` when the note was not rejected.
+ * The line a row shows for an admin note: the contract's (`contractNoun`: the faucet or the bridge)
+ * error while it is retried or once discarded, that it was discarded without one, or that its
+ * status could not be checked at all. `null` when there is nothing to say.
  */
 export function noteRejection(
   contractNoun: string,
-  state: string,
-  detail: string | undefined,
+  result: { state: string; detail?: string; checkError?: string },
 ): { heading: string; detail: string | null } | null {
-  if (detail) return { heading: `${contractNoun} rejected the note:`, detail };
-  if (state === 'failed') return { heading: `${contractNoun} discarded this note.`, detail: null };
+  if (result.checkError) return { heading: "Could not check this note's status:", detail: result.checkError };
+  if (result.detail) return { heading: `${contractNoun} rejected the note:`, detail: result.detail };
+  // Only a node Discarded status yields `failed`: the check failing is reported as `checkError`.
+  if (result.state === 'failed') return { heading: `${contractNoun} discarded this note.`, detail: null };
   return null;
 }
 

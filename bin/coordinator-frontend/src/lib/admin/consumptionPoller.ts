@@ -9,6 +9,11 @@ import type { ConsumptionState, NetworkNoteConsumption } from './consumption';
 export interface AdminNoteConsumption {
   state: ConsumptionState;
   detail?: string;
+  /**
+   * Why the note's status could not be checked (the node did not answer, its id could not be
+   * worked out). Says nothing about the contract: the note is not known to have failed.
+   */
+  checkError?: string;
 }
 
 export interface ConsumptionPollOptions {
@@ -19,7 +24,10 @@ export interface ConsumptionPollOptions {
   /** Receives every state the poll establishes; never called after a terminal state or `cancel`. */
   onResult: (result: AdminNoteConsumption) => void;
   intervalMs: number;
-  /** Consecutive failed checks tolerated before the poll gives up with `failed`. */
+  /**
+   * Consecutive failed checks tolerated before the poll reports that it could not check
+   * (`checkError`). It keeps polling after that, backing off up to 8 intervals between checks.
+   */
   maxErrors: number;
   /**
    * Consecutive checks in which neither the node nor this client knows the note, after which the
@@ -30,7 +38,8 @@ export interface ConsumptionPollOptions {
 
 /**
  * Polls whether an admin note has been consumed, until it has (`applied`), the node gives up on it
- * (`failed`), `maxErrors` checks in a row fail (`failed`), or the returned function is called.
+ * (`failed`), or the returned function is called. After `maxErrors` checks in a row fail it reports
+ * `checkError` (the note's state is unknown, not failed) and keeps asking, less often.
  *
  * One check runs at a time: the next is scheduled `intervalMs` after the previous one has answered,
  * so a slow node cannot stack up checks, and a late answer cannot land on top of a newer one. Once
@@ -41,12 +50,18 @@ export interface ConsumptionPollOptions {
  * ingested, or consumed and dropped) the local check catches the applied case, and otherwise the
  * poll keeps waiting without reporting. Any check that answers resets the failure count.
  */
+/** The interval multiplier once `maxErrors` checks in a row failed: 2, 4, then 8 at most. */
+function backoffFor(errors: number, maxErrors: number): number {
+  return errors < maxErrors ? 1 : Math.min(2 ** (errors - maxErrors + 1), 8);
+}
+
 export function startConsumptionPoll(options: ConsumptionPollOptions): () => void {
   const { networkStatus, locallyConsumed, onResult, intervalMs, maxErrors, maxNotFound = Infinity } = options;
   let stopped = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let consecutiveErrors = 0;
   let consecutiveNotFound = 0;
+  const backoff = (errors: number) => backoffFor(errors, maxErrors);
 
   /** The result of one check, or null when it establishes nothing new. */
   const check = async (): Promise<AdminNoteConsumption | null> => {
@@ -76,13 +91,15 @@ export function startConsumptionPoll(options: ConsumptionPollOptions): () => voi
         stopped = true;
         return;
       }
-    } catch {
+    } catch (err) {
       if (stopped) return;
       consecutiveErrors += 1;
-      if (consecutiveErrors >= maxErrors) return finish({ state: 'failed' });
+      if (consecutiveErrors >= maxErrors) {
+        onResult({ state: 'awaiting_consumption', checkError: err instanceof Error ? err.message : String(err) });
+      }
     }
     // `onResult` may have cancelled the poll.
-    if (!stopped) timer = setTimeout(run, intervalMs);
+    if (!stopped) timer = setTimeout(run, intervalMs * backoff(consecutiveErrors));
   };
 
   void run();
