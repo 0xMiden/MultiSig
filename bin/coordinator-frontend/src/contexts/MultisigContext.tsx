@@ -32,7 +32,7 @@ import { buildAdminTransactionRequest, createAdminProposalWith, deriveAdminCommi
 import { labelBindingDue, verifyAdminLabel, type LabelBindingState } from "@/lib/admin/labelBinding";
 import { executeCustomProposal } from "@/lib/admin/adminExecute";
 import { executedMatchesToRecord, markExecutedCustomProposals, observedProposalsFor } from "@/lib/admin/consumption";
-import { buildDirectAdminTransactionRequest, submitDirectAdminAction } from "@/lib/admin/directAction";
+import { assertProposalSender, buildDirectAdminTransactionRequest, submitDirectAdminAction } from "@/lib/admin/directAction";
 import { useOnChainHistory, type OnChainHistory } from "@/hooks/useOnChainHistory";
 import { buildAdminNoteBytes } from "@/lib/admin/noteBuilders";
 import { recipeTarget, type AdminRecipe } from "@/lib/admin/recipe";
@@ -1766,6 +1766,8 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
     ) => {
       await runProposalCreation(`${profileOf(recipeTarget(recipe)).labels.contractShort} ${recipe.action}`, async (ms) => {
         if (!midenClient) throw new Error("Load an account first");
+        // The note is built for the recipe's sender: it must be the multisig proposing it.
+        assertProposalSender(recipe, ms.accountId);
         const draft: AdminRecipe = {
           ...recipe,
           saltHex: recipe.saltHex ?? "",
