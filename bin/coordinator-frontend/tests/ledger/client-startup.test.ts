@@ -450,8 +450,30 @@ describe('createMidenClient', () => {
   it('never deletes the local store itself', async () => {
     const { readFileSync } = await import('node:fs');
     const source = readFileSync(new URL('../../src/lib/initClient.ts', import.meta.url), 'utf8');
-    const body = source.slice(source.indexOf('export async function createMidenClient'));
-    expect(body.slice(0, body.indexOf('\n}\n'))).not.toMatch(/deleteDatabase|deleteMidenStore/);
+    // A renamed function must fail this test, not turn the slice below into an empty string.
+    const start = source.indexOf('export async function createMidenClient');
+    expect(start).not.toBe(-1);
+    const body = source.slice(start);
+    const end = body.indexOf('\n}\n');
+    expect(end).toBeGreaterThan(0);
+    expect(body.slice(0, end)).not.toMatch(/deleteDatabase|deleteMidenStore/);
     expect(source).not.toMatch(/indexedDB\.deleteDatabase\(MIDEN_DB_NAME\)/);
+  });
+
+  it('passes a creation failure on untouched: no store deleted, no second attempt', async () => {
+    const { MidenClient } = await import('@miden-sdk/miden-sdk');
+    const { createMidenClient } = await import('../../src/lib/initClient');
+    const failure = new Error('store will not open');
+    const create = vi.spyOn(MidenClient, 'create').mockRejectedValue(failure);
+    const deleteDatabase = vi.fn();
+    vi.stubGlobal('indexedDB', { deleteDatabase, open: vi.fn() });
+    try {
+      await expect(createMidenClient()).rejects.toBe(failure);
+      expect(create).toHaveBeenCalledTimes(1);
+      expect(deleteDatabase).not.toHaveBeenCalled();
+    } finally {
+      create.mockRestore();
+      vi.unstubAllGlobals();
+    }
   });
 });
