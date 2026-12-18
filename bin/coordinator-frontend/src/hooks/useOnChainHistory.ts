@@ -27,6 +27,7 @@ import {
   withLiveDescriptions,
 } from '@/lib/history/annotate';
 import { fetchAccountTransactions, type AccountTransactionsPage } from '@/lib/history/nodeRpc';
+import { createKeyedScan } from '@/lib/history/scanCache';
 
 export interface HistoryNote extends OnChainNote {
   role: NoteRole;
@@ -143,7 +144,14 @@ export function useOnChainHistory(
   const [tick, setTick] = useState(0);
   const refresh = useCallback(() => setTick((t) => t + 1), []);
   const latest = useRef(0);
-  const fetched = useRef<{ key: string; page: AccountTransactionsPage } | null>(null);
+  // The node's answer depends only on the account and the refresh tick: a run started because
+  // the fee faucet resolved or the history changed joins the scan in flight (or reuses its answer)
+  // instead of aborting it and scanning from block 0 again.
+  const scans = useRef(createKeyedScan<AccountTransactionsPage>());
+  useEffect(() => {
+    const own = scans.current;
+    return () => own.cancel();
+  }, []);
 
   // The known-proposal index depends on the WASM being initialized; it is rebuilt inside the
   // effect once that is guaranteed, keyed on the entries' identity-relevant fields only. A
@@ -153,25 +161,21 @@ export function useOnChainHistory(
 
   useEffect(() => {
     if (!accountIdHex) {
+      scans.current.cancel();
       setState(IDLE);
       return;
     }
     const run = ++latest.current;
     let left = false;
     const stale = () => left || run !== latest.current;
-    const controller = new AbortController();
-    // The node's answer depends only on the account and the refresh tick: a run started because
-    // the fee faucet resolved or the history changed reuses it instead of scanning from block 0.
     const fetchKey = `${accountIdHex}|${tick}`;
     setState((prev) => ({ status: 'loading', txs: 'txs' in prev ? prev.txs : [] }));
 
     (async () => {
       try {
         await initAdminWasm();
-        const reused = fetched.current?.key === fetchKey ? fetched.current.page : null;
-        const page = reused ?? await fetchAccountTransactions(accountIdHex, 0, controller.signal);
+        const page = await scans.current.get(fetchKey, (signal) => fetchAccountTransactions(accountIdHex, 0, signal));
         if (stale()) return;
-        fetched.current = { key: fetchKey, page };
         const { chainTip, records, complete, scannedToBlock } = page;
 
         const tags = targetTags(feeFaucetId);
@@ -256,11 +260,10 @@ export function useOnChainHistory(
         setState((prev) => ({ status: 'error', message, txs: 'txs' in prev ? prev.txs : [] }));
       }
     })();
-    // Left (unmounted, or another account or refresh): the scan in flight is cancelled and
-    // nothing of this run is written any more.
+    // Left: nothing of this run is written any more. The scan itself is aborted only by another
+    // account or refresh (a new key) or by unmount, not by a rerun for the same key.
     return () => {
       left = true;
-      controller.abort();
     };
     // `entries` is captured via `entriesKey` so a re-render with an equal list does not refetch.
     // eslint-disable-next-line react-hooks/exhaustive-deps
