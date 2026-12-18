@@ -6,7 +6,7 @@ import { getAdminTargets } from '@/config/adminConfig';
 import { initAdminWasm } from '@/lib/admin/noteBuilders';
 import { accountIdHexFromBech32 } from '@/lib/admin/directAction';
 import { evaluateRoles } from '@/lib/admin/roles';
-import { fetchFaucetBytes } from '@/lib/admin/faucetAccount';
+import { fetchFaucetBytes, observeAppSync, type AppSyncTracker } from '@/lib/admin/faucetAccount';
 import type { TargetEvaluation } from '@/lib/admin/targetSelection';
 
 /** The per-target contract bytes, as the forms and guardrails consume them. */
@@ -30,7 +30,7 @@ export type AdminTargetsState =
 const QUIET_REREAD_MS = 30_000;
 
 export function useAdminTargets(): { state: AdminTargetsState; refresh: () => void } {
-  const { midenClient, multisig, walletSource, midenWalletSession, syncingState, accountNonce } = useMultisig();
+  const { midenClient, multisig, walletSource, midenWalletSession, syncingState, chainSyncs, accountNonce } = useMultisig();
   const [state, setState] = useState<AdminTargetsState>({ status: 'idle' });
   const [tick, setTick] = useState(0);
   const refresh = useCallback(() => setTick((t) => t + 1), []);
@@ -46,16 +46,18 @@ export function useAdminTargets(): { state: AdminTargetsState; refresh: () => vo
     quiet.current = true;
     setQuietTick((t) => t + 1);
   }, []);
-  const wasSyncing = useRef(syncingState);
-  // A re-read right after the app's Sync reads the store that Sync just brought up to date.
+  // A re-read right after the app's Sync reads the store that Sync just brought up to date, but
+  // only if its chain sync succeeded: after a failed one, the re-read syncs for itself.
+  const appSync = useRef<AppSyncTracker>({ syncing: syncingState, countAtStart: chainSyncs });
   const justSynced = useRef(false);
   useEffect(() => {
-    if (wasSyncing.current && !syncingState) {
-      justSynced.current = true;
+    const seen = observeAppSync(appSync.current, syncingState, chainSyncs);
+    appSync.current = seen.tracker;
+    if (seen.finished) {
+      justSynced.current = seen.justSynced;
       reread();
     }
-    wasSyncing.current = syncingState;
-  }, [syncingState, reread]);
+  }, [syncingState, chainSyncs, reread]);
   const lastNonce = useRef(accountNonce);
   useEffect(() => {
     if (lastNonce.current !== null && accountNonce !== null && accountNonce !== lastNonce.current) reread();

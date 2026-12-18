@@ -260,6 +260,8 @@ export interface MultisigContextValue {
   guardianRegistrationRequired: boolean;
   loadingAccount: boolean;
   syncingState: boolean;
+  /** Successful chain syncs of the Miden client this session, so readers can tell a fresh store. */
+  chainSyncs: number;
   creatingProposal: boolean;
   signingProposal: string | null;
   executingProposal: string | null;
@@ -472,6 +474,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
   const [detectedConfig, setDetectedConfig] =
     useState<DetectedMultisigConfig | null>(null);
   const [syncingState, setSyncingState] = useState(false);
+  const [chainSyncs, setChainSyncs] = useState(0);
 
   // Guardian's proposals, with the account they were fetched for: during a load or a switch the
   // list still belongs to the previous account (or is empty), and nothing may be recorded for the
@@ -1514,6 +1517,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         await new Promise((resolve) => setTimeout(resolve, 500));
         await midenClient.sync().catch((err: unknown) => { chainError = err; });
       }
+      if (!chainError) setChainSyncs((n) => n + 1);
       if (!chainError) await fetchPrivateNotes(midenClient);
 
       const state = await retryIfSessionDied(() => multisig.syncState()).catch((err: unknown) => {
@@ -2494,6 +2498,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
               await new Promise((resolve) => setTimeout(resolve, 500));
               await midenClient.sync();
             }
+            setChainSyncs((n) => n + 1);
             await refreshAccount(multisig);
           } catch (syncErr) {
             const message =
@@ -2707,6 +2712,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       guardianRegistrationRequired,
       loadingAccount,
       syncingState,
+      chainSyncs,
       creatingProposal,
       signingProposal,
       executingProposal,
@@ -2817,6 +2823,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       guardianRegistrationRequired,
       loadingAccount,
       syncingState,
+      chainSyncs,
       creatingProposal,
       signingProposal,
       executingProposal,
