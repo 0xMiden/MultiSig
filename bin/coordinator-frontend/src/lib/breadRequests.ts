@@ -10,11 +10,15 @@
  * This module maps one onto the other, and offers nothing for an older Bread.
  */
 
-/** A Guardian authentication request, built by `MidenWalletSigner` and passed to Bread as it is. */
-export type GuardianAuthRequest = Readonly<Record<string, unknown>> & { version: 1; kind: string };
+/**
+ * A Guardian authentication request, built by `MidenWalletSigner` and passed
+ * to Bread as it is. Only the fields this module relies on are named, so the
+ * signer's own request types (guardian#649) are assignable to it.
+ */
+export interface GuardianAuthRequest { version: 1; kind: string }
 
 /** A proposal approval request, built by `MidenWalletSigner` and passed to Bread as it is. */
-export type ProposalApprovalRequest = Readonly<Record<string, unknown>> & { version: 1; txSummary: string };
+export interface ProposalApprovalRequest { version: 1; txSummary: string }
 
 /** What `MidenWalletSigner` expects back: hex strings, `0x`-prefixed. */
 export interface WalletCosignature {
