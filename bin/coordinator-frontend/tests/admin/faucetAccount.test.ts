@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Account } from '@miden-sdk/miden-sdk';
-import { fetchFaucetAccount, type FaucetAccountClient } from '@/lib/admin/faucetAccount';
+import { fetchFaucetAccount, observeAppSync, type FaucetAccountClient } from '@/lib/admin/faucetAccount';
 
 const FAUCET = '0x4cbdcaffe75f0a317482224dae6436';
 
@@ -91,5 +91,24 @@ describe('fetchFaucetAccount syncs the client once per read', () => {
     const { client, sync } = fakeClient({ get: vi.fn(async () => fakeAccount('local')) });
     await expect(fetchFaucetAccount(client, FAUCET, { synced: true })).resolves.toEqual(fakeAccount('local'));
     expect(sync).not.toHaveBeenCalled();
+  });
+});
+
+// The contracts are re-read when the app's Sync finishes. The client store is fresh only if that
+// Sync's chain sync succeeded: after a failed one, the re-read must sync for itself.
+describe('observeAppSync', () => {
+  const idle = { syncing: false, countAtStart: 0 };
+  it('reports nothing while a sync starts or runs', () => {
+    const started = observeAppSync(idle, true, 4);
+    expect(started).toEqual({ tracker: { syncing: true, countAtStart: 4 }, finished: false, justSynced: false });
+    expect(observeAppSync(started.tracker, true, 5)).toMatchObject({ finished: false, justSynced: false });
+  });
+  it('reports a fresh store when the chain sync succeeded during it', () => {
+    const started = observeAppSync(idle, true, 4).tracker;
+    expect(observeAppSync(started, false, 5)).toEqual({ tracker: { syncing: false, countAtStart: 4 }, finished: true, justSynced: true });
+  });
+  it('reports a finished sync but no fresh store when the chain sync failed', () => {
+    const started = observeAppSync(idle, true, 4).tracker;
+    expect(observeAppSync(started, false, 4)).toMatchObject({ finished: true, justSynced: false });
   });
 });

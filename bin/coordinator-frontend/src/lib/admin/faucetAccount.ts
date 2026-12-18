@@ -59,3 +59,26 @@ export async function fetchFaucetBytes(
   const account = await fetchFaucetAccount(midenClient, faucetId, opts);
   return account.serialize();
 }
+
+/** What the contract reader remembers of the app's Sync: whether one runs, and the success count when it began. */
+export interface AppSyncTracker {
+  syncing: boolean;
+  countAtStart: number;
+}
+
+/**
+ * Follows the app's Sync (`syncing`) and its count of successful chain syncs (`count`). `finished`
+ * when a Sync just ended; `justSynced` only when its chain sync also succeeded, so the client store
+ * is fresh and a re-read need not sync again.
+ */
+export function observeAppSync(
+  prev: AppSyncTracker,
+  syncing: boolean,
+  count: number,
+): { tracker: AppSyncTracker; finished: boolean; justSynced: boolean } {
+  if (syncing && !prev.syncing) return { tracker: { syncing: true, countAtStart: count }, finished: false, justSynced: false };
+  if (!syncing && prev.syncing) {
+    return { tracker: { syncing: false, countAtStart: prev.countAtStart }, finished: true, justSynced: count > prev.countAtStart };
+  }
+  return { tracker: prev, finished: false, justSynced: false };
+}
