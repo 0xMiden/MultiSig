@@ -46,10 +46,11 @@ function AdminProposalRow({ proposal, contractNoun }: { proposal: Proposal; cont
   // not `proposal.id`, which eslint correctly flags as redundant: each row is one component
   // instance per id via the list's `key`, so `proposal.id` never changes within it).
   const recipe = useMemo(() => (rawProposalType ? decodeRecipeLabel(rawProposalType) : null), [rawProposalType]);
-  const { state, detail } = useAdminNoteConsumption(proposal, recipe);
+  const consumption = useAdminNoteConsumption(proposal, recipe);
+  const { state } = consumption;
   const { handleCancelProposal, handleHideProposal, cancelingProposal, handleExecuteProposal, executingProposal, labelBindings, accountNonce } = useMultisig();
   const rowAction = adminRowAction(state);
-  const rejection = noteRejection(contractNoun, state, detail);
+  const rejection = noteRejection(contractNoun, consumption);
   // The label is the proposer's word until it was rebuilt into this proposal's transaction.
   const display = shownDescription(labelBindings[proposal.id], labelBindingDue(proposal, accountNonce));
   const { configured } = useAdminTarget();

@@ -17,12 +17,12 @@ import { startConsumptionPoll, type AdminNoteConsumption } from '@/lib/admin/con
 const POLL_INTERVAL_MS = 4_000;
 
 /**
- * How many CONSECUTIVE poll failures the poller tolerates before giving up and transitioning to
- * `failed`. A single error is almost always a transient RPC/network blip (the node is momentarily
+ * How many CONSECUTIVE poll failures the poller tolerates before it says the status could not be
+ * checked (`checkError`; never `failed`, and it keeps polling). A single error is almost always a transient RPC/network blip (the node is momentarily
  * unreachable, a request times out, ...) and must not be mistaken for the note having failed to
  * consume -- the note may well be consumed moments later. Any successful call (whether or not it
  * reports the note consumed) resets this counter to 0, so only a run of failures with no successful
- * call in between trips `failed`.
+ * call in between reports it.
  */
 export const MAX_CONSUMPTION_POLL_ERRORS = 5;
 
@@ -53,10 +53,10 @@ export type { AdminNoteConsumption };
  * its reason). When the node has no ntx-builder record yet (`'not_found'` -- not yet ingested, or
  * consumed-and-dropped) the poller falls back to the local `isNoteConsumed` check to catch the
  * applied case, and otherwise keeps awaiting. Transient polling errors are tolerated (see
- * `MAX_CONSUMPTION_POLL_ERRORS`): the poller keeps retrying and only gives up (`failed`) after that
- * many consecutive failures with no intervening success. A failure to even start polling (resolving
- * the note id, or initializing the admin WASM module) is terminal immediately, since that is a
- * one-time setup step that fails the same way every retry.
+ * `MAX_CONSUMPTION_POLL_ERRORS`): after that many consecutive failures the row says the status
+ * could not be checked (`checkError`, never `failed`), and the poller keeps retrying less often. A
+ * failure to even start polling (resolving the note id, or initializing the admin WASM module) is
+ * reported the same way and not retried, since that one-time setup step fails the same way every time.
  *
  * `recipe` may be `null` (still loading, or no recipe recoverable) -- then the state never advances
  * past `executed`, since there is no note id to poll. Polling (`startConsumptionPoll`: one check at
@@ -87,8 +87,9 @@ export function useAdminNoteConsumption(
       try {
         await initAdminWasm();
         noteIdHex = resolveAdminNoteId(recipe);
-      } catch {
-        if (!cancelled) setResult({ state: 'failed' });
+      } catch (err) {
+        // The note's id could not be worked out: its state is unknown, not failed.
+        if (!cancelled) setResult({ state: 'executed', checkError: err instanceof Error ? err.message : String(err) });
         return;
       }
       if (cancelled) return;
