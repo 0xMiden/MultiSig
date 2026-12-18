@@ -76,6 +76,27 @@ describe('claimNoteIds (which proposal an on-chain admin note belongs to)', () =
   it('names no proposal when two pending entries build the same note', () => {
     expect(claimNoteIds([[entry('0xa', 'pending'), '0xn'], [entry('0xb', 'pending'), '0xn']]).has('0xn')).toBe(false);
   });
+
+  // The history is fed newest first, so copies usually come before the executed original.
+  it('keeps an executed entry\'s note behind two newer pending copies', () => {
+    const index = claimNoteIds([[entry('0xc1', 'pending'), '0xn'], [entry('0xc2', 'pending'), '0xn'], [entry('0xold', 'executed'), '0xn']]);
+    expect(index.get('0xn')?.proposalId).toBe('0xold');
+  });
+
+  it('never lets a discarded entry take a note from an executed or a pending one', () => {
+    for (const other of ['executed', 'pending'] as const) {
+      const index = claimNoteIds([[entry('0xdisc', 'discarded'), '0xn'], [entry('0xold', other), '0xn']]);
+      expect(index.get('0xn')?.proposalId, other).toBe('0xold');
+    }
+  });
+
+  it('names no proposal for a note only a discarded entry builds', () => {
+    expect(claimNoteIds([[entry('0xdisc', 'discarded'), '0xn']]).has('0xn')).toBe(false);
+  });
+
+  it('counts the same pending entry listed twice as one claim', () => {
+    expect(claimNoteIds([[entry('0xa', 'pending'), '0xn'], [entry('0xa', 'pending'), '0xn']]).get('0xn')?.proposalId).toBe('0xa');
+  });
 });
 
 describe('feeFaucetForTags', () => {
