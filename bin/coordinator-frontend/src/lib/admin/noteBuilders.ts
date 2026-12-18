@@ -4,7 +4,7 @@ import init, * as wasm from '@/lib/usdcxAdminWasm/usdcx_admin_notes';
 // `__wbg_init({ module_or_path })` expects in the browser. The `?url` suffix is for Vitest's Vite
 // dev server, which otherwise refuses to load a raw `.wasm` import at all (see `src/types/wasm.d.ts`).
 import wasmUrl from '@/lib/usdcxAdminWasm/usdcx_admin_notes_bg.wasm?url';
-import { deriveAdminSerial, type AdminRecipe } from '@/lib/admin/recipe';
+import { deriveAdminSerial, isAdminRecipe, type AdminRecipe } from '@/lib/admin/recipe';
 
 let ready = false;
 let loading: Promise<void> | undefined;
@@ -51,6 +51,8 @@ export function __setInitializedForTests(): void {
  * `Word.fromHex(...).serialize()`. The serial is always `deriveAdminSerial(r.saltHex)`.
  */
 export function buildAdminNoteBytes(r: AdminRecipe): Uint8Array {
+  // The builders take u64 arguments: a value past u64 would wrap into another note.
+  if (!isAdminRecipe(r)) throw new Error('Not a well-formed admin recipe');
   const faucet = r.faucetId;
   const sender = r.senderAccountId;
   const serial = deriveAdminSerial(r.saltHex);
