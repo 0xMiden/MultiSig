@@ -145,3 +145,37 @@ export function resolveActionSender(
   if (holds(breadRoles)) return 'bread';
   return null;
 }
+
+const normalizeHex = (id: string) => id.replace(/^0x/i, '').toLowerCase();
+
+/**
+ * The account that sends an action from `sender` right now: the loaded multisig, or the connected
+ * Bread account. `null` when that account is not available.
+ */
+export function currentSenderAccountId(
+  sender: ActionSender,
+  multisigAccountId: string | null,
+  breadAccountId: string | null,
+): string | null {
+  return sender === 'bread' ? breadAccountId : multisigAccountId;
+}
+
+/**
+ * Refuses a multisig proposal whose recipe names another sender than the multisig creating it:
+ * the note would be built for that account, and the proposal could never execute as described.
+ */
+export function assertProposalSender(recipe: Pick<AdminRecipe, 'senderAccountId'>, multisigAccountId: string): void {
+  if (normalizeHex(recipe.senderAccountId) !== normalizeHex(multisigAccountId)) {
+    throw new Error(
+      `This action is sent from ${recipe.senderAccountId}, but the loaded multisig is ${multisigAccountId}. Start the action again.`,
+    );
+  }
+}
+
+/** Whether a recipe held at the warn or review step was built for another sender than the current one. */
+export function recipeSenderChanged(
+  recipe: Pick<AdminRecipe, 'senderAccountId'> | null,
+  current: string | null,
+): boolean {
+  return recipe !== null && (current === null || normalizeHex(recipe.senderAccountId) !== normalizeHex(current));
+}

@@ -5,7 +5,10 @@ import { initSync } from '@/lib/usdcxAdminWasm/usdcx_admin_notes';
 import { __setInitializedForTests, buildAdminNoteBytes } from '@/lib/admin/noteBuilders';
 import {
   accountIdHexFromBech32,
+  assertProposalSender,
   buildDirectAdminTransactionRequest,
+  currentSenderAccountId,
+  recipeSenderChanged,
   faucetBech32ForBreadAddress,
   resolveActionSender,
   submitDirectAdminAction,
@@ -200,5 +203,31 @@ describe('resolveActionSender', () => {
     expect(resolveActionSender('rbac_renounce', AGGLAYER_PROFILE, { ...bridgeNone, FEE_MNGR: true }, null)).toBe('multisig');
     expect(resolveActionSender('rbac_renounce', AGGLAYER_PROFILE, bridgeNone, { ...bridgeNone, PAUSER: true })).toBe('bread');
     expect(resolveActionSender('rbac_renounce', AGGLAYER_PROFILE, bridgeNone, bridgeNone)).toBe(null);
+  });
+});
+
+// A form held at its warn or review step keeps the recipe it built. If the sender changes
+// meanwhile (Bread connects, the role check flips the sender, another account loads), that
+// recipe names an account that no longer sends it.
+describe('the sender a held recipe was built for', () => {
+  const OTHER = '0x020202000202022202020202020202';
+
+  it('is the multisig for a multisig action and the Bread account for a direct one', () => {
+    expect(currentSenderAccountId('multisig', SENDER, OTHER)).toBe(SENDER);
+    expect(currentSenderAccountId('bread', SENDER, OTHER)).toBe(OTHER);
+    expect(currentSenderAccountId('bread', SENDER, null)).toBeNull();
+    expect(currentSenderAccountId('multisig', null, OTHER)).toBeNull();
+  });
+
+  it('lets a multisig proposal through only when the recipe names that multisig', () => {
+    expect(() => assertProposalSender({ senderAccountId: SENDER }, SENDER.toUpperCase().replace('0X', '0x'))).not.toThrow();
+    expect(() => assertProposalSender({ senderAccountId: OTHER }, SENDER)).toThrow(/sent from/);
+  });
+
+  it('sends a held form back to its fields when the sender changes or goes away', () => {
+    expect(recipeSenderChanged(null, SENDER)).toBe(false);
+    expect(recipeSenderChanged({ senderAccountId: SENDER }, SENDER)).toBe(false);
+    expect(recipeSenderChanged({ senderAccountId: OTHER }, SENDER)).toBe(true);
+    expect(recipeSenderChanged({ senderAccountId: SENDER }, null)).toBe(true);
   });
 });

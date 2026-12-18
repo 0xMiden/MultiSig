@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { useMultisig } from '@/contexts/MultisigContext';
 import { useAdminTarget } from '@/contexts/AdminTargetContext';
@@ -9,7 +9,7 @@ import { describeAdminRecipe } from '@/lib/admin/describe';
 import { runGuardrails, type GuardrailResult } from '@/lib/admin/guardrails';
 import { ValidationError } from '@/lib/admin/validation';
 import { describeExecutionError } from '@/lib/errors';
-import { accountIdHexFromBech32, type ActionSender } from '@/lib/admin/directAction';
+import { accountIdHexFromBech32, currentSenderAccountId, recipeSenderChanged, type ActionSender } from '@/lib/admin/directAction';
 import { shortFaucetId } from '@/lib/tokenAmounts';
 import type { FaucetBytesState } from '@/hooks/useAdminTargets';
 
@@ -85,6 +85,20 @@ export function AdminActionCard({
     setWarnConfirmText('');
   };
 
+  // The account that sends this action now. A recipe held at the warn or review step was built
+  // for the sender at Continue; if that changed (Bread connected or disconnected, the role check
+  // switched the sender, another multisig loaded), it is dropped and the action starts again.
+  const currentSender = currentSenderAccountId(sender, multisig?.accountId ?? null, breadAccountId);
+  const senderChanged = recipeSenderChanged(recipe, currentSender);
+  useEffect(() => {
+    if (!senderChanged || submitting) return;
+    setStep('form');
+    setGuardrail(null);
+    setRecipe(null);
+    setWarnConfirmText('');
+    setFieldError(step === 'form' ? null : 'The sending account changed. Review the action again.');
+  }, [senderChanged, submitting, step]);
+
   const handleContinue = async () => {
     setFieldError(null);
     setGuardrail(null);
@@ -155,7 +169,7 @@ export function AdminActionCard({
   };
 
   const handleSubmit = async () => {
-    if (!recipe) return;
+    if (!recipe || senderChanged) return;
     setSubmitting(true);
     try {
       if (direct) {
