@@ -442,3 +442,16 @@ describe('storeResetNotice: what the user is told after a network reset', () => 
     expect(storeResetNotice('untracked-version', 'mainnet', '')).toBeNull();
   });
 });
+
+// The admin console once wrapped client creation in a wipe-and-retry. A creation failure must reach
+// startWithStoreCheck untouched: it keeps a same-version store (private-note history) and only
+// resets through resetStoreExclusively, under the exclusive lock.
+describe('createMidenClient', () => {
+  it('never deletes the local store itself', async () => {
+    const { readFileSync } = await import('node:fs');
+    const source = readFileSync(new URL('../../src/lib/initClient.ts', import.meta.url), 'utf8');
+    const body = source.slice(source.indexOf('export async function createMidenClient'));
+    expect(body.slice(0, body.indexOf('\n}\n'))).not.toMatch(/deleteDatabase|deleteMidenStore/);
+    expect(source).not.toMatch(/indexedDB\.deleteDatabase\(MIDEN_DB_NAME\)/);
+  });
+});
