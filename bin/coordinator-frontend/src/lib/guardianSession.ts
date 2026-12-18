@@ -121,6 +121,11 @@ export interface SessionManagerDeps {
   confirm: (grant: SessionGrantFields) => Promise<boolean>;
   /** Closes a confirmation that is still open (answers "no"). */
   cancelConfirm: () => void;
+  /**
+   * Whether `signer`'s wallet shows the grant itself (Bread with its dedicated
+   * Guardian request): the app then does not ask a second time.
+   */
+  walletShowsGrant?: (signer: Signer) => boolean;
   onState: (state: GuardianSessionState) => void;
   store?: () => SessionKeyStore;
   start?: Start;
@@ -217,7 +222,8 @@ export class GuardianSessionManager {
       session = await this.resumeOn(guardian, signer, this.store(), { onEnded });
       if (!session && prompt && current()) {
         this.deps.onState({ phase: 'starting' });
-        session = await this.start(guardian, signer, { store: this.store(), confirm: this.deps.confirm, onEnded });
+        const confirm = this.deps.walletShowsGrant?.(signer) ? () => true : this.deps.confirm;
+        session = await this.start(guardian, signer, { store: this.store(), confirm, onEnded });
       }
     } catch (error) {
       if (current()) this.deps.onState(failure(error));

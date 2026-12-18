@@ -56,9 +56,10 @@ import {
   historyEntries,
   type ProposalHistoryEntry,
 } from "@/lib/proposalHistory";
-import { formatError, classifyWalletError, describeExecutionError, operationErrorMessage, UserFacingError } from "@/lib/errors";
+import { formatError, classifyWalletError, describeExecutionError, operationErrorMessage, UserFacingError, BREAD_CANNOT_SIGN, breadCannotSign } from "@/lib/errors";
 import { createWalletConnectController } from "@/lib/midenWalletConnect";
 import { withTimeout } from "@/lib/withTimeout";
+import { breadDedicatedRequests, breadRequestProvider, signerShowsSessionGrant } from "@/lib/breadRequests";
 import {
   createMidenClient,
   initializeSigner as initSigner,
@@ -944,10 +945,12 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       return {
         walletSource: "miden-wallet",
         midenWalletContext: {
-          wallet: { signBytes },
+          // Bread's dedicated requests, when this Bread has them; signBytes stays for everything else.
+          wallet: { signBytes, ...breadDedicatedRequests(breadRequestProvider(midenWalletAdapter)) },
           commitment: midenWalletSession.commitment,
           scheme: midenWalletSession.scheme,
           publicKey: midenWalletSession.publicKey ?? undefined,
+          guardianEndpoint: guardianUrl,
         },
       };
     }
@@ -958,9 +961,18 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
     paraClient,
     getWalletId,
     midenWalletSession,
+    midenWalletAdapter,
     signBytes,
+    guardianUrl,
     ledger.signer,
   ]);
+
+  /** Bread is the wallet and lacks the dedicated multisig requests (a build before 0xMiden/wallet#2679). */
+  const breadLacksDedicatedRequests = useCallback(
+    () => walletSource === "miden-wallet"
+      && !breadDedicatedRequests(breadRequestProvider(midenWalletAdapter)).requestGuardianAuth,
+    [walletSource, midenWalletAdapter],
+  );
 
   // Guardian sessions (guardianSession.ts): one approval, then Guardian reads
   // and proposal requests stop prompting. The manager holds every session of
@@ -998,6 +1010,8 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
   }, []);
   const [sessions] = useState(() => new GuardianSessionManager({
     confirm: confirmSessionGrant,
+    // Bread with its dedicated request shows the grant itself.
+    walletShowsGrant: signerShowsSessionGrant,
     cancelConfirm: cancelSessionGrant,
     onState: commitGuardianSession,
   }));
@@ -1878,7 +1892,9 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       } catch (err) {
         if (accountSessionRun.current === run) {
           setError(operationErrorMessage(err, (e) =>
-            walletSource !== "local" ? classifyWalletError(e) : formatError(e, "Failed to create")));
+            walletSource !== "local"
+              ? classifyWalletError(e, { breadLacksDedicatedRequests: breadLacksDedicatedRequests() })
+              : formatError(e, "Failed to create")));
         }
         throw err;
       }
@@ -1896,6 +1912,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       guardianUrl,
       walletSource,
       buildExternalParams,
+      breadLacksDedicatedRequests,
       requestAccountFunding,
       openGuardianSession,
     ],
@@ -2006,7 +2023,9 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
           if (err instanceof GuardianHttpError && err.code === "account_not_found") {
             setGuardianRegistrationRequired(true);
           }
-          if (message.includes("404") || message.includes("not found")) {
+          if (breadCannotSign(err, breadLacksDedicatedRequests())) {
+            setError(BREAD_CANNOT_SIGN);
+          } else if (message.includes("404") || message.includes("not found")) {
             setError("Account not found on Guardian");
           } else {
             setError(`Failed to load: ${message}`);
@@ -2028,6 +2047,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       guardianUrl,
       walletSource,
       buildExternalParams,
+      breadLacksDedicatedRequests,
       openGuardianSession,
     ],
   );
@@ -2656,7 +2676,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
           } catch (err) {
             const message = operationErrorMessage(err, (e) =>
               walletSource !== "local"
-                ? classifyWalletError(e)
+                ? classifyWalletError(e, { breadLacksDedicatedRequests: breadLacksDedicatedRequests() })
                 : `Failed to sign: ${e instanceof Error ? e.message : "Unknown"}`);
             // A failure on an account no longer loaded is not this account's error.
             if (current()) setError(message);
@@ -2667,7 +2687,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         },
       );
     },
-    [activeCommitment, detectedConfig, walletSource, assertLabelVerified, pruneLabelBindings],
+    [activeCommitment, detectedConfig, walletSource, assertLabelVerified, pruneLabelBindings, breadLacksDedicatedRequests],
   );
 
   const loadedAccountId = multisig?.accountId ?? null;

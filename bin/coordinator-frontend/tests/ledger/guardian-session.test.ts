@@ -78,6 +78,27 @@ describe('GuardianSessionManager', () => {
     expect(deps.start).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.objectContaining({ confirm: deps.confirm }));
   });
 
+  it('does not ask again when the wallet itself shows the grant (Bread with its dedicated requests)', async () => {
+    const { sessions, deps } = manager();
+    const bread = signer();
+    const walletShowsGrant = vi.fn((s: unknown) => s === bread);
+    Object.assign(deps, { walletShowsGrant });
+    await sessions.setWallet('miden-wallet|0xabc|https://g');
+    await sessions.ensure(guardian() as never, bread);
+    const options = (deps.start.mock.calls[0] as unknown[])[2] as { confirm: (grant: unknown) => boolean | Promise<boolean> };
+    expect(options.confirm).not.toBe(deps.confirm);
+    expect(await options.confirm({})).toBe(true);
+    expect(deps.confirm).not.toHaveBeenCalled();
+    expect(walletShowsGrant).toHaveBeenCalledWith(bread);
+
+    // Another signer of that wallet source keeps the app's confirmation.
+    const other = manager();
+    Object.assign(other.deps, { walletShowsGrant });
+    await other.sessions.setWallet('miden-wallet|0xabc|https://g');
+    await other.sessions.ensure(guardian() as never, signer());
+    expect(other.deps.start).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.objectContaining({ confirm: other.deps.confirm }));
+  });
+
   it('resume never prompts', async () => {
     const { sessions, deps, states } = manager();
     await sessions.setWallet('para|0xabc|https://g');
