@@ -170,3 +170,58 @@ export function proposalsToVerify(proposals: readonly Proposal[], tried: Readonl
 export function openProposals<P extends { id: string; status: string }>(proposals: readonly P[], dismissed: ReadonlySet<string>): P[] {
   return proposals.filter((p) => (p.status === 'pending' || p.status === 'ready') && !dismissed.has(p.id));
 }
+
+/**
+ * A synchronous lock for one account operation at a time. React state updates land a render
+ * later, so two clicks in the same tick would both pass a state check; this one does not.
+ */
+export interface OperationLock {
+  readonly holder: string | null;
+  /** Takes the lock for `id`; false while any operation holds it. */
+  tryAcquire(id: string): boolean;
+  /** Releases the lock if `id` holds it. */
+  release(id: string): void;
+}
+
+export function createOperationLock(): OperationLock {
+  let holder: string | null = null;
+  return {
+    get holder() {
+      return holder;
+    },
+    tryAcquire(id) {
+      if (holder !== null) return false;
+      holder = id;
+      return true;
+    },
+    release(id) {
+      if (holder === id) holder = null;
+    },
+  };
+}
+
+/** What runs on the account, as a proposal's action button sees it. */
+export interface ProposalButtonOps {
+  signingProposal: string | null;
+  executingProposal: string | null;
+  releasingCandidate: boolean;
+  /** Any account operation in flight (signing, executing, loading, syncing, …). */
+  accountOperationBusy: boolean;
+  /** This button's action is a retry and a sync is running. */
+  retrySyncing: boolean;
+}
+
+/**
+ * Whether a proposal's button is labelled as signing or executing, and whether it is disabled:
+ * every proposal's button is, while any account operation runs, not only the one in progress.
+ */
+export function proposalButtonBusy(
+  proposalId: string,
+  ops: ProposalButtonOps,
+): { signing: boolean; executing: boolean; busy: boolean } {
+  const signing = ops.signingProposal === proposalId;
+  const executing = ops.executingProposal === proposalId;
+  const busy = signing || executing || ops.signingProposal !== null || ops.executingProposal !== null
+    || ops.releasingCandidate || ops.accountOperationBusy || ops.retrySyncing;
+  return { signing, executing, busy };
+}

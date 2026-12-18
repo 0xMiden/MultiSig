@@ -83,7 +83,7 @@ import { readNodeIdentity } from "@/lib/nodeRegistration";
 import { LOCAL_KEY_SCHEME_KEY, loadOrCreateSigner, localKeysAllowedOnNode } from "@/lib/signerOptions";
 import type { SignerInfo } from "@/types/psm";
 import type { WalletSource } from "@/wallets/types";
-import { canExecute, getProposalActionState, openProposals, proposalsToVerify } from "@/lib/proposalActions";
+import { canExecute, createOperationLock, getProposalActionState, openProposals, proposalsToVerify } from "@/lib/proposalActions";
 import { useParaSession } from "@/hooks/useParaSession";
 import { useLedgerSession, type LedgerSession } from "@/hooks/useLedgerSession";
 import { deployedGuardianUrlProblem, normalizeGuardianUrl, switchGuardianProblem } from "@/lib/guardianUrl";
@@ -482,6 +482,8 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
   const [proposalHistory, setProposalHistory] = useState<ProposalHistoryEntry[]>([]);
   const [creatingProposal, setCreatingProposal] = useState(false);
   const [signingProposal, setSigningProposal] = useState<string | null>(null);
+  // One signature at a time, across both sign paths (see createOperationLock).
+  const signLock = useRef(createOperationLock());
   const [cancelingProposal, setCancelingProposal] = useState<string | null>(null);
   const [dismissedProposalIds, setDismissedProposalIds] = useState<ReadonlySet<string>>(new Set());
   const [labelBindings, setLabelBindings] = useState<Readonly<Record<string, LabelBindingState>>>({});
@@ -1875,6 +1877,12 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
   const handleSignProposal = useCallback(
     async (proposalId: string) => {
       if (!multisig) return;
+      // Synchronous: two clicks in one tick both see the state from before either started. A
+      // refusal throws, so a batch does not count the proposal as signed.
+      if (accountOperationBusy || !signLock.current.tryAcquire(proposalId)) {
+        throw new UserFacingError("Another account operation is still running; sign again once it finishes.");
+      }
+      const current = () => multisigRef.current === multisig;
 
       setSigningProposal(proposalId);
       setError(null);
@@ -1886,7 +1894,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         if (blockedSwitch) throw new UserFacingError(blockedSwitch);
         await ensurePrivateNotesClearRef.current(multisig);
         const synced = await multisig.syncProposals();
-        setProposals({ accountId: multisig.accountId, list: synced });
+        if (current()) setProposals({ accountId: multisig.accountId, list: synced });
         const fresh = synced.find((proposal) => proposal.id === proposalId);
         if (!fresh) throw new Error("Proposal no longer exists on Guardian.");
         const unreachable = switchGuardianProblem(fresh);
@@ -1897,19 +1905,21 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         }
         await assertLabelVerified(multisig, fresh);
         await multisig.signProposal(proposalId);
-        setProposals({ accountId: multisig.accountId, list: multisig.listProposals() });
+        if (current()) setProposals({ accountId: multisig.accountId, list: multisig.listProposals() });
       } catch (err) {
         const message = operationErrorMessage(err, (e) =>
           walletSource !== "local"
             ? classifyWalletError(e)
             : `Failed to sign: ${e instanceof Error ? e.message : "Unknown"}`);
-        setError(message);
+        // A failure on an account no longer loaded is not this account's error.
+        if (current()) setError(message);
         throw err;
       } finally {
-        setSigningProposal(null);
+        signLock.current.release(proposalId);
+        setSigningProposal((now) => (now === proposalId ? null : now));
       }
     },
-    [activeCommitment, detectedConfig, multisig, walletSource, accountNonce, assertLabelVerified],
+    [activeCommitment, detectedConfig, multisig, walletSource, accountNonce, assertLabelVerified, accountOperationBusy],
   );
 
   const loadedAccountId = multisig?.accountId ?? null;
@@ -2568,7 +2578,8 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
 
   const handleSignProposalOffline = useCallback(
     async (proposalId: string) => {
-      if (!multisig || signingProposal) return;
+      if (!multisig || accountOperationBusy) return;
+      if (!signLock.current.tryAcquire(proposalId)) return;
 
       setSigningProposal(proposalId);
       try {
@@ -2584,10 +2595,11 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       } catch (err) {
         setError(operationErrorMessage(err, (e) => `Failed to sign offline: ${e instanceof Error ? e.message : "Unknown"}`));
       } finally {
-        setSigningProposal(null);
+        signLock.current.release(proposalId);
+        setSigningProposal((now) => (now === proposalId ? null : now));
       }
     },
-    [multisig, assertLabelVerified, signingProposal],
+    [multisig, assertLabelVerified, accountOperationBusy],
   );
 
   const handleImportProposal = useCallback(
