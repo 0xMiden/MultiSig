@@ -23,19 +23,39 @@ export interface FaucetAccountClient {
  * flagged maps in through `SyncAccountStorageMaps` before building the account, and `sync()` keeps
  * the tracked copy current with incremental map deltas afterwards.
  */
-export async function fetchFaucetAccount(midenClient: FaucetAccountClient, faucetId: string): Promise<Account> {
+export async function fetchFaucetAccount(
+  midenClient: FaucetAccountClient,
+  faucetId: string,
+  /** `synced`: the client synced just now (the app's Sync finished), so no sync is needed. */
+  opts: { synced?: boolean } = {},
+): Promise<Account> {
   const tracked = await midenClient.accounts.get(faucetId);
   if (!tracked) {
     return midenClient.accounts.import(faucetId);
   }
   // A failed sync must not hide the faucet: the local copy is at worst a few blocks behind, and
   // the periodic re-read retries.
-  await midenClient.sync().catch(() => undefined);
+  if (!opts.synced) await sharedSync(midenClient).catch(() => undefined);
   return (await midenClient.accounts.get(faucetId)) ?? tracked;
 }
 
+const syncing = new WeakMap<FaucetAccountClient, Promise<unknown>>();
+
+/** One sync per client at a time: contracts read in parallel share the one in flight. */
+function sharedSync(midenClient: FaucetAccountClient): Promise<unknown> {
+  const inFlight = syncing.get(midenClient);
+  if (inFlight) return inFlight;
+  const run = midenClient.sync().finally(() => syncing.delete(midenClient));
+  syncing.set(midenClient, run);
+  return run;
+}
+
 /** The faucet's serialized bytes, as consumed by `evaluateRoles`/`runGuardrails`. */
-export async function fetchFaucetBytes(midenClient: FaucetAccountClient, faucetId: string): Promise<Uint8Array> {
-  const account = await fetchFaucetAccount(midenClient, faucetId);
+export async function fetchFaucetBytes(
+  midenClient: FaucetAccountClient,
+  faucetId: string,
+  opts: { synced?: boolean } = {},
+): Promise<Uint8Array> {
+  const account = await fetchFaucetAccount(midenClient, faucetId, opts);
   return account.serialize();
 }

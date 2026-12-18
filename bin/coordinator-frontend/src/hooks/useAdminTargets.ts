@@ -47,8 +47,13 @@ export function useAdminTargets(): { state: AdminTargetsState; refresh: () => vo
     setQuietTick((t) => t + 1);
   }, []);
   const wasSyncing = useRef(syncingState);
+  // A re-read right after the app's Sync reads the store that Sync just brought up to date.
+  const justSynced = useRef(false);
   useEffect(() => {
-    if (wasSyncing.current && !syncingState) reread();
+    if (wasSyncing.current && !syncingState) {
+      justSynced.current = true;
+      reread();
+    }
     wasSyncing.current = syncingState;
   }, [syncingState, reread]);
   const lastNonce = useRef(accountNonce);
@@ -74,6 +79,8 @@ export function useAdminTargets(): { state: AdminTargetsState; refresh: () => vo
     let cancelled = false;
     const silent = quiet.current;
     quiet.current = false;
+    const synced = justSynced.current;
+    justSynced.current = false;
     if (!silent) setState({ status: 'loading' });
     (async () => {
       await initAdminWasm();
@@ -81,7 +88,7 @@ export function useAdminTargets(): { state: AdminTargetsState; refresh: () => vo
       const evaluations = await Promise.all(
         getAdminTargets().map(async (target): Promise<TargetEvaluation> => {
           try {
-            const bytes = await fetchFaucetBytes(midenClient, target.contractId);
+            const bytes = await fetchFaucetBytes(midenClient, target.contractId, { synced });
             return {
               target,
               status: 'ready',

@@ -96,15 +96,50 @@ export function parseGrpcWebFrames(body: Uint8Array, { headerStatusOk = false }:
   return messages;
 }
 
-async function unary(method: string, requestBytes: Uint8Array, accept?: string): Promise<Uint8Array> {
+/** How long one node request may take before it is given up. */
+export const NODE_REQUEST_TIMEOUT_MS = 30_000;
+
+/**
+ * Runs `request` with a signal that aborts after {@link NODE_REQUEST_TIMEOUT_MS} or when `signal`
+ * does. Never started for a signal already aborted.
+ */
+async function withDeadline<T>(method: string, signal: AbortSignal | undefined, request: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  signal?.throwIfAborted();
+  const controller = new AbortController();
+  const timer = setTimeout(
+    () => controller.abort(new Error(`node ${method} did not answer within ${NODE_REQUEST_TIMEOUT_MS / 1000} s`)),
+    NODE_REQUEST_TIMEOUT_MS,
+  );
+  const forward = () => controller.abort(signal?.reason);
+  signal?.addEventListener('abort', forward, { once: true });
+  try {
+    return await request(controller.signal);
+  } catch (err) {
+    // A fetch aborted by the deadline rejects with an AbortError; report why instead.
+    if (controller.signal.aborted) throw controller.signal.reason ?? err;
+    throw err;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', forward);
+  }
+}
+
+async function unary(method: string, requestBytes: Uint8Array, accept?: string, signal?: AbortSignal): Promise<Uint8Array> {
   const frame = new Uint8Array(5 + requestBytes.length);
   new DataView(frame.buffer).setUint32(1, requestBytes.length);
   frame.set(requestBytes, 5);
-  const res = await fetch(`${MIDEN_RPC_URL.replace(/\/$/, '')}/${SERVICE}/${method}`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/grpc-web+proto', 'x-grpc-web': '1', ...(accept ? { accept } : {}) },
-    body: frame,
+  return withDeadline(method, signal, async (deadline) => {
+    const res = await fetch(`${MIDEN_RPC_URL.replace(/\/$/, '')}/${SERVICE}/${method}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/grpc-web+proto', 'x-grpc-web': '1', ...(accept ? { accept } : {}) },
+      body: frame,
+      signal: deadline,
+    });
+    return readUnary(method, res);
   });
+}
+
+async function readUnary(method: string, res: Response): Promise<Uint8Array> {
   if (!res.ok) throw new Error(`node ${method} failed: HTTP ${res.status}`);
   // A request the node refuses before handling it (e.g. on its accept header) is answered with
   // the status in the response headers and no body.
@@ -122,9 +157,9 @@ async function unary(method: string, requestBytes: Uint8Array, accept?: string):
 }
 
 /** The node's current chain tip (block number) and the version it reports, from `Status`. */
-export async function fetchNodeStatus(): Promise<{ chainTip: number; version: string }> {
+export async function fetchNodeStatus(signal?: AbortSignal): Promise<{ chainTip: number; version: string }> {
   // No version is known before this call; like `nodeRegistration`, Status is asked for without one.
-  const res = codec.decodeStatusResponse(await unary('Status', codec.encodeStatusRequest()));
+  const res = codec.decodeStatusResponse(await unary('Status', codec.encodeStatusRequest(), undefined, signal));
   return { chainTip: Number(res.chainTip ?? 0), version: res.version ?? '' };
 }
 
@@ -152,10 +187,15 @@ export const MAX_SYNC_PAGES = 64;
  * does not advance, it returns what it has with `complete: false` rather than passing a partial
  * history off as the whole one.
  */
-export async function fetchAccountTransactions(accountIdHex: string, fromBlock = 0): Promise<AccountTransactionsPage> {
+export async function fetchAccountTransactions(
+  accountIdHex: string,
+  fromBlock = 0,
+  /** Aborts the scan: the request in flight is cancelled and no further page is asked for. */
+  signal?: AbortSignal,
+): Promise<AccountTransactionsPage> {
   const { prefix, suffix } = accountIdPartsFromHex(accountIdHex);
 
-  const status = await fetchNodeStatus();
+  const status = await fetchNodeStatus(signal);
   const accept = acceptHeader(status.version);
   let chainTip = status.chainTip;
   const records: WireTransactionRecord[] = [];
@@ -166,7 +206,7 @@ export async function fetchAccountTransactions(accountIdHex: string, fromBlock =
       blockRange: { blockFrom: from, blockTo: chainTip },
       accountIds: [{ v1: { prefix: { value: Long.fromString(prefix, true) }, suffix: { value: Long.fromString(suffix, true) } } }],
     });
-    const page = codec.decodeSyncTransactionsResponse(await unary('SyncTransactions', request, accept)) as {
+    const page = codec.decodeSyncTransactionsResponse(await unary('SyncTransactions', request, accept, signal)) as {
       paginationInfo?: { chainTip?: number; blockNum?: number } | null;
       transactions?: WireTransactionRecord[] | null;
     };
