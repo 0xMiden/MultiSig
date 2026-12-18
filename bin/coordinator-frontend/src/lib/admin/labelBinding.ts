@@ -91,6 +91,9 @@ export interface DescriptionDisplay {
  * verified; while the check runs it is held back, and on a mismatch it is replaced by the warning.
  */
 export function shownDescription(binding: LabelBindingState | undefined, due: boolean): DescriptionDisplay {
+  // A result from this session still holds after the proposal leaves the signable set.
+  if (!due && binding?.status === 'verified') return { show: true, tone: 'ok', note: null };
+  if (!due && binding?.status === 'mismatch') return { show: false, tone: 'danger', note: binding.message };
   if (!due) {
     return { show: true, tone: 'muted', note: 'As described by its proposer; no longer checked, since it cannot be signed.' };
   }
