@@ -142,7 +142,13 @@ function base32Decode(input: string): string {
 
 const isString = (v: unknown): v is string => typeof v === 'string' && v.length > 0;
 /** A u64 carried as a decimal string. */
-const isDecimal = (v: unknown): v is string => typeof v === 'string' && /^\d+$/.test(v);
+const U64_MAX = (1n << 64n) - 1n;
+/**
+ * A u64 carried as a canonical decimal string (no leading zeros). The wasm builders take these as
+ * u64: a larger value would wrap and build another note than the description shows.
+ */
+const isDecimal = (v: unknown): v is string =>
+  typeof v === 'string' && /^(0|[1-9]\d*)$/.test(v) && BigInt(v) <= U64_MAX;
 const isWordHex = (v: unknown): v is string => typeof v === 'string' && /^0x[0-9a-f]{64}$/i.test(v);
 
 /** The fields each action's arguments must have, beyond `action` itself. */

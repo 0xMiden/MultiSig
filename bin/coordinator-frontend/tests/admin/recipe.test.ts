@@ -120,6 +120,11 @@ describe('a label whose payload is not a well-formed recipe', () => {
     { action: 'blocklist', accountId: '0xabc', blocked: false },
   ];
 
+  it('accepts the largest u64', () => {
+    const max = { ...r, actionArgs: { action: 'set_max_supply' as const, maxSupply: '18446744073709551615' } };
+    expect(isAdminRecipe(max)).toBe(true);
+  });
+
   it('accepts every action the console can propose', () => {
     for (const actionArgs of allActions) {
       const recipe = { ...r, action: actionArgs.action, actionArgs };
@@ -138,6 +143,12 @@ describe('a label whose payload is not a well-formed recipe', () => {
     ['missing arguments', { ...r, actionArgs: undefined }],
     ['a number where a decimal string is required', { ...r, actionArgs: { action: 'set_max_supply', maxSupply: 1000 } }],
     ['a non-decimal amount', { ...r, actionArgs: { action: 'set_max_supply', maxSupply: '1e3' } }],
+    // A u64 argument crosses into the wasm builders as a u64: 2^64 would wrap to 0 and build the
+    // same note as maxSupply 0, while the description shows 18446744073709551616.
+    ['an amount of 2^64', { ...r, actionArgs: { action: 'set_max_supply', maxSupply: '18446744073709551616' } }],
+    ['a min burn above u64', { ...r, action: 'set_min_burn', actionArgs: { action: 'set_min_burn', minBurn: '18446744073709551617' } }],
+    ['a fee above u64', { ...r, action: 'set_note_fee', actionArgs: { action: 'set_note_fee', noteScriptRoot: '0x' + 'a'.repeat(64), feeAmount: '99999999999999999999' } }],
+    ['an amount with a leading zero', { ...r, actionArgs: { action: 'set_max_supply', maxSupply: '0100' } }],
     ['a missing account id', { ...r, action: 'rbac_grant', actionArgs: { action: 'rbac_grant', role: 'PAUSER' } }],
     ['a non-boolean flag', { ...r, action: 'blocklist', actionArgs: { action: 'blocklist', accountId: '0xabc', blocked: 'yes' } }],
     ['another recipe version', { ...r, recipeVersion: 2 }],
