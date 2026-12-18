@@ -16,7 +16,30 @@ export function formatError(err: unknown, prefix?: string): string {
   return prefix ? `${prefix}: ${message}` : message;
 }
 
-export function classifyWalletError(err: unknown): string {
+export const BREAD_CANNOT_SIGN =
+  'This Bread version cannot sign for a multisig. Update Bread, or use Ledger.';
+
+/**
+ * Whether `err` is how a Bread without the dedicated multisig requests fails:
+ * it refuses the raw word (INVALID_PARAMS, "signs only arbitrary signing
+ * inputs"), or signs a domain-separated commitment that Guardian answers with
+ * 401. Only meaningful when that Bread lacks the requests.
+ */
+export function breadCannotSign(err: unknown, breadLacksDedicatedRequests: boolean): boolean {
+  if (!breadLacksDedicatedRequests || err === null || typeof err !== 'object') return false;
+  if (Reflect.get(err, 'status') === 401) return true;
+  const text = [Reflect.get(err, 'message'), Reflect.get(err, 'name'), Reflect.get(err, 'code')]
+    .filter((part): part is string => typeof part === 'string')
+    .join(' ')
+    .toLowerCase();
+  return text.includes('signs only arbitrary signing inputs') || text.includes('invalid_params');
+}
+
+export function classifyWalletError(
+  err: unknown,
+  options: { breadLacksDedicatedRequests?: boolean } = {},
+): string {
+  if (breadCannotSign(err, options.breadLacksDedicatedRequests ?? false)) return BREAD_CANNOT_SIGN;
   const msg = err instanceof Error ? err.message : String(err);
   const name = err instanceof Error ? err.name : '';
   const lower = (msg + ' ' + name).toLowerCase();
