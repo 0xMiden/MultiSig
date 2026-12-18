@@ -143,6 +143,25 @@ export function matchesStillPending(
   return result;
 }
 
+/**
+ * `txs` with each matched proposal's description taken from the live history. The fetch captures
+ * descriptions once, while a custom proposal's is the unchecked placeholder until its label check
+ * finishes; the history then holds the checked one. Returns `txs` itself when nothing changes.
+ */
+export function withLiveDescriptions<T extends { proposals: readonly ProposalMatch[] }>(
+  txs: readonly T[],
+  entries: readonly Pick<ProposalHistoryEntry, 'id' | 'description'>[],
+): readonly T[] {
+  const live = new Map(entries.map((e) => [e.id, e.description]));
+  let changed = false;
+  const next = txs.map((tx) => {
+    if (!tx.proposals.some((m) => live.has(m.proposalId) && live.get(m.proposalId) !== m.description)) return tx;
+    changed = true;
+    return { ...tx, proposals: tx.proposals.map((m) => ({ ...m, description: live.get(m.proposalId) ?? m.description })) };
+  });
+  return changed ? next : txs;
+}
+
 /** Newest first, ties broken by the stable input order. */
 export function sortNewestFirst<T extends { blockNum: number }>(txs: readonly T[]): T[] {
   return [...txs].sort((a, b) => b.blockNum - a.blockNum);

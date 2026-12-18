@@ -24,6 +24,7 @@ import {
   type TargetTags,
   claimNoteIds,
   feeFaucetForTags,
+  withLiveDescriptions,
 } from '@/lib/history/annotate';
 import { fetchAccountTransactions } from '@/lib/history/nodeRpc';
 
@@ -257,5 +258,13 @@ export function useOnChainHistory(
     [state, entries],
   );
 
-  return { state, executedOnChain, refresh };
+  // A proposal's description, like its status, is read from the live entries: the fetch captured
+  // a custom proposal's unchecked placeholder, and its checked title arrives later.
+  const liveState = useMemo<OnChainHistoryState>(() => {
+    if (!('txs' in state)) return state;
+    const txs = withLiveDescriptions(state.txs, entries);
+    return txs === state.txs ? state : { ...state, txs: [...txs] };
+  }, [state, entries]);
+
+  return { state: liveState, executedOnChain, refresh };
 }

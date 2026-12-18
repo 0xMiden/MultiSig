@@ -1,6 +1,6 @@
 import type { Proposal } from '@openzeppelin/miden-multisig-client';
 import type { HistoryTx } from '@/hooks/useOnChainHistory';
-import { describeProposal, type ProposalHistoryEntry } from '@/lib/proposalHistory';
+import { describeProposal, UNCHECKED_ADMIN_TITLE, type ProposalHistoryEntry } from '@/lib/proposalHistory';
 
 /**
  * The Transactions tab's chain-first view of the account's activity.
@@ -11,11 +11,17 @@ import { describeProposal, type ProposalHistoryEntry } from '@/lib/proposalHisto
  * browser discarded locally. Pure, so it can be unit-tested without WASM or network.
  */
 
-/** A transaction's one-line title, shared by the History and Transactions pages. */
+/**
+ * A transaction's one-line title, shared by the History and Transactions pages: the checked
+ * descriptions of the proposals it executed, else the admin-note kind the chain shows (its script
+ * root), and an unchecked proposal's placeholder only when neither is known.
+ */
 export function txTitle(tx: HistoryTx): string {
-  if (tx.proposals.length > 0) return tx.proposals.map((p) => p.description).join(' · ');
+  const checked = tx.proposals.map((p) => p.description).filter((d) => d !== UNCHECKED_ADMIN_TITLE);
+  if (checked.length > 0) return checked.join(' · ');
   const kind = tx.notes.find((n) => n.kind)?.kind;
   if (kind) return kind;
+  if (tx.proposals.length > 0) return UNCHECKED_ADMIN_TITLE;
   if (tx.notes.some((n) => n.role === 'admin')) return 'Admin action (not created from this browser)';
   return tx.inputNotes.length > 0 ? 'Consumed notes' : 'Transaction';
 }

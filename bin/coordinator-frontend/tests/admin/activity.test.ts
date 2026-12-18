@@ -3,6 +3,8 @@ import type { Proposal } from '@openzeppelin/miden-multisig-client';
 import type { HistoryTx } from '@/hooks/useOnChainHistory';
 import type { ProposalHistoryEntry } from '@/lib/proposalHistory';
 import { buildActivity, txTitle } from '@/lib/history/summary';
+import { withLiveDescriptions } from '@/lib/history/annotate';
+import { UNCHECKED_ADMIN_TITLE } from '@/lib/proposalHistory';
 
 // The Transactions tab is chain-first: a "transaction" is on chain, a "proposal" is anything that
 // is not committed yet. These are pure and need no WASM or network.
@@ -44,6 +46,33 @@ describe('txTitle', () => {
     expect(txTitle(tx({ txIdHex: '0xc', blockNum: 1, notes: [adminNote()] }))).toBe('Admin action (not created from this browser)');
     expect(txTitle(tx({ txIdHex: '0xd', blockNum: 1, inputNotes: [{ nullifierHex: '0x0' } as HistoryTx['inputNotes'][number]] }))).toBe('Consumed notes');
     expect(txTitle(tx({ txIdHex: '0xe', blockNum: 1 }))).toBe('Transaction');
+  });
+});
+
+describe('an admin transaction whose proposal description was not checked', () => {
+  const unchecked = { proposalId: 'p', description: UNCHECKED_ADMIN_TITLE, status: 'executed' as const, noteIdHex: '0xn', txIdHex: '0xa', blockNum: 1 };
+
+  it('is titled by the note kind the chain shows, not by the unchecked placeholder', () => {
+    expect(txTitle(tx({ txIdHex: '0xa', blockNum: 1, proposals: [unchecked], notes: [adminNote('Set max supply')] }))).toBe('Set max supply');
+  });
+  it('keeps the placeholder only when the chain shows no kind either', () => {
+    expect(txTitle(tx({ txIdHex: '0xa', blockNum: 1, proposals: [unchecked], notes: [adminNote()] }))).toBe(UNCHECKED_ADMIN_TITLE);
+  });
+  it('prefers a checked description over the note kind', () => {
+    const checked = { ...unchecked, description: 'Pause USDCx' };
+    expect(txTitle(tx({ txIdHex: '0xa', blockNum: 1, proposals: [checked, unchecked], notes: [adminNote('Pause')] }))).toBe('Pause USDCx');
+  });
+
+  // The history fetch captures descriptions once; a check that finishes later must still show.
+  it('takes its description from the live history, not from the fetch', () => {
+    const fetched = [tx({ txIdHex: '0xa', blockNum: 1, proposals: [unchecked] })];
+    const live = [{ ...entry('p', 'executed'), proposalType: 'custom' as const, description: 'Pause USDCx' }];
+    expect(withLiveDescriptions(fetched, live)[0].proposals[0].description).toBe('Pause USDCx');
+    expect(withLiveDescriptions(fetched, [])[0].proposals[0].description).toBe(UNCHECKED_ADMIN_TITLE);
+  });
+  it('returns the same list when no description changed', () => {
+    const fetched = [tx({ txIdHex: '0xa', blockNum: 1, proposals: [unchecked] })];
+    expect(withLiveDescriptions(fetched, [])).toBe(fetched);
   });
 });
 
