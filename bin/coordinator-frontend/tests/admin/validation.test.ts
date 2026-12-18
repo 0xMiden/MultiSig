@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseU64, parseMinBurn, parseWordHex, parseNoteScriptRoot, normalizeAccountId, ValidationError, isRoleSymbol } from '@/lib/admin/validation';
+import { parseU64, parseMinBurn, parseWordHex, parseNoteScriptRoot, parseNoteFeeArgs, normalizeAccountId, ValidationError, isRoleSymbol } from '@/lib/admin/validation';
 import { AccountId, AccountInterface, NetworkId } from '@miden-sdk/miden-sdk';
 
 describe('parseU64', () => {
@@ -120,5 +120,16 @@ describe('isRoleSymbol', () => {
   it('accepts A-Z and _ up to 12 chars, rejects the rest', () => {
     for (const ok of ['ADMIN', 'PAUSER', 'GER_INJECTOR', 'A', 'FAUCET_MNGR']) expect(isRoleSymbol(ok)).toBe(true);
     for (const bad of ['', 'pauser', 'PAUSER ', 'A VERY LONG ROLE', 'ROLE-1', 'ADMINISTRATOR']) expect(isRoleSymbol(bad)).toBe(false);
+  });
+});
+
+describe('parseNoteFeeArgs', () => {
+  const root = '0x' + 'a'.repeat(64);
+  it('refuses the form cleanly when no fee faucet is configured', () => {
+    expect(() => parseNoteFeeArgs('', root, '7')).toThrow(ValidationError);
+    expect(() => parseNoteFeeArgs('', root, '7')).toThrow(/fee faucet/i);
+  });
+  it('builds the args when the fee faucet is configured', () => {
+    expect(parseNoteFeeArgs('0xfee', root, '7')).toEqual({ action: 'set_note_fee', noteScriptRoot: root, feeAmount: '7' });
   });
 });
