@@ -166,6 +166,41 @@ export function proposalsToVerify(proposals: readonly Proposal[], tried: Readonl
   );
 }
 
+/**
+ * The proposals that can still execute: open, not discarded in this browser, not outdated (their
+ * nonce slot taken, once the account nonce is known) and not failed verification for good.
+ * Background work and single-purpose checks consider only these.
+ */
+export function liveProposals<P extends {
+  id: string;
+  status: string;
+  nonce?: number;
+  verification?: { status: string; retryable?: boolean };
+}>(proposals: readonly P[], dismissed: ReadonlySet<string>, accountNonce: bigint | null): P[] {
+  return openProposals(proposals, dismissed).filter((p) =>
+    !(accountNonce !== null && p.nonce !== undefined && BigInt(p.nonce) <= accountNonce)
+    && !(p.verification?.status === 'failed' && p.verification.retryable === false));
+}
+
+/**
+ * Whether a live proposal already asks to bring receiving down to a single signer. One discarded
+ * here or outdated will never execute, so it must not hold back asking again.
+ */
+export function singleSignerReceivePending(
+  proposals: ReadonlyArray<Parameters<typeof liveProposals>[0][number] & {
+    metadata: { proposalType: string; targetProcedure?: string; targetThreshold?: number };
+  }>,
+  dismissed: ReadonlySet<string>,
+  accountNonce: bigint | null,
+): boolean {
+  return liveProposals(proposals, dismissed, accountNonce).some(
+    (p) =>
+      p.metadata.proposalType === 'update_procedure_threshold'
+      && p.metadata.targetProcedure === 'receive_asset'
+      && p.metadata.targetThreshold === 1,
+  );
+}
+
 /** The proposals still open and not discarded in this browser: what lists and background work consider. */
 export function openProposals<P extends { id: string; status: string }>(proposals: readonly P[], dismissed: ReadonlySet<string>): P[] {
   return proposals.filter((p) => (p.status === 'pending' || p.status === 'ready') && !dismissed.has(p.id));

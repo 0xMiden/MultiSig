@@ -284,4 +284,13 @@ describe('inflightAdminRecipes (the open admin proposals the guardrails weigh a 
     ];
     expect(inflightAdminRecipes(list, new Set(['0xc']))).toEqual([]);
   });
+
+  // An outdated proposal (its nonce slot taken) or one whose verification failed for good can
+  // never execute: counting it would warn about churn that cannot happen.
+  it('leaves out proposals that can no longer execute', () => {
+    const at = (id: string, nonce: number, verification: object = { status: 'verified' }) => ({ ...p(id, 'pending'), nonce, verification });
+    const list = [at('0xold', 5), at('0xbad', 9, { status: 'failed', retryable: false }), at('0xlive', 6), at('0xretry', 7, { status: 'failed', retryable: true })];
+    expect(inflightAdminRecipes(list, new Set(), 5n)).toEqual([recipe, recipe]);
+    expect(inflightAdminRecipes(list, new Set(), null)).toHaveLength(3);
+  });
 });
