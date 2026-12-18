@@ -100,4 +100,7 @@ describe('a proposal that was checked and then executed', () => {
   it('still never shows a mismatched one', () => {
     expect(shownDescription({ status: 'mismatch', message: 'm' }, false)).toEqual({ show: false, tone: 'danger', note: 'm' });
   });
+  it('still never shows one whose label proved unreadable', () => {
+    expect(shownDescription({ status: 'unreadable', message: 'u' }, false)).toEqual({ show: false, tone: 'danger', note: 'u' });
+  });
 });
