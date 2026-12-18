@@ -58,6 +58,9 @@ function storageKey(accountId: string): string {
   return `${KEY_PREFIX}${accountId.toLowerCase()}`;
 }
 
+/** The title of a custom proposal whose label was not checked against its transaction. */
+export const UNCHECKED_ADMIN_TITLE = 'Admin proposal (not checked)';
+
 /**
  * A human-readable one-line description of any proposal: the built-in types map
  * to fixed labels, and a custom (admin) proposal is decoded from its recipe
@@ -87,7 +90,7 @@ export function describeProposal(proposal: Proposal, { labelVerified = false }: 
     case 'switch_guardian':
       return 'Switch Guardian';
     case 'custom': {
-      if (!labelVerified) return 'Admin proposal (not checked)';
+      if (!labelVerified) return UNCHECKED_ADMIN_TITLE;
       const recipe = decodeRecipeLabel(md.rawProposalType);
       if (!recipe) return 'Admin action';
       try {
