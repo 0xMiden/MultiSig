@@ -64,9 +64,11 @@ export interface ActivityInput {
   dismissed: ReadonlySet<string>;
   /** Per-browser history, for the discarded stubs. */
   entries: readonly ProposalHistoryEntry[];
+  /** Ids of custom proposals whose label was checked against their transaction. */
+  verified?: ReadonlySet<string>;
 }
 
-export function buildActivity({ txs, proposals, dismissed, entries }: ActivityInput): Activity {
+export function buildActivity({ txs, proposals, dismissed, entries, verified = new Set() }: ActivityInput): Activity {
   const transactions: TransactionRow[] = [...txs]
     .sort((a, b) => b.blockNum - a.blockNum)
     .map((tx) => ({
@@ -81,7 +83,7 @@ export function buildActivity({ txs, proposals, dismissed, entries }: ActivityIn
     .filter((p) => (p.status === 'pending' || p.status === 'ready') && !dismissed.has(p.id))
     .map((p) => ({
       id: p.id,
-      title: describeProposal(p),
+      title: describeProposal(p, { labelVerified: verified.has(p.id) }),
       proposalType: p.metadata.proposalType,
       signatureCount: p.signatures?.length ?? 0,
       requiredSignatures: p.metadata.requiredSignatures ?? 0,

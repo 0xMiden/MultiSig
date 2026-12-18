@@ -13,7 +13,7 @@ interface ReceiveModalProps {
 
 const ReceiveModal = ({ open, onClose }: ReceiveModalProps) => {
   const { receiveProposalDraft, clearReceiveProposalDraft } = useDashboardUI();
-  const { consumableNotes, proposals, handleCreateConsumeNotesProposal, creatingProposal } = useMultisig();
+  const { consumableNotes, proposals, handleCreateConsumeNotesProposal, creatingProposal, dismissedProposalIds, accountNonce } = useMultisig();
   const [selectedNoteIds, setSelectedNoteIds] = useState<string[]>([]);
 
   const proposedNoteIds = useMemo(() => {
@@ -23,6 +23,10 @@ const ReceiveModal = ({ open, onClose }: ReceiveModalProps) => {
       // the local note store can lag behind on-chain state right after execute
       // (especially under the para/delegated-signing flow), so an already-
       // executed note can briefly still show up from getConsumableNotes().
+      // A proposal discarded in this browser, or whose nonce slot another transaction took, will
+      // never consume its notes: they are offered again.
+      if (dismissedProposalIds.has(p.id)) continue;
+      if (p.status !== "finalized" && accountNonce !== null && BigInt(p.nonce) <= accountNonce) continue;
       if (
         p.metadata.proposalType === "consume_notes"
         && !(p.verification.status === "failed" && !p.verification.retryable)
@@ -31,7 +35,7 @@ const ReceiveModal = ({ open, onClose }: ReceiveModalProps) => {
       }
     }
     return ids;
-  }, [proposals]);
+  }, [proposals, dismissedProposalIds, accountNonce]);
 
   const notes = useMemo(
     () => (consumableNotes ?? []).filter(n => !proposedNoteIds.has(n.id)),

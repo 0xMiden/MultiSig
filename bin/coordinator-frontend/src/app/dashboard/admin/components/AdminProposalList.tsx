@@ -9,7 +9,7 @@ import { describeAdminRecipe } from '@/lib/admin/describe';
 import { useAdminNoteConsumption } from '@/hooks/useAdminNoteConsumption';
 import { useMultisig } from '@/contexts/MultisigContext';
 import { useAdminTarget } from '@/contexts/AdminTargetContext';
-import { canRetryExecution, type ConsumptionState } from '@/lib/admin/consumption';
+import { adminRowAction, canRetryExecution, type ConsumptionState } from '@/lib/admin/consumption';
 import { labelBindingDue, shownDescription } from '@/lib/admin/labelBinding';
 
 const STATE_LABELS: Record<ConsumptionState, string> = {
@@ -47,7 +47,8 @@ function AdminProposalRow({ proposal }: { proposal: Proposal }) {
   // instance per id via the list's `key`, so `proposal.id` never changes within it).
   const recipe = useMemo(() => (rawProposalType ? decodeRecipeLabel(rawProposalType) : null), [rawProposalType]);
   const { state, detail } = useAdminNoteConsumption(proposal, recipe);
-  const { handleCancelProposal, cancelingProposal, handleExecuteProposal, executingProposal, labelBindings, accountNonce } = useMultisig();
+  const { handleCancelProposal, handleHideProposal, cancelingProposal, handleExecuteProposal, executingProposal, labelBindings, accountNonce } = useMultisig();
+  const rowAction = adminRowAction(state);
   // The label is the proposer's word until it was rebuilt into this proposal's transaction.
   const display = shownDescription(labelBindings[proposal.id], labelBindingDue(proposal, accountNonce));
   const { configured } = useAdminTarget();
@@ -102,7 +103,17 @@ function AdminProposalRow({ proposal }: { proposal: Proposal }) {
               {isRetrying ? '…' : 'Retry'}
             </button>
           )}
-          {state !== 'applied' && (
+          {rowAction === 'hide' && (
+            <button
+              type="button"
+              onClick={() => handleHideProposal(proposal.id)}
+              title="Hide this executed request in this browser. It stays recorded as executed."
+              className="text-[11px] font-[500] text-[rgba(0,0,0,0.55)] hover:text-[#111] cursor-pointer"
+            >
+              Hide
+            </button>
+          )}
+          {rowAction === 'discard' && (
             <button
               type="button"
               onClick={() => handleCancelProposal(proposal.id)}

@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { useMultisig } from "@/contexts/MultisigContext";
 import { toast } from "sonner";
-import { getProposalActionState } from "@/lib/proposalActions";
+import { getProposalActionState, openProposals } from "@/lib/proposalActions";
 import { ProposalActionButton } from "@/components/ProposalActionButton";
 import { signEach } from "@/lib/batchSign";
 
@@ -26,6 +26,7 @@ const ApproveModal = ({ open, onClose }: ApproveModalProps) => {
     handleSignProposal,
     syncingState,
     accountNonce,
+    dismissedProposalIds,
   } = useMultisig();
 
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -33,9 +34,10 @@ const ApproveModal = ({ open, onClose }: ApproveModalProps) => {
   const [failures, setFailures] = useState<Record<string, string>>({});
   const [batchSigning, setBatchSigning] = useState(false);
 
+  // Discarded in this browser: not offered for signing.
   const pendingProposals = useMemo(
-    () => proposals.filter(p => p.status === "pending" || p.status === "ready"),
-    [proposals]
+    () => openProposals(proposals, dismissedProposalIds),
+    [proposals, dismissedProposalIds]
   );
 
   const signableProposals = useMemo(

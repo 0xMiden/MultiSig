@@ -147,3 +147,37 @@ export function matchesStillPending(
 export function sortNewestFirst<T extends { blockNum: number }>(txs: readonly T[]): T[] {
   return [...txs].sort((a, b) => b.blockNum - a.blockNum);
 }
+
+/**
+ * The index of on-chain admin notes to the proposals that build them, from `(entry, noteId)` pairs.
+ * A note built by an executed entry stays that entry's when a pending one builds the same note (a
+ * copied label); a note two pending entries build is left unnamed rather than given to either.
+ */
+export function claimNoteIds(
+  pairs: ReadonlyArray<readonly [{ id: string; status: KnownProposal['status']; description: string }, string]>,
+): KnownProposalIndex {
+  const index = new Map<string, KnownProposal>();
+  const contested = new Set<string>();
+  for (const [entry, noteIdHex] of pairs) {
+    const claim: KnownProposal = { proposalId: entry.id, description: entry.description, status: entry.status };
+    const held = index.get(noteIdHex);
+    if (!held) {
+      if (!contested.has(noteIdHex)) index.set(noteIdHex, claim);
+      continue;
+    }
+    if (held.status !== 'pending') continue;
+    if (claim.status !== 'pending') {
+      index.set(noteIdHex, claim);
+      contested.delete(noteIdHex);
+    } else {
+      index.delete(noteIdHex);
+      contested.add(noteIdHex);
+    }
+  }
+  return index;
+}
+
+/** The fee faucet whose notes are classified as fee payments: the chain's, from the client, else the configured one. */
+export function feeFaucetForTags(clientFeeFaucetId: string | null, configuredFeeFaucetId: string): string {
+  return clientFeeFaucetId || configuredFeeFaucetId;
+}

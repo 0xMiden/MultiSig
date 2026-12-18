@@ -31,7 +31,7 @@ import { normalizeCommitment } from "@/lib/helpers";
 import { buildAdminTransactionRequest, createAdminProposalWith, deriveAdminCommitment } from "@/lib/admin/adminRequest";
 import { labelBindingDue, verifyAdminLabel, type LabelBindingState } from "@/lib/admin/labelBinding";
 import { executeCustomProposal } from "@/lib/admin/adminExecute";
-import { markExecutedCustomProposals } from "@/lib/admin/consumption";
+import { acceptExecutedMatches, markExecutedCustomProposals } from "@/lib/admin/consumption";
 import { buildDirectAdminTransactionRequest, submitDirectAdminAction } from "@/lib/admin/directAction";
 import { useOnChainHistory, type OnChainHistory } from "@/hooks/useOnChainHistory";
 import { buildAdminNoteBytes } from "@/lib/admin/noteBuilders";
@@ -83,7 +83,7 @@ import { readNodeIdentity } from "@/lib/nodeRegistration";
 import { LOCAL_KEY_SCHEME_KEY, loadOrCreateSigner, localKeysAllowedOnNode } from "@/lib/signerOptions";
 import type { SignerInfo } from "@/types/psm";
 import type { WalletSource } from "@/wallets/types";
-import { canExecute, getProposalActionState, proposalsToVerify } from "@/lib/proposalActions";
+import { canExecute, getProposalActionState, openProposals, proposalsToVerify } from "@/lib/proposalActions";
 import { useParaSession } from "@/hooks/useParaSession";
 import { useLedgerSession, type LedgerSession } from "@/hooks/useLedgerSession";
 import { deployedGuardianUrlProblem, normalizeGuardianUrl, switchGuardianProblem } from "@/lib/guardianUrl";
@@ -300,6 +300,8 @@ export interface MultisigContextValue {
   handleSignProposal: (proposalId: string) => Promise<void>;
   handleExecuteProposal: (proposalId: string) => Promise<void>;
   handleCancelProposal: (proposalId: string) => Promise<void>;
+  /** Hides an executed proposal in this browser only; its record stays executed. */
+  handleHideProposal: (proposalId: string) => void;
   cancelingProposal: string | null;
   dismissedProposalIds: ReadonlySet<string>;
   /** For each open admin (custom) proposal, whether its description was checked against its transaction. */
@@ -476,6 +478,16 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
   const [cancelingProposal, setCancelingProposal] = useState<string | null>(null);
   const [dismissedProposalIds, setDismissedProposalIds] = useState<ReadonlySet<string>>(new Set());
   const [labelBindings, setLabelBindings] = useState<Readonly<Record<string, LabelBindingState>>>({});
+  // Ids of custom proposals whose label was rebuilt into their transaction: only these get a title
+  // from their label outside the checked lists.
+  const verifiedLabels = useMemo(
+    () => new Set(Object.entries(labelBindings).filter(([, b]) => b.status === "verified").map(([id]) => id)),
+    [labelBindings],
+  );
+  // Proposals whose label check has been started in this session (see the background check).
+  const labelChecksStarted = useRef(new Set<string>());
+  // The chain's fee faucet, for classifying fee notes in the history (wallet mode has no configured one).
+  const [chainFeeFaucetId, setChainFeeFaucetId] = useState<string | null>(null);
   const [executingProposal, setExecutingProposal] = useState<string | null>(
     null,
   );
@@ -552,7 +564,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
 
   // Any account operation in flight: wallets and Guardian must not change under it.
   const accountOperationBusy = creating || loadingAccount || creatingProposal || Boolean(signingProposal)
-    || Boolean(executingProposal) || releasingCandidate || syncingState || registeringOnGuardian
+    || Boolean(executingProposal) || Boolean(cancelingProposal) || releasingCandidate || syncingState || registeringOnGuardian
     || privateSendProgress.step === "creating-proposal";
 
   // A sync that fails on the nonce right after execute usually means Guardian
@@ -1467,6 +1479,15 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
     setSyncingState(true);
     setError(null);
     setPendingCandidateWarning(null);
+    // A label check that could not run (node unreachable, chain behind) is tried again.
+    setLabelBindings((all) => {
+      const kept: Record<string, LabelBindingState> = {};
+      for (const [id, binding] of Object.entries(all)) {
+        if (binding.status === "unverifiable") labelChecksStarted.current.delete(id);
+        else kept[id] = binding;
+      }
+      return kept;
+    });
     try {
       if (multisig.accountId) {
         await watchAccountNotes(midenClient, multisig.accountId);
@@ -1814,27 +1835,32 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
 
   // The same check in the background, so the lists show a description only once it is verified.
   // One proposal at a time, and never while an operation runs: the rebuild executes in the VM.
-  const labelChecksStarted = useRef(new Set<string>());
   const labelCheckRunning = useRef(false);
+  // Bumped when a check ends, so the effect takes the next one even if nothing else changed (a
+  // result dropped for an account that was left, for one).
+  const [labelCheckDone, setLabelCheckDone] = useState(0);
   useEffect(() => {
     labelChecksStarted.current = new Set();
     setLabelBindings({});
   }, [multisig]);
   useEffect(() => {
     if (!multisig || !midenClient || accountOperationBusy || labelCheckRunning.current) return;
-    const next = proposals.find((p) => labelBindingDue(p, accountNonce) && !labelChecksStarted.current.has(p.id));
+    const next = openProposals(proposals, dismissedProposalIds)
+      .find((p) => labelBindingDue(p, accountNonce) && !labelChecksStarted.current.has(p.id));
     if (!next) return;
     labelChecksStarted.current.add(next.id);
     labelCheckRunning.current = true;
     setLabelBindings((all) => ({ ...all, [next.id]: { status: "checking" } }));
     void verifyAdminLabel(next, multisig.accountId, (recipe) => deriveAdminCommitment(midenClient, multisig.accountId, recipe))
       .then((binding) => {
-        labelCheckRunning.current = false;
-        // Storing the outcome re-runs this effect, which takes the next proposal. A result for
-        // an account that was left in the meantime is dropped (its map was reset above).
+        // A result for an account that was left in the meantime is dropped (its map was reset above).
         if (multisigRef.current === multisig) setLabelBindings((all) => ({ ...all, [next.id]: binding }));
+      })
+      .finally(() => {
+        labelCheckRunning.current = false;
+        setLabelCheckDone((n) => n + 1);
       });
-  }, [multisig, midenClient, proposals, accountNonce, accountOperationBusy, labelBindings]);
+  }, [multisig, midenClient, proposals, dismissedProposalIds, accountNonce, accountOperationBusy, labelBindings, labelCheckDone]);
 
   const handleSignProposal = useCallback(
     async (proposalId: string) => {
@@ -1903,92 +1929,116 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       setProposalHistory([]);
       return;
     }
-    const map = recordObserved(loadedAccountId, proposals);
+    const map = recordObserved(loadedAccountId, proposals, Date.now(), verifiedLabels);
     setProposalHistory(historyEntries(map));
-  }, [proposals, loadedAccountId]);
+  }, [proposals, loadedAccountId, verifiedLabels]);
 
   // The account's on-chain history from the node. Besides feeding the History page, it is the
   // one record of execution that does not depend on which browser pressed Execute: a custom
   // (admin) proposal is never reported finalized by Guardian, so a proposal executed elsewhere
   // would otherwise sit in this browser's history as "pending" forever. Any pending proposal
   // whose admin note is on chain is marked executed here, with the transaction that carried it.
-  const onChainHistory = useOnChainHistory(loadedAccountId, proposalHistory);
+  // The chain's fee faucet is known once the client has synced; asked again after each sync until it is.
+  useEffect(() => {
+    if (!midenClient || chainFeeFaucetId || syncingState) return;
+    let current = true;
+    void midenClient.feeFaucetId().then((id) => {
+      const hex = id.toString().toLowerCase();
+      id.free();
+      if (current) setChainFeeFaucetId(hex);
+    }, () => { /* not synced yet: the configured fee faucet, if any, is used meanwhile */ });
+    return () => { current = false; };
+  }, [midenClient, chainFeeFaucetId, syncingState]);
+  const onChainHistory = useOnChainHistory(loadedAccountId, proposalHistory, chainFeeFaucetId);
   const { executedOnChain, refresh: refreshOnChainHistory } = onChainHistory;
   useEffect(() => {
     if (!loadedAccountId || executedOnChain.length === 0) return;
     let map: ReturnType<typeof recordExecuted> | null = null;
-    for (const m of executedOnChain) {
+    // A label copied from an executed proposal matches its note too: a proposal Guardian still
+    // lists at a nonce the account has not reached is not marked (acceptExecutedMatches).
+    for (const m of acceptExecutedMatches(executedOnChain, proposals, accountNonce)) {
       map = recordExecuted(loadedAccountId, m.proposalId, m.txIdHex);
     }
     if (map) setProposalHistory(historyEntries(map));
-  }, [executedOnChain, loadedAccountId]);
+  }, [executedOnChain, loadedAccountId, proposals, accountNonce]);
+
+  // Hides a proposal in this browser only (stored per account), without asking Guardian anything.
+  const dismissLocally = useCallback((accountId: string, proposalId: string) => {
+    setDismissedProposalIds((prev) => {
+      const next = new Set(prev);
+      next.add(proposalId);
+      if (typeof window !== "undefined") {
+        try {
+          window.localStorage.setItem(`dismissedProposals:${accountId}`, JSON.stringify([...next]));
+        } catch {
+          /* storage unavailable: the dismissal lasts for this session */
+        }
+      }
+      return next;
+    });
+  }, []);
 
   const handleCancelProposal = useCallback(
     async (proposalId: string) => {
       const ms = multisigRef.current;
-      if (!ms) return;
+      // One cancel at a time, and none while another operation runs on the account.
+      if (!ms || cancelingProposal || accountOperationBusy) return;
+      const stillCurrent = () => multisigRef.current === ms;
       setCancelingProposal(proposalId);
       try {
         const proposal = ms.listProposals().find((p) => p.id === proposalId);
-        // Best-effort: if this proposal pushed a canonicalization candidate that will never land
-        // (e.g. an execute that failed client-side), release the account lock. Harmless and
-        // idempotent when there is no such candidate.
         // A discard is recorded in this browser only. It must not hide a proposal whose
-        // transaction landed, or that Guardian may still land (cancelDecision).
+        // transaction landed, or that Guardian may still land (cancelDecision). Releasing the
+        // account lock is harmless and idempotent when there is none.
+        let decision: ReturnType<typeof cancelDecision> = { kind: "discard" };
         if (proposal) {
-          const decision = cancelDecision(
-            await releasePendingCandidate(ms, { nonce: proposal.nonce, proposalId }, { pollIntervalMs: 2_000, timeoutMs: 16_000 })
-              .then((outcome) => ({ outcome }), (error: unknown) => ({ error })),
+          decision = cancelDecision(
+            await releasePendingCandidate(ms, { nonce: proposal.nonce, proposalId }, {
+              pollIntervalMs: 2_000,
+              timeoutMs: 16_000,
+              cancelled: () => !stillCurrent(),
+            }).then((outcome) => ({ outcome }), (error: unknown) => ({ error })),
           );
-          if (decision.kind !== "discard") {
-            if (decision.kind === "executed") {
-              setProposalHistory(historyEntries(recordExecuted(ms.accountId, proposalId)));
-              toast.info(decision.message);
-            } else {
-              toast.error(decision.message);
-            }
-            try {
-              setProposals(await ms.syncProposals());
-            } catch {
-              /* keep the current list if the refresh fails */
-            }
-            await refreshAccount(ms);
-            return;
-          }
         }
-        setDismissedProposalIds((prev) => {
-          const next = new Set(prev);
-          next.add(proposalId);
-          if (loadedAccountId && typeof window !== "undefined") {
-            try {
-              window.localStorage.setItem(
-                `dismissedProposals:${loadedAccountId}`,
-                JSON.stringify([...next]),
-              );
-            } catch {
-              /* storage unavailable — dismissal is in-memory for this session */
-            }
-          }
-          return next;
-        });
-        // Record the discard durably so it stays out of the counts and shows as
-        // "Discarded" in history (this browser only — Guardian has no
-        // cross-signer delete, so another signer discards on their own side).
-        setProposalHistory(historyEntries(recordDiscarded(ms.accountId, proposalId)));
+        // The user moved to another account meanwhile: record nothing on this one's screen.
+        if (!stillCurrent()) return;
+        if (decision.kind === "executed") {
+          setProposalHistory(historyEntries(recordExecuted(ms.accountId, proposalId)));
+          toast.info(decision.message);
+        } else if (decision.kind === "unresolved") {
+          toast.error(decision.message);
+        } else {
+          dismissLocally(ms.accountId, proposalId);
+          // Recorded durably, so it stays out of the counts and shows as "Discarded" (this browser
+          // only: Guardian has no cross-signer delete). An executed record is never overwritten.
+          setProposalHistory(historyEntries(recordDiscarded(ms.accountId, proposalId)));
+        }
         try {
-          setProposals(await ms.syncProposals());
+          const synced = await ms.syncProposals();
+          if (!stillCurrent()) return;
+          setProposals(synced);
+          await refreshAccount(ms);
         } catch {
-          /* keep the current list if the refresh fails */
+          /* keep the current view if the refresh fails */
         }
-        await refreshAccount(ms);
-        toast.success("Request cancelled");
+        if (decision.kind === "discard" && stillCurrent()) toast.success("Request cancelled");
       } catch (err) {
-        toast.error(`Failed to cancel: ${err instanceof Error ? err.message : "Unknown"}`);
+        if (stillCurrent()) toast.error(`Failed to cancel: ${err instanceof Error ? err.message : "Unknown"}`);
       } finally {
         setCancelingProposal(null);
       }
     },
-    [loadedAccountId, refreshAccount],
+    [refreshAccount, cancelingProposal, accountOperationBusy, dismissLocally],
+  );
+
+  // Hides an executed proposal's row in this browser: there is nothing to release on Guardian, and
+  // its history record stays "executed".
+  const handleHideProposal = useCallback(
+    (proposalId: string) => {
+      const ms = multisigRef.current;
+      if (ms) dismissLocally(ms.accountId, proposalId);
+    },
+    [dismissLocally],
   );
 
   // Switching account starts a fresh session: nothing from the previous
@@ -2505,8 +2555,9 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
 
   const handleSignProposalOffline = useCallback(
     async (proposalId: string) => {
-      if (!multisig) return;
+      if (!multisig || signingProposal) return;
 
+      setSigningProposal(proposalId);
       try {
         const proposal = multisig.listProposals().find((p) => p.id === proposalId);
         const unreachable = proposal && switchGuardianProblem(proposal);
@@ -2519,9 +2570,11 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         toast.success("Signed! Updated proposal JSON copied to clipboard");
       } catch (err) {
         setError(operationErrorMessage(err, (e) => `Failed to sign offline: ${e instanceof Error ? e.message : "Unknown"}`));
+      } finally {
+        setSigningProposal(null);
       }
     },
-    [multisig, assertLabelVerified],
+    [multisig, assertLabelVerified, signingProposal],
   );
 
   const handleImportProposal = useCallback(
@@ -2572,8 +2625,8 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
   // executed are marked finalized here (markExecutedCustomProposals). Handlers keep reading
   // Guardian's own list.
   const shownProposals = useMemo(
-    () => markExecutedCustomProposals(proposals, proposalHistory) as Proposal[],
-    [proposals, proposalHistory],
+    () => markExecutedCustomProposals(proposals, proposalHistory, accountNonce) as Proposal[],
+    [proposals, proposalHistory, accountNonce],
   );
 
   const value = useMemo(
@@ -2642,6 +2695,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       handleSignProposal,
       handleExecuteProposal,
       handleCancelProposal,
+      handleHideProposal,
       cancelingProposal,
       dismissedProposalIds,
       labelBindings,
@@ -2750,6 +2804,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       handleSignProposal,
       handleExecuteProposal,
       handleCancelProposal,
+      handleHideProposal,
       cancelingProposal,
       dismissedProposalIds,
       labelBindings,

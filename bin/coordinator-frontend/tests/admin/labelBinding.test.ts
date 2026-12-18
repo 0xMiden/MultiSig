@@ -85,8 +85,8 @@ describe('shownDescription (what the list shows for each outcome)', () => {
     expect(shownDescription({ status: 'checking' }, true)).toEqual({ show: false, tone: 'muted', note: 'Checking this description against the transaction…' });
     expect(shownDescription(undefined, true)).toMatchObject({ show: false, tone: 'muted' });
   });
-  it('shows it marked unchecked when the check could not run; signing checks again', () => {
-    expect(shownDescription({ status: 'unverifiable', message: 'x' }, true)).toEqual({ show: true, tone: 'warn', note: 'x Signing checks again.' });
+  it('holds the description back when the check could not run; signing checks again', () => {
+    expect(shownDescription({ status: 'unverifiable', message: 'x' }, true)).toEqual({ show: false, tone: 'warn', note: 'x Signing checks again.' });
   });
   it('shows a proposal that is no longer current as history, marked as not checked', () => {
     expect(shownDescription(undefined, false)).toEqual({ show: true, tone: 'muted', note: 'As described by its proposer; no longer checked, since it cannot be signed.' });
