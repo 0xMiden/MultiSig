@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { encodeRecipeLabel, type AdminRecipe } from '@/lib/admin/recipe';
-import { labelBindingDue, shownDescription, verifyAdminLabel } from '@/lib/admin/labelBinding';
+import { labelBindingDue, labelCheckScope, shownDescription, verifyAdminLabel } from '@/lib/admin/labelBinding';
 
 const ACCOUNT = '0x4bee5b4b817054c102ff75615ca1c3';
 const ID = '0x' + 'ab'.repeat(32);
@@ -102,5 +102,19 @@ describe('a proposal that was checked and then executed', () => {
   });
   it('still never shows one whose label proved unreadable', () => {
     expect(shownDescription({ status: 'unreadable', message: 'u' }, false)).toEqual({ show: false, tone: 'danger', note: 'u' });
+  });
+});
+
+// Label results are kept per account, not per Multisig object: executing a proposal reloads the
+// same account into a new object, and a description checked minutes earlier must stay checked.
+describe('labelCheckScope (when label results are dropped)', () => {
+  it('is the same for a reload of the same account', () => {
+    expect(labelCheckScope('0xABC')).toBe(labelCheckScope('0xabc'));
+    expect(labelCheckScope('abc')).toBe(labelCheckScope('0xabc'));
+  });
+  it('differs for another account and is null with none loaded', () => {
+    expect(labelCheckScope('0xabc')).not.toBe(labelCheckScope('0xdef'));
+    expect(labelCheckScope(null)).toBeNull();
+    expect(labelCheckScope(undefined)).toBeNull();
   });
 });

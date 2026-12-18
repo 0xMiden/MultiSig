@@ -113,3 +113,13 @@ export function shownDescription(binding: LabelBindingState | undefined, due: bo
       return { show: false, tone: 'muted', note: 'Checking this description against the transaction…' };
   }
 }
+
+/**
+ * The scope label-check results belong to: the loaded account, not the `Multisig` object holding
+ * it. A reload of the same account (after an execute, for one) keeps the results; another account,
+ * or none, drops them. `null` with no account loaded.
+ */
+export function labelCheckScope(accountId: string | null | undefined): string | null {
+  if (!accountId) return null;
+  return accountId.replace(/^0x/i, '').toLowerCase();
+}
