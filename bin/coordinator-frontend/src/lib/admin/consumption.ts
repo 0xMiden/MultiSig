@@ -212,18 +212,56 @@ export function canRetryExecution(state: ConsumptionState): boolean {
  * The on-chain matches that may mark a proposal executed. A note seen on chain is matched to a
  * proposal through its label, which a proposer can copy from an executed proposal: a proposal that
  * Guardian still lists at a nonce the account has not reached can still run, so it is not marked.
- * With the account nonce unknown, no listed proposal is.
+ * With the account nonce unknown, nothing is: the proposals are then not known to be loaded either,
+ * and a proposal missing from an empty list is not one Guardian dropped.
  */
 export function acceptExecutedMatches<M extends { proposalId: string }>(
   matches: readonly M[],
   live: ReadonlyArray<{ id: string; nonce: number }>,
   accountNonce: bigint | null,
 ): M[] {
+  if (accountNonce === null) return [];
   return matches.filter((m) => {
     const listed = live.find((p) => sameId(p.id, m.proposalId));
     if (!listed) return true;
-    return accountNonce !== null && BigInt(listed.nonce) <= accountNonce;
+    return BigInt(listed.nonce) <= accountNonce;
   });
+}
+
+/** The Guardian view of the loaded account: which account `proposals` were fetched for, and its nonce. */
+export interface LoadedAccountView<P> {
+  loadedAccountId: string | null;
+  /** The account the current `proposals` were fetched for; null before the first fetch. */
+  proposalsAccountId: string | null;
+  proposals: readonly P[];
+  accountNonce: bigint | null;
+}
+
+/**
+ * The on-chain matches to record executed for the loaded account. None until Guardian's proposals
+ * and the nonce are in for that account: while it loads, the list is empty or another account's,
+ * and every match would look like a proposal Guardian no longer lists.
+ */
+export function executedMatchesToRecord<M extends { proposalId: string }, P extends { id: string; nonce: number }>(
+  matches: readonly M[],
+  view: LoadedAccountView<P>,
+): M[] {
+  const { loadedAccountId, proposalsAccountId, proposals, accountNonce } = view;
+  if (!loadedAccountId || !proposalsAccountId || !sameId(loadedAccountId, proposalsAccountId)) return [];
+  return acceptExecutedMatches(matches, proposals, accountNonce);
+}
+
+/**
+ * The proposals to fold into the loaded account's history: none while those shown were fetched
+ * for another account (or not fetched yet), so one account's proposals never enter another's history.
+ */
+export function observedProposalsFor<P>(
+  loadedAccountId: string | null,
+  proposalsAccountId: string | null,
+  proposals: readonly P[],
+): readonly P[] {
+  if (!loadedAccountId || !proposalsAccountId || !sameId(loadedAccountId, proposalsAccountId)) return [];
+  return proposals;
 }
 
 /**
