@@ -65,20 +65,38 @@ describe('buildAdminNoteBytes', () => {
       recipe('blocklist', { action: 'blocklist', accountId: OTHER, blocked: true }),
     ];
 
-    for (const r of cases) {
-      expect(() => Note.deserialize(buildAdminNoteBytes(r))).not.toThrow();
-    }
+    const ids = cases.map((r) => {
+      const note = Note.deserialize(buildAdminNoteBytes(r));
+      // Sent by the multisig, and rebuilt to the same note from the same recipe: a cosigner
+      // must arrive at the note the proposer signed for.
+      expect(note.metadata().sender().toString().toLowerCase(), r.action).toBe(SENDER);
+      expect(Buffer.from(buildAdminNoteBytes(r)).toString('hex'), r.action)
+        .toBe(Buffer.from(buildAdminNoteBytes(r)).toString('hex'));
+      return note.id().toString();
+    });
+    // Every case is a different note: no two actions (or argument sets) collapse into one.
+    expect(new Set(ids).size).toBe(cases.length);
   });
 
-  it('forces fee_faucet_hex to the recipe\'s read-only feeFaucetId for set_note_fee', () => {
-    const r = recipe('set_note_fee', {
-      action: 'set_note_fee',
-      noteScriptRoot: NOTE_SCRIPT_ROOT_HEX,
-      feeAmount: '1000',
-    });
-    // Sanity: the builder uses r.feeFaucetId regardless of anything in actionArgs (there is no
-    // fee faucet field in actionArgs to begin with) and still produces a valid note.
-    expect(() => Note.deserialize(buildAdminNoteBytes(r))).not.toThrow();
+  it('builds a different note when an argument or the salt changes', () => {
+    const base = recipe('set_max_supply', { action: 'set_max_supply', maxSupply: '1000000' });
+    const idOf = (r: AdminRecipe) => Note.deserialize(buildAdminNoteBytes(r)).id().toString();
+    expect(idOf({ ...base, actionArgs: { action: 'set_max_supply', maxSupply: '1000001' } })).not.toBe(idOf(base));
+    expect(idOf({ ...base, saltHex: '0x' + '4'.repeat(64) })).not.toBe(idOf(base));
+    expect(idOf({ ...base })).toBe(idOf(base));
+  });
+
+  it('puts the recipe\'s fee faucet, not the administered faucet, into a set_note_fee note', () => {
+    const args: AdminActionArgs = { action: 'set_note_fee', noteScriptRoot: NOTE_SCRIPT_ROOT_HEX, feeAmount: '1000' };
+    // `recipe()` uses the faucet itself as the fee faucet, which would hide a builder that
+    // passed the wrong one: here the two differ.
+    const withOtherFeeFaucet = { ...recipe('set_note_fee', args), feeFaucetId: OTHER };
+    const withSameFeeFaucet = recipe('set_note_fee', args);
+    const a = Note.deserialize(buildAdminNoteBytes(withOtherFeeFaucet));
+    const b = Note.deserialize(buildAdminNoteBytes(withSameFeeFaucet));
+    expect(a.id().toString()).not.toBe(b.id().toString());
+    // Still addressed to the administered faucet in both cases.
+    expect(a.metadata().tag().asU32()).toBe(b.metadata().tag().asU32());
   });
 
   it('addresses the note to the recipe contract id, whichever target', () => {
@@ -91,8 +109,13 @@ describe('buildAdminNoteBytes', () => {
   });
 });
 
+// Reading a real paused or unpaused contract needs a serialized account, which this suite cannot
+// build; the Rust crate's tests cover that (`pauser_pauses_and_admin_unpauses_the_bridge`). What
+// is checked here is that the call reaches the wasm decoder and never answers for bytes that are
+// not an account.
 describe('readIsPaused', () => {
-  it('is exported', () => {
-    expect(typeof readIsPaused).toBe('function');
+  it('refuses bytes that are not a serialized account instead of answering', () => {
+    expect(() => readIsPaused(new Uint8Array([1, 2, 3]))).toThrow();
+    expect(() => readIsPaused(new Uint8Array())).toThrow();
   });
 });
