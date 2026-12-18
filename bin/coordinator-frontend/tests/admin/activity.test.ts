@@ -82,6 +82,10 @@ describe('buildActivity', () => {
   it('lists on-chain transactions newest first as executed, without a signature count', () => {
     const a = buildActivity({ txs, proposals: [], dismissed: new Set(), entries: [] });
     expect(a.transactions.map((r) => r.txIdHex)).toEqual(['0xnew', '0xold']);
+    // The input order must not decide it: oldest-first and shuffled input give the same order.
+    const shuffled = [tx({ txIdHex: '0xmid', blockNum: 15 }), txs[1], txs[0]];
+    expect(buildActivity({ txs: shuffled, proposals: [], dismissed: new Set(), entries: [] }).transactions.map((r) => r.txIdHex))
+      .toEqual(['0xnew', '0xmid', '0xold']);
     expect(a.transactions[0]).toMatchObject({ title: 'Transaction', blockNum: 20, timestamp: 1700000000 });
     expect(a.stats).toEqual({ transactions: 2, proposals: 0, executionRate: 100 });
   });
