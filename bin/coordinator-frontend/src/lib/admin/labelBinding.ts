@@ -101,7 +101,8 @@ export function shownDescription(binding: LabelBindingState | undefined, due: bo
     case 'unreadable':
       return { show: false, tone: 'danger', note: binding.message };
     case 'unverifiable':
-      return { show: true, tone: 'warn', note: `${binding.message} Signing checks again.` };
+      // Nothing a proposer wrote is shown unchecked: a rebuild that fails can be provoked.
+      return { show: false, tone: 'warn', note: `${binding.message} Signing checks again.` };
     default:
       return { show: false, tone: 'muted', note: 'Checking this description against the transaction…' };
   }

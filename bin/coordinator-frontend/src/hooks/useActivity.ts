@@ -17,12 +17,16 @@ export interface ActivityView extends Activity {
 
 /** The chain-first activity view for the Transactions tab and the home page list. */
 export function useActivity(): ActivityView {
-  const { onChainHistory, proposals, dismissedProposalIds, proposalHistory } = useMultisig();
+  const { onChainHistory, proposals, dismissedProposalIds, proposalHistory, labelBindings } = useMultisig();
   const { state, refresh } = onChainHistory;
   const txs = 'txs' in state ? state.txs : NO_TXS;
+  const verified = useMemo(
+    () => new Set(Object.entries(labelBindings).filter(([, b]) => b.status === 'verified').map(([id]) => id)),
+    [labelBindings],
+  );
   const activity = useMemo(
-    () => buildActivity({ txs, proposals, dismissed: dismissedProposalIds, entries: proposalHistory }),
-    [txs, proposals, dismissedProposalIds, proposalHistory],
+    () => buildActivity({ txs, proposals, dismissed: dismissedProposalIds, entries: proposalHistory, verified }),
+    [txs, proposals, dismissedProposalIds, proposalHistory, verified],
   );
   return {
     ...activity,

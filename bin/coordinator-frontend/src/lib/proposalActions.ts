@@ -165,3 +165,8 @@ export function proposalsToVerify(proposals: readonly Proposal[], tried: Readonl
       && !tried.has(proposal.id),
   );
 }
+
+/** The proposals still open and not discarded in this browser: what lists and background work consider. */
+export function openProposals<P extends { id: string; status: string }>(proposals: readonly P[], dismissed: ReadonlySet<string>): P[] {
+  return proposals.filter((p) => (p.status === 'pending' || p.status === 'ready') && !dismissed.has(p.id));
+}

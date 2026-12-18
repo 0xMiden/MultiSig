@@ -188,7 +188,7 @@ describe('markExecutedCustomProposals', () => {
   const entry = (id: string, status: string) => ({ id, status }) as never;
 
   it('marks a custom proposal this account is recorded to have executed as finalized', () => {
-    const [shown] = markExecutedCustomProposals([custom('0xa')], [entry('0xa', 'executed')]);
+    const [shown] = markExecutedCustomProposals([custom('0xa')], [entry('0xa', 'executed')], 9n);
     expect(shown.status).toBe('finalized');
     expect(deriveStateFromProposal(shown, undefined, 9n)).toBe('executed');
   });
@@ -211,7 +211,7 @@ describe('markExecutedCustomProposals', () => {
   });
 
   it('compares ids whatever their hex spelling', () => {
-    expect(markExecutedCustomProposals([custom('0xAB')], [entry('ab', 'executed')])[0].status).toBe('finalized');
+    expect(markExecutedCustomProposals([custom('0xAB')], [entry('ab', 'executed')], 9n)[0].status).toBe('finalized');
   });
 });
 

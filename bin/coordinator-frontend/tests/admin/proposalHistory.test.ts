@@ -67,18 +67,19 @@ describe('describeProposal', () => {
   });
 
   it('decodes a custom admin proposal into its real action', () => {
-    expect(describeProposal(customProposal('e'))).toBe('Set max supply');
+    expect(describeProposal(customProposal('e'), { labelVerified: true })).toBe('Set max supply');
+    expect(describeProposal(customProposal('e'))).toBe('Admin proposal (not checked)');
   });
 
   it('falls back to a generic label for an undecodable custom proposal', () => {
     const p = proposal({ id: 'f', metadata: { proposalType: 'custom', description: '', rawProposalType: 'not_a_usdcx_label' } });
-    expect(describeProposal(p)).toBe('Admin action');
+    expect(describeProposal(p, { labelVerified: true })).toBe('Admin action');
   });
 });
 
 describe('recordObserved', () => {
   it('records newly-seen proposals as pending with their decoded description', () => {
-    recordObserved(ACCT, [proposal({ id: 'p1', signatures: [{} as never] }), customProposal('p2')], 1000);
+    recordObserved(ACCT, [proposal({ id: 'p1', signatures: [{} as never] }), customProposal('p2')], 1000, new Set(['p2']));
     const map = loadHistory(ACCT);
     expect(map.p1.status).toBe('pending');
     expect(map.p1.description).toBe('Send transaction');
@@ -151,5 +152,31 @@ describe('isolation + ordering', () => {
     expect(loadHistory('0xother').a).toBeUndefined();
     const ordered = historyEntries(loadHistory(ACCT)).map((e) => e.id);
     expect(ordered).toEqual(['b', 'a']);
+  });
+});
+
+describe('recordDiscarded on an executed proposal', () => {
+  it('keeps the executed record: a discard cannot undo an execution', async () => {
+    const { recordObserved, recordExecuted, recordDiscarded } = await import('@/lib/proposalHistory');
+    const store = new Map<string, string>();
+    (globalThis as unknown as { window: unknown }).window = { localStorage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v), removeItem: (k: string) => store.delete(k) } };
+    const p = { id: '0xe', nonce: 1, status: 'ready', signatures: [], metadata: { proposalType: 'p2id' } } as never;
+    recordObserved('0xacc', [p]);
+    recordExecuted('0xacc', '0xe');
+    expect(recordDiscarded('0xacc', '0xe')['0xe'].status).toBe('executed');
+    delete (globalThis as unknown as { window?: unknown }).window;
+  });
+});
+
+describe('recordObserved and unchecked custom labels', () => {
+  it('records a custom proposal under a generic title until its label is verified, then under its action', async () => {
+    const { recordObserved: observe } = await import('@/lib/proposalHistory');
+    const store = new Map<string, string>();
+    (globalThis as unknown as { window: unknown }).window = { localStorage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v), removeItem: (k: string) => store.delete(k) } };
+    expect(observe('0xacc2', [customProposal('c1')], 1)['c1'].description).toBe('Admin proposal (not checked)');
+    expect(observe('0xacc2', [customProposal('c1')], 2, new Set(['c1']))['c1'].description).toBe('Set max supply');
+    // A verified title is not replaced by the generic one on a later observation without the set.
+    expect(observe('0xacc2', [customProposal('c1')], 3)['c1'].description).toBe('Set max supply');
+    delete (globalThis as unknown as { window?: unknown }).window;
   });
 });

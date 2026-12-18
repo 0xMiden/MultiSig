@@ -180,9 +180,10 @@ const sameId = (a: string, b: string) => a.replace(/^0x/i, '').toLowerCase() ===
  * as executed everywhere instead of "outdated": their note is then watched at the faucet, and they
  * stop counting as pending. Returns `proposals` itself when nothing changes.
  */
-export function markExecutedCustomProposals<P extends Pick<Proposal, 'id' | 'status' | 'metadata'>>(
+export function markExecutedCustomProposals<P extends Pick<Proposal, 'id' | 'status' | 'metadata'> & { nonce?: number }>(
   proposals: readonly P[],
   history: ReadonlyArray<{ id: string; status: string }>,
+  accountNonce: bigint | null = null,
 ): readonly P[] {
   const executed = history.filter((entry) => entry.status === 'executed');
   if (executed.length === 0) return proposals;
@@ -190,6 +191,8 @@ export function markExecutedCustomProposals<P extends Pick<Proposal, 'id' | 'sta
   const shown = proposals.map((proposal) => {
     if (proposal.metadata.proposalType !== 'custom' || proposal.status === 'finalized') return proposal;
     if (!executed.some((entry) => sameId(entry.id, proposal.id))) return proposal;
+    // A proposal still live at a future nonce has not executed, whatever was recorded.
+    if (proposal.nonce !== undefined && (accountNonce === null || BigInt(proposal.nonce) > accountNonce)) return proposal;
     changed = true;
     return { ...proposal, status: 'finalized' as const };
   });
@@ -203,4 +206,33 @@ export function markExecutedCustomProposals<P extends Pick<Proposal, 'id' | 'sta
  */
 export function canRetryExecution(state: ConsumptionState): boolean {
   return state === 'threshold_reached';
+}
+
+/**
+ * The on-chain matches that may mark a proposal executed. A note seen on chain is matched to a
+ * proposal through its label, which a proposer can copy from an executed proposal: a proposal that
+ * Guardian still lists at a nonce the account has not reached can still run, so it is not marked.
+ * With the account nonce unknown, no listed proposal is.
+ */
+export function acceptExecutedMatches<M extends { proposalId: string }>(
+  matches: readonly M[],
+  live: ReadonlyArray<{ id: string; nonce: number }>,
+  accountNonce: bigint | null,
+): M[] {
+  return matches.filter((m) => {
+    const listed = live.find((p) => sameId(p.id, m.proposalId));
+    if (!listed) return true;
+    return accountNonce !== null && BigInt(listed.nonce) <= accountNonce;
+  });
+}
+
+/**
+ * What an admin proposal row offers besides Retry. Before execution, Discard (which asks Guardian to
+ * release the account). Once executed, only Hide: there is nothing to release, and the record must
+ * stay executed. Nothing once applied.
+ */
+export function adminRowAction(state: ConsumptionState): 'discard' | 'hide' | 'none' {
+  if (state === 'applied') return 'none';
+  if (state === 'executed' || state === 'awaiting_consumption' || state === 'failed') return 'hide';
+  return 'discard';
 }

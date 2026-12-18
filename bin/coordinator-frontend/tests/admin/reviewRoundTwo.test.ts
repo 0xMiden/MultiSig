@@ -1,0 +1,107 @@
+import { describe, expect, it } from 'vitest';
+import type { Proposal } from '@openzeppelin/miden-multisig-client';
+import { encodeRecipeLabel, type AdminRecipe } from '@/lib/admin/recipe';
+import { shownDescription } from '@/lib/admin/labelBinding';
+import { acceptExecutedMatches, adminRowAction, markExecutedCustomProposals } from '@/lib/admin/consumption';
+import { describeProposal } from '@/lib/proposalHistory';
+import { buildActivity } from '@/lib/history/summary';
+import { claimNoteIds, feeFaucetForTags } from '@/lib/history/annotate';
+import { openProposals } from '@/lib/proposalActions';
+
+const recipe: AdminRecipe = {
+  recipeVersion: 1, action: 'pause', senderAccountId: '0xms', faucetId: '0xfff', feeFaucetId: '0xfee',
+  networkId: 'testnet', actionArgs: { action: 'pause' }, saltHex: '0x' + '1'.repeat(64), boundBlockNum: 1,
+};
+const custom = (id: string, over: object = {}) =>
+  ({ id, nonce: 6, status: 'pending', signatures: [], metadata: { proposalType: 'custom', rawProposalType: encodeRecipeLabel(recipe), requiredSignatures: 1 }, ...over }) as unknown as Proposal;
+
+describe('a custom proposal\'s title outside the checked lists', () => {
+  it('is generic until its description was checked against its transaction', () => {
+    expect(describeProposal(custom('0xa'))).toBe('Admin proposal (not checked)');
+    expect(describeProposal(custom('0xa'), { labelVerified: true })).toBe('Pause USDCx');
+  });
+
+  it('is generic in the activity lists unless the label was verified', () => {
+    const activity = buildActivity({ txs: [], proposals: [custom('0xa'), custom('0xb')], dismissed: new Set(), entries: [], verified: new Set(['0xb']) });
+    expect(activity.proposals.map((p) => p.title)).toEqual(['Admin proposal (not checked)', 'Pause USDCx']);
+  });
+});
+
+describe('shownDescription when the check could not run', () => {
+  it('shows no proposer-written fields, only that the check did not run', () => {
+    expect(shownDescription({ status: 'unverifiable', message: 'x' }, true)).toEqual({ show: false, tone: 'warn', note: 'x Signing checks again.' });
+  });
+});
+
+describe('acceptExecutedMatches (a note seen on chain marks a proposal executed only if it can no longer run)', () => {
+  const match = (proposalId: string) => ({ proposalId, description: 'd', status: 'pending' as const, noteIdHex: '0xn', txIdHex: '0xt', blockNum: 1 });
+
+  it('accepts a match whose proposal is no longer listed or whose nonce slot is taken', () => {
+    expect(acceptExecutedMatches([match('0xgone'), match('0xa')], [custom('0xa', { nonce: 5 })], 5n).map((m) => m.proposalId)).toEqual(['0xgone', '0xa']);
+  });
+
+  it('refuses a match for a proposal that is still live: a copied label must not finalize it', () => {
+    expect(acceptExecutedMatches([match('0xa')], [custom('0xa', { nonce: 6 })], 5n)).toEqual([]);
+  });
+
+  it('accepts nothing for a listed proposal while the account nonce is unknown', () => {
+    expect(acceptExecutedMatches([match('0xa')], [custom('0xa', { nonce: 1 })], null)).toEqual([]);
+  });
+});
+
+describe('markExecutedCustomProposals with the account nonce', () => {
+  it('does not finalize a recorded-executed proposal that is still live at a future nonce', () => {
+    const live = custom('0xa', { status: 'ready', nonce: 9 });
+    expect(markExecutedCustomProposals([live], [{ id: '0xa', status: 'executed' }], 5n)[0].status).toBe('ready');
+    expect(markExecutedCustomProposals([live], [{ id: '0xa', status: 'executed' }], 9n)[0].status).toBe('finalized');
+  });
+});
+
+describe('claimNoteIds (which proposal an on-chain admin note belongs to)', () => {
+  const entry = (id: string, status: 'pending' | 'executed' | 'discarded') => ({ id, status, description: id });
+
+  it('names each note by the one entry that builds it', () => {
+    const index = claimNoteIds([[entry('0xa', 'executed'), '0xn1'], [entry('0xb', 'pending'), '0xn2']]);
+    expect(index.get('0xn1')?.proposalId).toBe('0xa');
+    expect(index.get('0xn2')?.proposalId).toBe('0xb');
+  });
+
+  it('keeps an executed entry\'s note when a pending entry builds the same note', () => {
+    for (const order of [['0xold', '0xcopy'], ['0xcopy', '0xold']]) {
+      const entries = order.map((id) => [entry(id, id === '0xold' ? 'executed' : 'pending'), '0xn'] as const);
+      expect(claimNoteIds(entries).get('0xn')?.proposalId).toBe('0xold');
+    }
+  });
+
+  it('names no proposal when two pending entries build the same note', () => {
+    expect(claimNoteIds([[entry('0xa', 'pending'), '0xn'], [entry('0xb', 'pending'), '0xn']]).has('0xn')).toBe(false);
+  });
+});
+
+describe('feeFaucetForTags', () => {
+  it('uses the chain\'s fee faucet from the client, the configured one only as a fallback', () => {
+    expect(feeFaucetForTags('0xclient', '')).toBe('0xclient');
+    expect(feeFaucetForTags(null, '0xconfig')).toBe('0xconfig');
+    expect(feeFaucetForTags('0xclient', '0xconfig')).toBe('0xclient');
+    expect(feeFaucetForTags(null, '')).toBe('');
+  });
+});
+
+describe('adminRowAction (what a row offers besides Retry)', () => {
+  it('offers Discard before execution, which asks Guardian to release the account', () => {
+    for (const state of ['created', 'collecting', 'threshold_reached', 'outdated'] as const) expect(adminRowAction(state), state).toBe('discard');
+  });
+  it('offers only Hide once executed: nothing to release, and the record stays executed', () => {
+    for (const state of ['executed', 'awaiting_consumption', 'failed'] as const) expect(adminRowAction(state), state).toBe('hide');
+  });
+  it('offers nothing once applied', () => {
+    expect(adminRowAction('applied')).toBe('none');
+  });
+});
+
+describe('openProposals (what lists and background work consider)', () => {
+  it('leaves out finished proposals and the ones this browser discarded', () => {
+    const list = [custom('0xa'), custom('0xb', { status: 'ready' }), custom('0xc', { status: 'finalized' }), custom('0xd')];
+    expect(openProposals(list, new Set(['0xd'])).map((p) => p.id)).toEqual(['0xa', '0xb']);
+  });
+});

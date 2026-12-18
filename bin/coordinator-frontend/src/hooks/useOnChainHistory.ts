@@ -17,12 +17,13 @@ import {
   matchesStillPending,
   noteContract,
   sortNewestFirst,
-  type KnownProposal,
   type KnownProposalIndex,
   type NoteContract,
   type NoteRole,
   type ProposalMatch,
   type TargetTags,
+  claimNoteIds,
+  feeFaucetForTags,
 } from '@/lib/history/annotate';
 import { fetchAccountTransactions } from '@/lib/history/nodeRpc';
 
@@ -75,8 +76,9 @@ function rpcClient(): RpcClient {
   return rpc;
 }
 
-function targetTags(): TargetTags {
+function targetTags(clientFeeFaucetId: string | null): TargetTags {
   const cfg = getAdminConfig();
+  const feeFaucetId = feeFaucetForTags(clientFeeFaucetId, cfg.feeFaucetId);
   const tag = (id: string): number | null => {
     try {
       return id ? account_target_tag(id) : null;
@@ -84,7 +86,7 @@ function targetTags(): TargetTags {
       return null;
     }
   };
-  return { faucetTag: tag(cfg.faucetId), bridgeTag: tag(cfg.bridgeId), feeFaucetTag: tag(cfg.feeFaucetId) };
+  return { faucetTag: tag(cfg.faucetId), bridgeTag: tag(cfg.bridgeId), feeFaucetTag: tag(feeFaucetId) };
 }
 
 /** Script root hex -> admin action label, from the vendored crate. */
@@ -103,19 +105,20 @@ function noteKindsByRoot(): Map<string, string> {
  * per-browser recipe store and names notes created from any browser.
  */
 export function indexKnownProposals(entries: readonly ProposalHistoryEntry[]): KnownProposalIndex {
-  const index = new Map<string, KnownProposal>();
+  const pairs: Array<readonly [ProposalHistoryEntry, string]> = [];
   for (const e of entries) {
     if (e.proposalType !== 'custom' || !e.rawProposalType) continue;
     const recipe = decodeRecipeLabel(e.rawProposalType);
     if (!recipe) continue;
     try {
-      const noteIdHex = Note.deserialize(buildAdminNoteBytes(recipe)).id().toString().toLowerCase();
-      index.set(noteIdHex, { proposalId: e.id, description: e.description, status: e.status });
+      pairs.push([e, Note.deserialize(buildAdminNoteBytes(recipe)).id().toString().toLowerCase()]);
     } catch {
       // A label this build cannot rebuild (older recipe version) simply stays unmatched.
     }
   }
-  return index;
+  // A label can be copied onto another proposal: claimNoteIds keeps an executed proposal's note
+  // and names no proposal for a note two pending ones build.
+  return claimNoteIds(pairs);
 }
 
 /**
@@ -132,6 +135,8 @@ export function indexKnownProposals(entries: readonly ProposalHistoryEntry[]): K
 export function useOnChainHistory(
   accountIdHex: string | null,
   entries: readonly ProposalHistoryEntry[],
+  /** The chain's fee faucet, from the client; the configured one is the fallback. */
+  feeFaucetId: string | null = null,
 ): OnChainHistory {
   const [state, setState] = useState<OnChainHistoryState>(IDLE);
   const [tick, setTick] = useState(0);
@@ -159,7 +164,7 @@ export function useOnChainHistory(
         const { chainTip, records, complete, scannedToBlock } = await fetchAccountTransactions(accountIdHex);
         if (stale()) return;
 
-        const tags = targetTags();
+        const tags = targetTags(feeFaucetId);
         const known = indexKnownProposals(entries);
         const decoded = sortNewestFirst(records.map((r) => decodeTransactionRecord(r, note_id_from_header)));
         const matches = matchProposals(decoded, known);
@@ -243,7 +248,7 @@ export function useOnChainHistory(
     })();
     // `entries` is captured via `entriesKey` so a re-render with an equal list does not refetch.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [accountIdHex, tick, entriesKey]);
+  }, [accountIdHex, tick, entriesKey, feeFaucetId]);
 
   // Judged against the live `entries`, not the statuses captured at fetch time, so a proposal
   // drops out of this list as soon as it is recorded executed -- no refetch needed.

@@ -64,7 +64,12 @@ function storageKey(accountId: string): string {
  * label (`usdcx_v1_…`) into its real action (e.g. "Set max supply"). Pure and
  * SSR-safe. Never throws — an undecodable custom falls back to a generic label.
  */
-export function describeProposal(proposal: Proposal): string {
+/**
+ * A short title for a proposal. A custom proposal's title comes from its label, which the proposer
+ * writes: it is used only when `labelVerified` (the label was rebuilt into this proposal's
+ * transaction, see `verifyAdminLabel`).
+ */
+export function describeProposal(proposal: Proposal, { labelVerified = false }: { labelVerified?: boolean } = {}): string {
   const md = proposal.metadata;
   switch (md.proposalType) {
     case 'p2id':
@@ -82,6 +87,7 @@ export function describeProposal(proposal: Proposal): string {
     case 'switch_guardian':
       return 'Switch Guardian';
     case 'custom': {
+      if (!labelVerified) return 'Admin proposal (not checked)';
       const recipe = decodeRecipeLabel(md.rawProposalType);
       if (!recipe) return 'Admin action';
       try {
@@ -134,12 +140,15 @@ export function recordObserved(
   accountId: string | null | undefined,
   proposals: readonly Proposal[],
   now: number = Date.now(),
+  /** Ids of custom proposals whose label was verified; the others are recorded under a generic title. */
+  verified: ReadonlySet<string> = new Set(),
 ): HistoryMap {
   if (!accountId) return {};
   const map: HistoryMap = { ...loadHistory(accountId) };
   for (const p of proposals) {
     const existing = map[p.id];
-    const description = describeProposal(p);
+    const labelVerified = verified.has(p.id);
+    const description = describeProposal(p, { labelVerified });
     const signatureCount = p.signatures?.length ?? 0;
     const requiredSignatures = p.metadata.requiredSignatures ?? existing?.requiredSignatures ?? 0;
     const rawProposalType = p.metadata.proposalType === 'custom' ? p.metadata.rawProposalType : undefined;
@@ -162,7 +171,8 @@ export function recordObserved(
       existing.status === 'pending' && p.status === 'finalized' ? 'executed' : existing.status;
     map[p.id] = {
       ...existing,
-      description,
+      // A checked title is kept; an unchecked custom one never replaces it.
+      description: p.metadata.proposalType === 'custom' && !labelVerified ? existing.description : description,
       rawProposalType: rawProposalType ?? existing.rawProposalType,
       requiredSignatures,
       signatureCount: existing.status === 'pending' ? signatureCount : existing.signatureCount,
@@ -202,7 +212,8 @@ function patchEntry(
   if (!accountId) return {};
   const map: HistoryMap = { ...loadHistory(accountId) };
   const existing = map[proposalId];
-  if (existing) {
+  // An execution is final: a later discard of the same proposal does not undo it.
+  if (existing && !(existing.status === 'executed' && patch.status === 'discarded')) {
     map[proposalId] = { ...existing, ...patch, updatedAt: now };
     saveHistory(accountId, map);
   }
