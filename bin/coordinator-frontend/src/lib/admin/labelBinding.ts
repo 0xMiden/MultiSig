@@ -93,7 +93,10 @@ export interface DescriptionDisplay {
 export function shownDescription(binding: LabelBindingState | undefined, due: boolean): DescriptionDisplay {
   // A result from this session still holds after the proposal leaves the signable set.
   if (!due && binding?.status === 'verified') return { show: true, tone: 'ok', note: null };
-  if (!due && binding?.status === 'mismatch') return { show: false, tone: 'danger', note: binding.message };
+  // A label proven forged or unreadable stays hidden: its description is never shown as history.
+  if (!due && (binding?.status === 'mismatch' || binding?.status === 'unreadable')) {
+    return { show: false, tone: 'danger', note: binding.message };
+  }
   if (!due) {
     return { show: true, tone: 'muted', note: 'As described by its proposer; no longer checked, since it cannot be signed.' };
   }
