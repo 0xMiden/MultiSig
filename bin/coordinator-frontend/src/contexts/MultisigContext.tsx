@@ -29,7 +29,7 @@ import { Note, NoteType, type MidenClient } from "@miden-sdk/miden-sdk";
 
 import { normalizeCommitment } from "@/lib/helpers";
 import { buildAdminTransactionRequest, createAdminProposalWith, deriveAdminCommitment } from "@/lib/admin/adminRequest";
-import { labelBindingDue, verifyAdminLabel, type LabelBindingState } from "@/lib/admin/labelBinding";
+import { labelBindingDue, labelCheckScope, verifyAdminLabel, type LabelBindingState } from "@/lib/admin/labelBinding";
 import { executeCustomProposal } from "@/lib/admin/adminExecute";
 import { executedMatchesToRecord, markExecutedCustomProposals, observedProposalsFor } from "@/lib/admin/consumption";
 import { assertProposalSender, buildDirectAdminTransactionRequest, submitDirectAdminAction } from "@/lib/admin/directAction";
@@ -1855,10 +1855,13 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
   // Bumped when a check ends, so the effect takes the next one even if nothing else changed (a
   // result dropped for an account that was left, for one).
   const [labelCheckDone, setLabelCheckDone] = useState(0);
+  // Results belong to the account, not to the Multisig object: an execute reloads the same
+  // account into a new object, and what was checked stays checked.
+  const labelScope = labelCheckScope(multisig?.accountId);
   useEffect(() => {
     labelChecksStarted.current = new Set();
     setLabelBindings({});
-  }, [multisig]);
+  }, [labelScope]);
   useEffect(() => {
     if (!multisig || !midenClient || accountOperationBusy || labelCheckRunning.current) return;
     const next = openProposals(proposals, dismissedProposalIds)
@@ -1870,7 +1873,9 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
     void verifyAdminLabel(next, multisig.accountId, (recipe) => deriveAdminCommitment(midenClient, multisig.accountId, recipe))
       .then((binding) => {
         // A result for an account that was left in the meantime is dropped (its map was reset above).
-        if (multisigRef.current === multisig) setLabelBindings((all) => ({ ...all, [next.id]: binding }));
+        if (labelCheckScope(multisigRef.current?.accountId) === labelCheckScope(multisig.accountId)) {
+          setLabelBindings((all) => ({ ...all, [next.id]: binding }));
+        }
       })
       .finally(() => {
         labelCheckRunning.current = false;
