@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canExecute, getProposalActionState, proposalsToVerify } from '../../src/lib/proposalActions';
+import { canExecute, createOperationLock, getProposalActionState, proposalButtonBusy, proposalsToVerify } from '../../src/lib/proposalActions';
 
 const SIGNER = `0x${'1'.repeat(64)}`;
 const config = { threshold: 2, signerCommitments: [SIGNER], procedureThresholds: [] } as never;
@@ -57,5 +57,39 @@ describe('a proposal this client has just created (multisig client 0.21 leaves i
     const all = [unchecked('pending'), failedRetryable, failedForGood, proposal(6)];
     expect(proposalsToVerify(all, new Set()).map((p) => p.id)).toEqual(['0xr']);
     expect(proposalsToVerify(all, new Set(['0xr']))).toEqual([]);
+  });
+});
+
+describe('signing is one operation at a time (Ledger, WASM and Guardian calls must not overlap)', () => {
+  it('refuses a second sign while one runs, on the same or another proposal', () => {
+    const lock = createOperationLock();
+    expect(lock.tryAcquire('0xa')).toBe(true);
+    expect(lock.tryAcquire('0xb')).toBe(false);
+    expect(lock.tryAcquire('0xa')).toBe(false);
+    expect(lock.holder).toBe('0xa');
+  });
+  it('is released only by the operation that holds it', () => {
+    const lock = createOperationLock();
+    lock.tryAcquire('0xa');
+    lock.release('0xb');
+    expect(lock.holder).toBe('0xa');
+    lock.release('0xa');
+    expect(lock.holder).toBeNull();
+    expect(lock.tryAcquire('0xb')).toBe(true);
+  });
+
+  const idle = { signingProposal: null, executingProposal: null, releasingCandidate: false, accountOperationBusy: false, retrySyncing: false };
+  it('disables every proposal\'s button while any proposal signs, labelling only the one signing', () => {
+    const ops = { ...idle, signingProposal: '0xa', accountOperationBusy: true };
+    expect(proposalButtonBusy('0xa', ops)).toEqual({ signing: true, executing: false, busy: true });
+    expect(proposalButtonBusy('0xb', ops)).toEqual({ signing: false, executing: false, busy: true });
+  });
+  it('disables every button during any other account operation', () => {
+    expect(proposalButtonBusy('0xb', { ...idle, accountOperationBusy: true }).busy).toBe(true);
+    expect(proposalButtonBusy('0xb', { ...idle, executingProposal: '0xa' }).busy).toBe(true);
+  });
+  it('leaves buttons enabled when nothing runs', () => {
+    expect(proposalButtonBusy('0xa', idle)).toEqual({ signing: false, executing: false, busy: false });
+    expect(proposalButtonBusy('0xa', { ...idle, retrySyncing: true }).busy).toBe(true);
   });
 });

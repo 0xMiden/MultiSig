@@ -3,7 +3,7 @@
 import type { Proposal } from '@openzeppelin/miden-multisig-client';
 import { useMultisig } from '@/contexts/MultisigContext';
 import { useProposalRecreation } from '@/hooks/useProposalRecreation';
-import { getProposalActionState } from '@/lib/proposalActions';
+import { getProposalActionState, proposalButtonBusy } from '@/lib/proposalActions';
 
 interface ProposalActionButtonProps {
   proposal: Proposal;
@@ -22,12 +22,17 @@ export function ProposalActionButton({ proposal, className = '' }: ProposalActio
     signingProposal,
     syncingState,
     accountNonce,
+    accountOperationBusy,
   } = useMultisig();
   const recreateProposal = useProposalRecreation();
   const state = getProposalActionState(proposal, detectedConfig, activeCommitment, 0, accountNonce);
-  const signing = signingProposal === proposal.id;
-  const executing = executingProposal === proposal.id;
-  const busy = signing || executing || releasingCandidate || (state.action === 'retry' && syncingState);
+  const { signing, executing, busy } = proposalButtonBusy(proposal.id, {
+    signingProposal,
+    executingProposal,
+    releasingCandidate,
+    accountOperationBusy,
+    retrySyncing: state.action === 'retry' && syncingState,
+  });
 
   const runAction = async () => {
     switch (state.action) {
