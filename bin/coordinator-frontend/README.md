@@ -263,6 +263,17 @@ Proposal rows show `signed/required` directly. Actions are derived from Guardian
 - an **Outdated** proposal (labelled at or below the account's nonce: another transaction took its slot, Guardian 0.18.1) exposes **Create again** instead of collecting signatures;
 - completed proposals have no action.
 
+## Signers
+
+The app signs with a local development key, Para, Ledger (ECDSA accounts), or the Miden Wallet extension (Bread).
+
+**Bread cannot sign for a multisig yet.** Since Bread 1.18.1 the raw-word signature the app used is gone: Bread refuses it for Guardian accounts and signs a domain-separated commitment for single-key accounts, which Guardian answers with 401. A Bread account can log in to Guardian, load a multisig and sign only with both of these:
+
+- a Bread build that has the dedicated requests `requestGuardianAuth` and `requestMultisigProposalApproval` (0xMiden/wallet#2679), and
+- a Guardian client release (`@openzeppelin/miden-multisig-client`) that includes OpenZeppelin/guardian#649. The pinned `0.21.0` ignores the requests and still asks Bread for a raw word.
+
+The app already passes those requests to the signer (`src/lib/breadRequests.ts`, wired in `createSigner`), together with the Guardian endpoint Bread shows, and lets Bread show the session grant itself instead of the app's own confirmation. When Bread lacks the requests, the app tells the user that this Bread version cannot sign for a multisig, and to update Bread or use Ledger.
+
 ## Key files
 
 - `src/contexts/MultisigContext.tsx` — account, Guardian, proposal, signing, execution, and funding state
