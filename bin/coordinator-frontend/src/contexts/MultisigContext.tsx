@@ -92,6 +92,7 @@ import type { SignerInfo } from "@/types/psm";
 import type { WalletSource } from "@/wallets/types";
 import { canExecute, createOperationLock, getProposalActionState, liveProposals, openProposals, proposalsToVerify } from "@/lib/proposalActions";
 import { extractProposalOutputNoteIds } from "@/lib/admin/txSummaryNotes";
+import { withProposalSignLock } from "@/lib/batchSign";
 import { useParaSession } from "@/hooks/useParaSession";
 import { useLedgerSession, type LedgerSession } from "@/hooks/useLedgerSession";
 import { deployedGuardianUrlProblem, normalizeGuardianUrl, switchGuardianProblem } from "@/lib/guardianUrl";
@@ -285,11 +286,11 @@ export interface MultisigContextValue {
     signatureScheme?: SignatureScheme,
     /** Node-registration invitation code from the create page (pre-filled per network, required on mainnet); sent on every network. */
     options?: { invitationCode?: string },
-  ) => Promise<void>;
+  ) => Promise<boolean>;
   handleLoad: (
     accountId: string,
     signatureScheme?: SignatureScheme,
-  ) => Promise<void>;
+  ) => Promise<boolean>;
   handleSync: () => Promise<void>;
   retryGuardianRegistration: () => Promise<void>;
   retryAccountFunding: () => Promise<void>;
@@ -441,6 +442,9 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
   const invitationCodes = useRef(new Map<string, string>());
   // Bumped on every account clear/switch so stale async continuations stop mutating state.
   const accountSessionRun = useRef(0);
+  // Shared counter so starting a create invalidates a waiting load and vice versa.
+  const accountStartRun = useRef(0);
+  const guardianConnectRun = useRef(0);
   const createRun = useRef(0);
   const loadRun = useRef(0);
   const refreshOnChainHistoryRef = useRef<() => void>(() => {});
@@ -596,13 +600,18 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
 
   // Pull Guardian state (unless the caller already has it), proposals and notes
   // for a multisig, and publish them with the account's config.
-  const refreshAccount = useCallback(async (ms: Multisig, knownSync?: SyncStateResult): Promise<{ proposals: Proposal[]; nonce: bigint } | null> => {
+  const refreshAccount = useCallback(async (
+    ms: Multisig,
+    knownSync?: SyncStateResult,
+    opts?: { isCurrent?: () => boolean },
+  ): Promise<{ proposals: Proposal[]; nonce: bigint } | null> => {
     const sync = knownSync ?? await ms.syncState();
     const [synced, notes] = await Promise.all([ms.syncProposals(), ms.getConsumableNotes()]);
     let nextGuardianState: AccountState | undefined;
     if (sync.source === "guardian") nextGuardianState = sync.state;
     else if (!guardianStateRef.current) nextGuardianState = await ms.fetchState();
-    if (multisigRef.current !== ms) return null;
+    const isCurrent = opts?.isCurrent ?? (() => multisigRef.current === ms);
+    if (!isCurrent()) return null;
     if (nextGuardianState !== undefined) commitGuardianState(nextGuardianState);
     const nonce = ms.account.nonce().asInt();
     setDetectedConfig(AccountInspector.fromAccount(ms.account));
@@ -668,7 +677,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
     if (source === walletSource) return;
     if (source === "local" && !localKeysAvailable) return;
     if (source === "para" && !PARA_ENABLED) return;
-    if (accountOperationBusy) {
+    if (accountOperationBusy || creatingRef.current || loadingAccountRef.current || opLock.current.holder !== null) {
       toast.error("Finish or cancel the current account operation before switching wallets.");
       return;
     }
@@ -948,11 +957,15 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       if (blocked) return fail(blocked, !multisigClient);
       url = normalizeGuardianUrl(url) ?? url;
       const activeMs = multisigRef.current;
-      const shouldLock = activeMs !== null;
       const lockId = "connect-guardian";
-      if (shouldLock && (creatingRef.current || loadingAccountRef.current || !opLock.current.tryAcquire(lockId))) {
+      // Always lock even when activeMs === null; exempt only startClient()'s internal call
+      // (the sole caller passing clientParam) from creatingRef/loadingAccountRef while Create/Load await waitForClient().
+      const blockedByStart = clientParam === undefined && (creatingRef.current || loadingAccountRef.current);
+      if (blockedByStart || !opLock.current.tryAcquire(lockId)) {
         return { ok: false, error: "Another account operation is still running; try connecting again once it finishes." };
       }
+      const connectRun = ++guardianConnectRun.current;
+      const staleConnect = () => guardianConnectRun.current !== connectRun || multisigRef.current !== activeMs;
       setGuardianStatus("connecting");
       setError(null);
       try {
@@ -961,8 +974,10 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
           // No MidenClient yet — fetch pubkey directly from Guardian HTTP API
           const { GuardianHttpClient } =
             await import("@openzeppelin/guardian-client");
+          if (staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
           const guardianHttp = new GuardianHttpClient(url);
           const pubkeyResp = await guardianHttp.getPubkey();
+          if (staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
           setGuardianCommitment(pubkeyResp.commitment ?? "");
           setGuardianPublicKey(pubkeyResp.pubkey);
           setGuardianStatus("connected");
@@ -975,6 +990,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
           guardianCommitment: commitment,
           guardianPubkey: pubkey,
         } = await initMultisigClient(mc, url);
+        if (staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
         setGuardianCommitment(commitment);
         setGuardianPublicKey(pubkey);
         setMultisigClient(msClient);
@@ -994,16 +1010,18 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
             );
             // A session on this Guardian before reloading the account on it.
             await openGuardianSession(msClient.guardianClient, clientSigner, url);
+            if (staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
             const reloadedMs = await loadMultisigAccount(
               msClient,
               activeMs.accountId,
               clientSigner,
             );
             if (walletSource === "ledger" && clientSigner !== latestLedgerSigner.current) throw new Error("Ledger session changed; load the account again.");
+            if (staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
+            // Refresh before committing so a 404/nonce-too-low fallback still sees multisigRef.current === activeMs.
+            const refreshed = await refreshAccount(reloadedMs, undefined, { isCurrent: () => multisigRef.current === activeMs });
+            if (!refreshed || staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
             commitMultisig(reloadedMs);
-
-            await refreshAccount(reloadedMs);
-            if (multisigRef.current !== reloadedMs) return { ok: true };
             toast.success("Account loaded from Guardian");
           } catch (loadErr) {
             const isNotFound =
@@ -1019,12 +1037,12 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
                 // keep the old Guardian's pending note data, repoint, and
                 // register the account there, as a switch execute would have.
                 await activeMs.preservePreSwitchProposalNotes();
-                if (multisigRef.current !== activeMs) return { ok: true };
+                if (staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
                 activeMs.setGuardianClient(msClient.guardianClient);
                 await activeMs.registerOnGuardian();
-                if (multisigRef.current !== activeMs) return { ok: true };
+                if (staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
                 await refreshAccount(activeMs);
-                if (multisigRef.current !== activeMs) return { ok: true };
+                if (staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
                 toast.success("Account registered on new Guardian");
               } catch (registerErr) {
                 return fail(`Failed to register account on new Guardian: ${formatError(registerErr)}`);
@@ -1033,11 +1051,14 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
               return fail(`Failed to load account from Guardian: ${formatError(loadErr)}`);
             }
           } finally {
-            setRegisteringOnGuardian(false);
+            if (guardianConnectRun.current === connectRun) setRegisteringOnGuardian(false);
           }
         }
         return { ok: true };
       } catch (err) {
+        if (guardianConnectRun.current !== connectRun || multisigRef.current !== activeMs) {
+          return { ok: false, error: "Account changed while connecting to Guardian." };
+        }
         const msg = formatError(err);
         // Switching failed before anything was replaced: keep the working Guardian.
         if (multisigClient && url !== guardianUrl) {
@@ -1049,7 +1070,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         setGuardianPublicKey(undefined);
         return fail(`Failed to connect to Guardian: ${msg}`);
       } finally {
-        if (shouldLock) opLock.current.release(lockId);
+        opLock.current.release(lockId);
       }
     },
     [midenClient, multisig, multisigClient, guardianUrl, signer, guardianState, buildExternalParams, walletSource, activeScheme, refreshAccount, openGuardianSession],
@@ -1280,6 +1301,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         throw new Error(msg);
       }
       // Wait for start-up rather than failing a click that came in during it.
+      const myStartRun = ++accountStartRun.current;
       const myCreateRun = ++createRun.current;
       commitCreating(true);
       let ready;
@@ -1291,6 +1313,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         setError(msg);
         throw startupErr;
       }
+      if (accountStartRun.current !== myStartRun) return false;
       const { multisigClient, guardianCommitment, midenClient } = ready;
 
       clearLoadedAccount();
@@ -1300,7 +1323,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         // mistyped one is corrected before an account exists that cannot register.
         if (invitationCodeRequired(MIDEN_NETWORK)) {
           await assertInvitationCodeValid(midenClient.accounts, options?.invitationCode?.trim() ?? "");
-          if (accountSessionRun.current !== run) return;
+          if (accountSessionRun.current !== run) return false;
         }
         setSigner((prev) =>
           prev ? { ...prev, activeScheme: signatureScheme } : prev,
@@ -1310,7 +1333,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         if (signatureScheme === "ecdsa") {
           const pubkeyResp =
             await multisigClient.guardianClient.getPubkey("ecdsa");
-          if (accountSessionRun.current !== run) return;
+          if (accountSessionRun.current !== run) return false;
           if (!ackPublicKey) {
             ackPublicKey = pubkeyResp.pubkey;
             setGuardianPublicKey(pubkeyResp.pubkey);
@@ -1342,7 +1365,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
           procedureThresholds,
           signatureScheme,
         );
-        if (accountSessionRun.current !== run) return;
+        if (accountSessionRun.current !== run) return false;
         if (walletSource === "ledger" && clientSigner !== latestLedgerSigner.current) throw new Error("Ledger session changed; load the account again.");
         commitMultisig(ms);
         if (options?.invitationCode?.trim()) invitationCodes.current.set(ms.accountId, options.invitationCode.trim());
@@ -1361,14 +1384,14 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
           setGuardianRegistrationRequired(true);
           await ms.registerOnGuardian();
           registeredOnGuardian = true;
-          if (multisigRef.current !== ms) return;
+          if (multisigRef.current !== ms) return false;
           setGuardianRegistrationRequired(false);
           // Guardian grants sessions only to a cosigner: the first chance is now.
           await openGuardianSession(multisigGuardian(ms), clientSigner, guardianUrl);
-          if (multisigRef.current !== ms) return;
+          if (multisigRef.current !== ms) return false;
           if (midenClient && ms.accountId) {
             await watchAccountNotes(midenClient, ms.accountId);
-            if (multisigRef.current !== ms) return;
+            if (multisigRef.current !== ms) return false;
             // Node registration and the funding wait run in the background: a
             // slow node must not hold up creation (the account already exists
             // and is on Guardian). Failures show in the funding banner.
@@ -1379,11 +1402,12 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
             } catch {
               /* non-fatal */
             }
-            if (multisigRef.current !== ms) return;
+            if (multisigRef.current !== ms) return false;
             await fetchPrivateNotes(midenClient);
-            if (multisigRef.current !== ms) return;
+            if (multisigRef.current !== ms) return false;
           }
-          await refreshAccount(ms);
+          const refreshed = await refreshAccount(ms);
+          if (!refreshed || multisigRef.current !== ms) return false;
         } catch (guardianErr) {
           if (multisigRef.current === ms) {
             setError(
@@ -1393,6 +1417,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         } finally {
           if (createRun.current === myCreateRun) setRegisteringOnGuardian(false);
         }
+        return multisigRef.current === ms;
       } catch (err) {
         if (accountSessionRun.current === run) {
           setError(operationErrorMessage(err, (e) =>
@@ -1426,6 +1451,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         throw new Error(msg);
       }
       // Wait for start-up rather than failing a click that came in during it.
+      const myStartRun = ++accountStartRun.current;
       const myLoadRun = ++loadRun.current;
       commitLoadingAccount(true);
       let ready;
@@ -1437,6 +1463,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         setError(msg);
         throw startupErr;
       }
+      if (accountStartRun.current !== myStartRun) return false;
       const { multisigClient, midenClient } = ready;
 
       let normalizedId = accountId;
@@ -1462,7 +1489,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         // so the load's own Guardian requests need no wallet: on Ledger they
         // would otherwise queue behind the grant on the device.
         await openGuardianSession(multisigClient.guardianClient, clientSigner, guardianUrl);
-        if (accountSessionRun.current !== run) return;
+        if (accountSessionRun.current !== run) return false;
 
         let pendingRegistration = false;
         const ms = await loadMultisigAccount(
@@ -1476,7 +1503,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
           if (accountSessionRun.current === run) setGuardianRegistrationRequired(true);
           return pending;
         });
-        if (accountSessionRun.current !== run) return;
+        if (accountSessionRun.current !== run) return false;
         if (walletSource === "ledger" && clientSigner !== latestLedgerSigner.current) throw new Error("Ledger session changed; load the account again.");
         commitMultisig(ms);
 
@@ -1490,24 +1517,25 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
 
         if (pendingRegistration) {
           setError("This account is saved locally but is not registered on Guardian. Retry Guardian registration.");
-          return;
+          return true;
         }
 
         if (midenClient && ms.accountId) {
           await watchAccountNotes(midenClient, ms.accountId);
-          if (multisigRef.current !== ms) return;
+          if (multisigRef.current !== ms) return false;
           try {
             await midenClient.sync();
             if (multisigRef.current === ms) setChainSyncs((n) => n + 1);
           } catch {
             /* non-fatal */
           }
-          if (multisigRef.current !== ms) return;
+          if (multisigRef.current !== ms) return false;
           await fetchPrivateNotes(midenClient);
-          if (multisigRef.current !== ms) return;
+          if (multisigRef.current !== ms) return false;
         }
 
-        await refreshAccount(ms);
+        const refreshed = await refreshAccount(ms);
+        return Boolean(refreshed && multisigRef.current === ms);
       } catch (err) {
         if (accountSessionRun.current === run) {
           const message = err instanceof Error ? err.message : "Unknown";
@@ -1784,6 +1812,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       setPendingCandidateWarning(null);
       try {
         await ensurePrivateNotesClearRef.current(ms);
+        if (multisigRef.current !== ms) throw new UserFacingError("Account changed while creating proposal.");
         // Bring the client to the chain tip first. Building a proposal executes
         // the transaction, which loads foreign accounts (the fee faucet) at the
         // store's sync height, and the node prunes that state after about 50
@@ -1797,6 +1826,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
             await new Promise((resolve) => setTimeout(resolve, 500));
             await liveClient.syncChain();
           });
+          if (multisigRef.current !== ms) throw new UserFacingError("Account changed while creating proposal.");
         }
         // And to Guardian's account state: 0.18.1 labels a proposal with the
         // local account's nonce + 1, so a tab that missed another cosigner's
@@ -2049,52 +2079,59 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
   const handleSignProposal = useCallback(
     async (proposalId: string) => {
       const ms = multisigRef.current;
-      if (!ms) return;
+      if (!ms) throw new UserFacingError("No account is loaded; proposal was not signed.");
       const lockId = `sign:${proposalId}`;
+      const current = () => multisigRef.current === ms;
       // Synchronous: two clicks in one tick both see the state from before either started, and
       // sequential batch signing advances in a microtask before React re-renders `accountOperationBusy`.
-      if (creatingRef.current || loadingAccountRef.current || !opLock.current.tryAcquire(lockId)) {
-        throw new UserFacingError("Another account operation is still running; sign again once it finishes.");
-      }
-      const current = () => multisigRef.current === ms;
-
-      setSigningProposal(proposalId);
-      setError(null);
-      try {
-        // Checked on the cached proposal first: the lock check and the sync
-        // below are signed Guardian requests (device approvals on Ledger).
-        const cached = ms.listProposals().find((proposal) => proposal.id === proposalId);
-        const blockedSwitch = cached && switchGuardianProblem(cached);
-        if (blockedSwitch) throw new UserFacingError(blockedSwitch);
-        await ensurePrivateNotesClearRef.current(ms);
-        if (!current()) return;
-        const synced = await ms.syncProposals();
-        if (current()) setProposals({ accountId: ms.accountId, list: synced });
-        else return;
-        const fresh = synced.find((proposal) => proposal.id === proposalId);
-        if (!fresh) throw new Error("Proposal no longer exists on Guardian.");
-        const unreachable = switchGuardianProblem(fresh);
-        if (unreachable) throw new UserFacingError(unreachable);
-        const action = getProposalActionState(fresh, detectedConfig, activeCommitment, 0, accountNonceRef.current);
-        if (action.action !== "sign") {
-          throw new Error(action.statusLabel);
-        }
-        await assertLabelVerified(ms, fresh);
-        if (!current()) return;
-        await ms.signProposal(proposalId);
-        if (current()) setProposals({ accountId: ms.accountId, list: ms.listProposals() });
-      } catch (err) {
-        const message = operationErrorMessage(err, (e) =>
-          walletSource !== "local"
-            ? classifyWalletError(e)
-            : `Failed to sign: ${e instanceof Error ? e.message : "Unknown"}`);
-        // A failure on an account no longer loaded is not this account's error.
-        if (current()) setError(message);
-        throw err;
-      } finally {
-        opLock.current.release(lockId);
-        setSigningProposal((now) => (now === proposalId ? null : now));
-      }
+      await withProposalSignLock(
+        opLock.current,
+        lockId,
+        {
+          isBlocked: () => creatingRef.current || loadingAccountRef.current,
+          isCurrent: current,
+          busyError: () => new UserFacingError("Another account operation is still running; sign again once it finishes."),
+          changedError: () => new UserFacingError("Account changed while signing; proposal was not signed."),
+        },
+        async () => {
+          setSigningProposal(proposalId);
+          setError(null);
+          try {
+            // Checked on the cached proposal first: the lock check and the sync
+            // below are signed Guardian requests (device approvals on Ledger).
+            const cached = ms.listProposals().find((proposal) => proposal.id === proposalId);
+            const blockedSwitch = cached && switchGuardianProblem(cached);
+            if (blockedSwitch) throw new UserFacingError(blockedSwitch);
+            await ensurePrivateNotesClearRef.current(ms);
+            if (multisigRef.current !== ms) throw new UserFacingError("Account changed while signing; proposal was not signed.");
+            const synced = await ms.syncProposals();
+            if (current()) setProposals({ accountId: ms.accountId, list: synced });
+            else throw new UserFacingError("Account changed while signing; proposal was not signed.");
+            const fresh = synced.find((proposal) => proposal.id === proposalId);
+            if (!fresh) throw new Error("Proposal no longer exists on Guardian.");
+            const unreachable = switchGuardianProblem(fresh);
+            if (unreachable) throw new UserFacingError(unreachable);
+            const action = getProposalActionState(fresh, detectedConfig, activeCommitment, 0, accountNonceRef.current);
+            if (action.action !== "sign") {
+              throw new Error(action.statusLabel);
+            }
+            await assertLabelVerified(ms, fresh);
+            if (multisigRef.current !== ms) throw new UserFacingError("Account changed while signing; proposal was not signed.");
+            await ms.signProposal(proposalId);
+            if (current()) setProposals({ accountId: ms.accountId, list: ms.listProposals() });
+          } catch (err) {
+            const message = operationErrorMessage(err, (e) =>
+              walletSource !== "local"
+                ? classifyWalletError(e)
+                : `Failed to sign: ${e instanceof Error ? e.message : "Unknown"}`);
+            // A failure on an account no longer loaded is not this account's error.
+            if (current()) setError(message);
+            throw err;
+          } finally {
+            setSigningProposal((now) => (now === proposalId ? null : now));
+          }
+        },
+      );
     },
     [activeCommitment, detectedConfig, walletSource, assertLabelVerified],
   );
@@ -2573,15 +2610,18 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       let executing: { id: string; nonce: number } | undefined;
       try {
         await ensurePrivateNotesClearRef.current(ms);
+        if (multisigRef.current !== ms) return;
         // This tab's copy of the account must match Guardian's: 0.18.1 refuses
         // to execute a proposal made for another state than the one held here.
         await retryIfSessionDied(() => ms.syncState());
+        if (multisigRef.current !== ms) return;
         // Align local proposal cache with Guardian before executing. After any
         // previous execute, Guardian's proposal state can diverge from the local
         // cache — re-syncing here ensures getDeltaProposal inside executeProposal
         // finds a current, signed proposal instead of returning 404.
         const synced = await ms.syncProposals();
-        if (multisigRef.current === ms) setProposals({ accountId: ms.accountId, list: synced });
+        if (multisigRef.current !== ms) return;
+        setProposals({ accountId: ms.accountId, list: synced });
         const fresh = synced.find((p) => p.id === proposalId);
         if (!fresh) {
           throw new Error(
@@ -2648,8 +2688,10 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         // longer pending (and never canonicalizes custom proposals at all), so
         // without this the execution would vanish from the Transaction tab.
         const recordedExecuted = recordExecuted(ms.accountId, proposalId);
-        if (multisigRef.current === ms) setProposalHistory(historyEntries(recordedExecuted));
-        toast.success("Proposal executed successfully");
+        if (multisigRef.current === ms) {
+          setProposalHistory(historyEntries(recordedExecuted));
+          toast.success("Proposal executed successfully");
+        }
         // The user may have switched or reloaded the account meanwhile: never
         // show this account's results on another one. A reloaded account
         // still gets its new note delivered and history refreshed.
@@ -2708,7 +2750,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         }
         if (isPendingCandidateError(err)) {
           // Another execution already holds the account's Guardian lock.
-          await inspectAccountLock(ms);
+          if (multisigRef.current === ms) await inspectAccountLock(ms);
         } else {
           if (multisigRef.current === ms) setError(message);
           toast.error(message);
@@ -2716,7 +2758,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
           // ours and can never land: release it right away instead of leaving the
           // account locked until Guardian gives up on it.
           if (executing && executionWasPushed(ms.accountId)) {
-            setExecutingProposal(null);
+            setExecutingProposal((current) => (current === proposalId ? null : current));
             await releaseLock(ms, { proposalId: executing.id, nonce: executing.nonce });
           }
         }

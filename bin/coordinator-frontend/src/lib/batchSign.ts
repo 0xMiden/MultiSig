@@ -37,3 +37,29 @@ export async function signEach(
 export function batchSignDisabled(state: { batchSigning: boolean; accountOperationBusy: boolean }): boolean {
   return state.batchSigning || state.accountOperationBusy;
 }
+
+/**
+ * Acquires the synchronous operation lock for one proposal sign, rejects if another operation
+ * holds the lock or the loaded account changed before starting, and always releases the lock.
+ */
+export async function withProposalSignLock<T>(
+  lock: { tryAcquire(id: string): boolean; release(id: string): void },
+  lockId: string,
+  opts: {
+    isBlocked: () => boolean;
+    isCurrent: () => boolean;
+    busyError: () => Error;
+    changedError: () => Error;
+  },
+  run: () => Promise<T>,
+): Promise<T> {
+  if (opts.isBlocked() || !lock.tryAcquire(lockId)) {
+    throw opts.busyError();
+  }
+  try {
+    if (!opts.isCurrent()) throw opts.changedError();
+    return await run();
+  } finally {
+    lock.release(lockId);
+  }
+}

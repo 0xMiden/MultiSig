@@ -213,7 +213,8 @@ const CreateNewAccount = () => {
       const threshold = parseInt(formData.signatureThreshold, 10);
 
       const procedureThresholds = isAdminMode ? adminProcedureThresholds(threshold) : undefined;
-      await handleCreate(otherCommitments, threshold, procedureThresholds, activeScheme, { invitationCode });
+      const created = await handleCreate(otherCommitments, threshold, procedureThresholds, activeScheme, { invitationCode });
+      if (!created) return;
 
       toast.success("Multisig account created successfully!");
       router.push("/dashboard/home");

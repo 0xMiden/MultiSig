@@ -24,7 +24,8 @@ const LoadExistingWallet = () => {
 
         setLocalError(null);
         try {
-            await handleLoad(accountId.trim(), activeScheme);
+            const loaded = await handleLoad(accountId.trim(), activeScheme);
+            if (!loaded) return;
 
             // Store walletFormData with just walletName
             const walletFormData = {

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { batchSignDisabled, signEach } from '../../src/lib/batchSign';
+import { batchSignDisabled, signEach, withProposalSignLock } from '../../src/lib/batchSign';
 import { createOperationLock } from '../../src/lib/proposalActions';
 
 describe('signEach', () => {
@@ -37,17 +37,83 @@ describe('signEach', () => {
     expect(result).toEqual({ signed: ['a'], failed: [] });
   });
 
-  it('allows sequential signing through a synchronous opLock without waiting for a render', async () => {
+  it('runs sequential signing through withProposalSignLock and records mid-flight account changes as failures', async () => {
     const lock = createOperationLock();
-    const result = await signEach(['a', 'b'], async (id) => {
-      if (!lock.tryAcquire(`sign:${id}`)) throw new Error('busy');
-      try {
-        await Promise.resolve();
-      } finally {
-        lock.release(`sign:${id}`);
-      }
-    });
-    expect(result).toEqual({ signed: ['a', 'b'], failed: [] });
+    let current = true;
+    const ok = await signEach(['a', 'b'], (id) =>
+      withProposalSignLock(
+        lock,
+        `sign:${id}`,
+        {
+          isBlocked: () => false,
+          isCurrent: () => current,
+          busyError: () => new Error('busy'),
+          changedError: () => new Error('Account changed while signing'),
+        },
+        async () => {
+          await Promise.resolve();
+        },
+      ),
+    );
+    expect(ok).toEqual({ signed: ['a', 'b'], failed: [] });
+    expect(lock.holder).toBeNull();
+
+    // Blocked or already-held lock rejects and never steals the holder.
+    expect(lock.tryAcquire('sync')).toBe(true);
+    await expect(
+      withProposalSignLock(
+        lock,
+        'sign:c',
+        {
+          isBlocked: () => false,
+          isCurrent: () => true,
+          busyError: () => new Error('busy'),
+          changedError: () => new Error('changed'),
+        },
+        async () => 'nope',
+      ),
+    ).rejects.toThrow('busy');
+    expect(lock.holder).toBe('sync');
+    lock.release('sync');
+
+    // Account cleared/changed before the guarded sign runs fails instead of reporting signed.
+    current = false;
+    const switched = await signEach(['a'], (id) =>
+      withProposalSignLock(
+        lock,
+        `sign:${id}`,
+        {
+          isBlocked: () => false,
+          isCurrent: () => current,
+          busyError: () => new Error('busy'),
+          changedError: () => new Error('Account changed while signing'),
+        },
+        async () => 'should-not-run',
+      ),
+    );
+    expect(switched).toEqual({ signed: [], failed: [{ id: 'a', message: 'Account changed while signing' }] });
+    expect(lock.holder).toBeNull();
+  });
+});
+
+describe('MultisigContext and login page session guards', () => {
+  it('enforces opLock, refreshAccount-before-commit, boolean create/load, and post-await currency guards', () => {
+    const ctx = readFileSync(new URL('../../src/contexts/MultisigContext.tsx', import.meta.url), 'utf8');
+    const createPage = readFileSync(new URL('../../src/app/login/createNewAccount/page.tsx', import.meta.url), 'utf8');
+    const loadPage = readFileSync(new URL('../../src/app/login/loadExistingAccount/page.tsx', import.meta.url), 'utf8');
+
+    expect(ctx).not.toContain('const shouldLock = activeMs !== null;');
+    expect(ctx).toContain('const blockedByStart = clientParam === undefined && (creatingRef.current || loadingAccountRef.current);');
+    expect(ctx).toMatch(/refreshAccount\(reloadedMs, undefined, \{ isCurrent: \(\) => multisigRef\.current === activeMs \}\);[\s\S]*commitMultisig\(reloadedMs\);/);
+    expect(ctx).toContain('withProposalSignLock(');
+    expect(ctx).toMatch(/if \(accountStartRun\.current !== myStartRun\) return false;/);
+    expect(ctx).toContain('if (multisigRef.current !== ms) throw new UserFacingError("Account changed while signing; proposal was not signed.");');
+    expect(ctx).toMatch(/await retryIfSessionDied\(\(\) => ms\.syncState\(\)\);\s*if \(multisigRef\.current !== ms\) return;/);
+    expect(ctx).toMatch(/if \(accountOperationBusy \|\| creatingRef\.current \|\| loadingAccountRef\.current \|\| opLock\.current\.holder !== null\)/);
+    expect(createPage).toContain('const created = await handleCreate(');
+    expect(createPage).toContain('if (!created) return;');
+    expect(loadPage).toContain('const loaded = await handleLoad(');
+    expect(loadPage).toContain('if (!loaded) return;');
   });
 });
 
