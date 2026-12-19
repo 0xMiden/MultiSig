@@ -6,9 +6,11 @@ import {
   labelBindingDue,
   labelCheckScope,
   lookupLabelBinding,
+  mergeLabelBinding,
   normalizeProposalId,
   resolveBackgroundLabelResult,
   shownDescription,
+  verifiedProposalIds,
   verifyAdminLabel,
 } from '@/lib/admin/labelBinding';
 
@@ -163,25 +165,69 @@ describe('bindingsToKeepAfterSync', () => {
     expect(kept.mold).toEqual(bindings.mOld);
   });
 
-  it('lookupLabelBinding matches trimmed case/0x variants and prefers mismatch over duplicate conflicting keys', () => {
+  it('lookupLabelBinding, bindingsToKeepAfterSync, and verifiedProposalIds apply BINDING_PRECEDENCE regardless of key insertion order', () => {
     expect(normalizeProposalId(' 0XAbC ')).toBe('abc');
     const mixed = {
       '0xabc': { status: 'verified' as const },
       ' ABC ': { status: 'mismatch' as const, message: 'forged' },
     };
-    expect(lookupLabelBinding(mixed, '0xabc')).toEqual({ status: 'mismatch', message: 'forged' });
+    const mixedReversed = {
+      ' ABC ': { status: 'mismatch' as const, message: 'forged' },
+      '0xabc': { status: 'verified' as const },
+    };
+    for (const candidate of [mixed, mixedReversed]) {
+      expect(lookupLabelBinding(candidate, '0xabc')).toEqual({ status: 'mismatch', message: 'forged' });
+      expect(bindingsToKeepAfterSync(candidate)).toEqual({
+        abc: { status: 'mismatch', message: 'forged' },
+      });
+      expect([...verifiedProposalIds(candidate)]).toEqual([]);
+    }
     expect(lookupLabelBinding({ ' 0xAbC ': { status: 'unreadable' as const, message: 'bad' } }, 'abc'))
       .toEqual({ status: 'unreadable', message: 'bad' });
-    expect(bindingsToKeepAfterSync(mixed)).toEqual({
-      abc: { status: 'mismatch', message: 'forged' },
-    });
+    expect([...verifiedProposalIds({ ' 0xAbC ': { status: 'verified' as const }, '0xdef': { status: 'unreadable' as const, message: 'bad' }, DEF: { status: 'verified' as const } })])
+      .toEqual(['abc']);
   });
 
-  it('ProposalDetails and useActivity normalize labelBindings and verified-set keys', () => {
+  it('mergeLabelBinding protects newer/stricter verdicts in background and foreground modes', () => {
+    const verified = { status: 'verified' as const };
+    const checking = { status: 'checking' as const };
+    const unverifiable = { status: 'unverifiable' as const, message: 'rpc down' };
+    const unreadable = { status: 'unreadable' as const, message: 'bad label' };
+    const mismatch = { status: 'mismatch' as const, message: 'forged' };
+
+    expect(mergeLabelBinding(undefined, verified, 'background')).toEqual(verified);
+    expect(mergeLabelBinding(checking, unverifiable, 'background')).toEqual(unverifiable);
+    expect(mergeLabelBinding(verified, unverifiable, 'background')).toEqual(verified);
+    expect(mergeLabelBinding(verified, checking, 'background')).toEqual(verified);
+    expect(mergeLabelBinding(verified, mismatch, 'background')).toEqual(mismatch);
+    expect(mergeLabelBinding(unreadable, unverifiable, 'background')).toEqual(unreadable);
+    expect(mergeLabelBinding(unreadable, verified, 'background')).toEqual(unreadable);
+    expect(mergeLabelBinding(unreadable, mismatch, 'background')).toEqual(mismatch);
+    expect(mergeLabelBinding(mismatch, unreadable, 'background')).toEqual(mismatch);
+    expect(mergeLabelBinding(unverifiable, verified, 'background')).toEqual(verified);
+
+    expect(mergeLabelBinding(mismatch, unverifiable, 'foreground')).toEqual(mismatch);
+    expect(mergeLabelBinding(unreadable, unverifiable, 'foreground')).toEqual(unreadable);
+    expect(mergeLabelBinding(unverifiable, verified, 'foreground')).toEqual(verified);
+    expect(mergeLabelBinding(checking, mismatch, 'foreground')).toEqual(mismatch);
+  });
+
+  it('ProposalDetails, useActivity, and MultisigContext enforce verifiedProposalIds, labelCheckGen, opLock, and mergeLabelBinding', () => {
     const details = readFileSync(new URL('../../src/components/ProposalDetails.tsx', import.meta.url), 'utf8');
     const activity = readFileSync(new URL('../../src/hooks/useActivity.ts', import.meta.url), 'utf8');
+    const ctx = readFileSync(new URL('../../src/contexts/MultisigContext.tsx', import.meta.url), 'utf8');
     expect(details).toContain('lookupLabelBinding(labelBindings, proposal.id)');
-    expect(activity).toContain('normalizeProposalId(id)');
+    expect(activity).toContain('verifiedProposalIds(labelBindings)');
+    expect(ctx).toContain('() => verifiedProposalIds(labelBindings)');
+    expect(ctx).toMatch(/labelCheckGen\.current \+= 1;\s*updateLabelBindings\(bindingsToKeepAfterSync\(labelBindingsRef\.current\)\);/);
+    const assertFn = ctx.match(/const assertLabelVerified = useCallback\([\s\S]*?\[midenClient, updateLabelBindings\],\s*\);/)?.[0] ?? '';
+    expect(assertFn).toMatch(/const startGen = labelCheckGen\.current;/);
+    expect(assertFn).toMatch(/if \(startGen === labelCheckGen\.current && labelCheckScope\(multisigRef\.current\?\.accountId\) === startScope\)/);
+    expect(assertFn).toContain('mergeLabelBinding(prev, binding, "foreground")');
+    const bgEffect = ctx.match(/const labelCheckRunningGen = useRef[\s\S]*?\[multisig, midenClient, proposals, proposalsAccountId, dismissedProposalIds, accountNonce, accountOperationBusy, labelCheckDone, updateLabelBindings\]\);/)?.[0] ?? '';
+    expect(bgEffect).toContain('|| opLock.current.holder !== null');
+    expect(bgEffect).toMatch(/if \(action === "retry"\) \{\s*if \(labelBindingsRef\.current\[nextKey\]\?\.status !== "checking"\) return;/);
+    expect(bgEffect).toContain('mergeLabelBinding(prev, binding, "background")');
   });
 });
 

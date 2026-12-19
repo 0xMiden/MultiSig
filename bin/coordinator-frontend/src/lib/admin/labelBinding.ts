@@ -153,6 +153,53 @@ export function lookupLabelBinding<T extends { status: string }>(
 }
 
 /**
+ * Returns normalized proposal ids whose highest-precedence binding is `'verified'`.
+ * Conflicting stricter or transient keys exclude the id from verified sets.
+ */
+export function verifiedProposalIds(
+  bindings: Readonly<Record<string, LabelBindingState>>,
+): Set<string> {
+  const best = new Map<string, { status: string; rank: number }>();
+  for (const [key, value] of Object.entries(bindings)) {
+    const id = normalizeProposalId(key);
+    const rank = BINDING_PRECEDENCE[value.status] ?? -1;
+    const prev = best.get(id);
+    if (!prev || rank > prev.rank) best.set(id, { status: value.status, rank });
+  }
+  const verified = new Set<string>();
+  for (const [id, entry] of best) {
+    if (entry.status === 'verified') verified.add(id);
+  }
+  return verified;
+}
+
+/**
+ * Merges a completed label check into the existing state for a proposal id:
+ * - `'background'`: never overwrites a non-checking verdict with `'checking'`/`'unverifiable'`,
+ *   and never downgrades `'mismatch'`/`'unreadable'` to a weaker status;
+ * - `'foreground'`: allows a fresh decisive verdict, but never lets transient `'unverifiable'`
+ *   erase an existing `'mismatch'`/`'unreadable'` verdict.
+ */
+export function mergeLabelBinding(
+  prev: LabelBindingState | undefined,
+  next: LabelBindingState,
+  source: 'background' | 'foreground',
+): LabelBindingState {
+  if (!prev) return next;
+  const isStrict = (status: string) => status === 'mismatch' || status === 'unreadable';
+  if (source === 'background') {
+    if (prev.status === 'checking') return next;
+    if (next.status === 'checking' || next.status === 'unverifiable') return prev;
+    if (isStrict(prev.status)) {
+      return (BINDING_PRECEDENCE[next.status] ?? -1) > (BINDING_PRECEDENCE[prev.status] ?? -1) ? next : prev;
+    }
+    return next;
+  }
+  if (next.status === 'unverifiable' && isStrict(prev.status)) return prev;
+  return next;
+}
+
+/**
  * Keeps verified, unreadable, and proven mismatch label checks across a sync under normalized keys,
  * dropping only transient unverifiable/checking entries so neither a sync error nor a nonce shift
  * interrupting a re-check can hide a proven forged description as muted history.

@@ -33,8 +33,11 @@ import {
   bindingsToKeepAfterSync,
   labelBindingDue,
   labelCheckScope,
+  lookupLabelBinding,
+  mergeLabelBinding,
   normalizeProposalId,
   resolveBackgroundLabelResult,
+  verifiedProposalIds,
   verifyAdminLabel,
   type LabelBindingState,
 } from "@/lib/admin/labelBinding";
@@ -526,7 +529,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
   // Ids of custom proposals whose label was rebuilt into their transaction: only these get a title
   // from their label outside the checked lists.
   const verifiedLabels = useMemo(
-    () => new Set(Object.entries(labelBindings).filter(([, b]) => b.status === "verified").map(([id]) => normalizeProposalId(id))),
+    () => verifiedProposalIds(labelBindings),
     [labelBindings],
   );
   // The chain's fee faucet, for classifying fee notes in the history (wallet mode has no configured one).
@@ -1691,6 +1694,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       setGuardianRegistrationRequired(false);
       const refreshed = await refreshAccount(ms, state);
       if (refreshed && multisigRef.current === ms) {
+        labelCheckGen.current += 1;
         updateLabelBindings(bindingsToKeepAfterSync(labelBindingsRef.current));
         refreshOnChainHistoryRef.current();
       }
@@ -2048,9 +2052,12 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       if (proposal.metadata.proposalType !== "custom") return;
       if (!midenClient) throw new UserFacingError("The Miden client is not ready, so this proposal cannot be checked before signing.");
       const startScope = labelCheckScope(ms.accountId);
+      const startGen = labelCheckGen.current;
+      const key = normalizeProposalId(proposal.id);
       const binding = await verifyAdminLabel(proposal, ms.accountId, (recipe) => deriveAdminCommitment(midenClient, ms.accountId, recipe));
-      if (labelCheckScope(multisigRef.current?.accountId) === startScope) {
-        updateLabelBindings({ ...labelBindingsRef.current, [normalizeProposalId(proposal.id)]: binding });
+      if (startGen === labelCheckGen.current && labelCheckScope(multisigRef.current?.accountId) === startScope) {
+        const prev = lookupLabelBinding(labelBindingsRef.current, key);
+        updateLabelBindings({ ...labelBindingsRef.current, [key]: mergeLabelBinding(prev, binding, "foreground") });
       }
       if (binding.status !== "verified") throw new UserFacingError(binding.message);
     },
@@ -2075,6 +2082,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       !multisig
       || !midenClient
       || accountOperationBusy
+      || opLock.current.holder !== null
       || labelCheckRunningGen.current === labelCheckGen.current
       || accountNonce === null
       || !proposalsAccountId
@@ -2104,12 +2112,14 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         });
         if (action === "drop") return;
         if (action === "retry") {
+          if (labelBindingsRef.current[nextKey]?.status !== "checking") return;
           const rest = { ...labelBindingsRef.current };
           delete rest[nextKey];
           updateLabelBindings(rest);
           return;
         }
-        updateLabelBindings({ ...labelBindingsRef.current, [nextKey]: binding });
+        const prev = lookupLabelBinding(labelBindingsRef.current, nextKey);
+        updateLabelBindings({ ...labelBindingsRef.current, [nextKey]: mergeLabelBinding(prev, binding, "background") });
       })
       .finally(() => {
         if (labelCheckRunningGen.current === startGen) labelCheckRunningGen.current = null;
