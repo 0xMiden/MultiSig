@@ -502,4 +502,93 @@ describe('recordObserved and unchecked custom labels', () => {
     });
     expect(persisted['0xDEAD'].boundBlockNum).toBeUndefined();
   });
+
+  it('drops orphaned boundBlockNum when rawProposalType is missing/empty and malformed boundBlockNum in loadHistory', () => {
+    const goodLabel = encodeRecipeLabel({ ...customRecipe, boundBlockNum: 42 });
+    const base = {
+      proposalType: 'custom',
+      description: 'Pause',
+      requiredSignatures: 2,
+      signatureCount: 1,
+      status: 'pending',
+      createdAt: 1,
+      updatedAt: 2,
+    };
+    (globalThis as unknown as { window: { localStorage: MemoryStorage } }).window.localStorage.setItem(
+      `proposalHistory:${ACCT.toLowerCase()}`,
+      JSON.stringify({
+        missingRaw: { ...base, id: 'missingRaw', boundBlockNum: 42 },
+        emptyRaw: { ...base, id: 'emptyRaw', rawProposalType: '', boundBlockNum: 42 },
+        nonStringRaw: { ...base, id: 'nonStringRaw', rawProposalType: 123, boundBlockNum: 42 },
+        stringBound: { ...base, id: 'stringBound', rawProposalType: goodLabel, boundBlockNum: '42' },
+        negBound: { ...base, id: 'negBound', rawProposalType: goodLabel, boundBlockNum: -1 },
+        valid: { ...base, id: 'valid', rawProposalType: goodLabel, boundBlockNum: 42 },
+      }),
+    );
+    const loaded = loadHistory(ACCT);
+    expect(loaded.missingRaw.boundBlockNum).toBeUndefined();
+    expect(loaded.emptyRaw.boundBlockNum).toBeUndefined();
+    expect(loaded.emptyRaw.rawProposalType).toBeUndefined();
+    expect(loaded.nonStringRaw.boundBlockNum).toBeUndefined();
+    expect(loaded.nonStringRaw.rawProposalType).toBeUndefined();
+    expect(loaded.stringBound.boundBlockNum).toBeUndefined();
+    expect(loaded.negBound.boundBlockNum).toBeUndefined();
+    expect(loaded.valid.boundBlockNum).toBe(42);
+  });
+
+  it('preserves terminal entry metadata in recordObserved while still backfilling nonce and txOutputNoteIds', () => {
+    const origLabel = encodeRecipeLabel({ ...customRecipe, boundBlockNum: 10 });
+    const newLabel = encodeRecipeLabel({ ...customRecipe, boundBlockNum: 99 });
+    for (const status of ['executed', 'discarded'] as const) {
+      (globalThis as unknown as { window: { localStorage: MemoryStorage } }).window.localStorage.setItem(
+        `proposalHistory:${ACCT.toLowerCase()}`,
+        JSON.stringify({
+          term: {
+            id: 'term',
+            proposalType: 'custom',
+            rawProposalType: origLabel,
+            boundBlockNum: 10,
+            description: 'Original Pause',
+            requiredSignatures: 2,
+            signatureCount: 2,
+            status,
+            createdAt: 1,
+            updatedAt: 2,
+          },
+        }),
+      );
+      const afterNonCustom = recordObserved(
+        ACCT,
+        [{ ...proposal({ id: 'term', metadata: { proposalType: 'p2id', requiredSignatures: 3 } }), nonce: 7 } as unknown as Proposal],
+        5000,
+        new Set(),
+        () => ['0xnote-backfill'],
+      );
+      expect(afterNonCustom.term).toMatchObject({
+        proposalType: 'custom',
+        rawProposalType: origLabel,
+        boundBlockNum: 10,
+        description: 'Original Pause',
+        requiredSignatures: 2,
+        signatureCount: 2,
+        status,
+        nonce: 7,
+        txOutputNoteIds: ['0xnote-backfill'],
+      });
+      const afterVerified = recordObserved(
+        ACCT,
+        [{ ...customProposal('term'), metadata: { proposalType: 'custom', rawProposalType: newLabel, requiredSignatures: 4 } } as unknown as Proposal],
+        6000,
+        new Set(['term']),
+      );
+      expect(afterVerified.term).toMatchObject({
+        proposalType: 'custom',
+        rawProposalType: origLabel,
+        boundBlockNum: 10,
+        description: 'Original Pause',
+        requiredSignatures: 2,
+        status,
+      });
+    }
+  });
 });

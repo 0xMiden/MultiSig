@@ -123,8 +123,11 @@ export function loadHistory(accountId: string | null | undefined): HistoryMap {
     for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
       if (!v || typeof v !== 'object') continue;
       const entry = { ...(v as Record<string, unknown>) };
-      if ('rawProposalType' in entry && typeof entry.rawProposalType !== 'string') {
+      if (typeof entry.rawProposalType !== 'string' || !entry.rawProposalType) {
         delete entry.rawProposalType;
+        delete entry.boundBlockNum;
+      } else if ('boundBlockNum' in entry && (!Number.isSafeInteger(entry.boundBlockNum) || (entry.boundBlockNum as number) < 0)) {
+        delete entry.boundBlockNum;
       }
       out[k] = entry as unknown as ProposalHistoryEntry;
     }
@@ -256,6 +259,17 @@ export function recordObserved(
       continue;
     }
     const nextNonce = existing.nonce ?? nonce;
+    const nextTxOutputNoteIds = existing.txOutputNoteIds ?? extractTxOutputNoteIds?.(p);
+    // Keep a recorded terminal entry immutable; only backfill missing nonce/output-note ids.
+    if (existing.status !== 'pending') {
+      map[targetKey] = {
+        ...existing,
+        updatedAt: now,
+        ...(nextNonce !== undefined ? { nonce: nextNonce } : {}),
+        ...(nextTxOutputNoteIds !== undefined ? { txOutputNoteIds: nextTxOutputNoteIds } : {}),
+      };
+      continue;
+    }
     const { boundBlockNum: _oldExistingBound, rawProposalType: _oldExistingRaw, ...existingBase } = existing;
     void _oldExistingBound;
     void _oldExistingRaw;
@@ -275,17 +289,14 @@ export function recordObserved(
       nextRawProposalType = rawProposalType;
       nextBoundBlockNum = boundBlockNum;
     }
-    const nextTxOutputNoteIds = existing.txOutputNoteIds ?? extractTxOutputNoteIds?.(p);
-    // Keep a recorded terminal status; only refresh live fields while pending.
-    const nextStatus: HistoryStatus =
-      existing.status === 'pending' && p.status === 'finalized' ? 'executed' : existing.status;
+    const nextStatus: HistoryStatus = p.status === 'finalized' ? 'executed' : existing.status;
     map[targetKey] = {
       ...existingBase,
       proposalType: p.metadata.proposalType,
       // Keep label-derived (description, rawProposalType, boundBlockNum) as one atomic triple.
       description: nextDescription,
       requiredSignatures,
-      signatureCount: existing.status === 'pending' ? signatureCount : existing.signatureCount,
+      signatureCount,
       status: nextStatus,
       updatedAt: now,
       ...(nextRawProposalType !== undefined ? { rawProposalType: nextRawProposalType } : {}),
