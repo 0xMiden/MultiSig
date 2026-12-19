@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { batchSignDisabled, signEach } from '../../src/lib/batchSign';
+import { createOperationLock } from '../../src/lib/proposalActions';
 
 describe('signEach', () => {
   it('keeps each failure and its reason when later items succeed', async () => {
@@ -18,6 +19,34 @@ describe('signEach', () => {
     const order: string[] = [];
     await signEach(['x', 'y'], async (id) => { order.push(`start ${id}`); await Promise.resolve(); order.push(`end ${id}`); });
     expect(order).toEqual(['start x', 'end x', 'start y', 'end y']);
+  });
+
+  it('stops before signing subsequent items when shouldContinue returns false', async () => {
+    const seen: string[] = [];
+    let keepGoing = true;
+    const result = await signEach(
+      ['a', 'b', 'c'],
+      async (id) => {
+        seen.push(id);
+        if (id === 'a') keepGoing = false;
+      },
+      { shouldContinue: () => keepGoing },
+    );
+    expect(seen).toEqual(['a']);
+    expect(result).toEqual({ signed: ['a'], failed: [] });
+  });
+
+  it('allows sequential signing through a synchronous opLock without waiting for a render', async () => {
+    const lock = createOperationLock();
+    const result = await signEach(['a', 'b'], async (id) => {
+      if (!lock.tryAcquire(`sign:${id}`)) throw new Error('busy');
+      try {
+        await Promise.resolve();
+      } finally {
+        lock.release(`sign:${id}`);
+      }
+    });
+    expect(result).toEqual({ signed: ['a', 'b'], failed: [] });
   });
 });
 

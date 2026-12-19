@@ -1,6 +1,6 @@
 "use client";
 import { ProposalDetails } from "@/components/ProposalDetails";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { useMultisig } from "@/contexts/MultisigContext";
 import { toast } from "sonner";
@@ -20,6 +20,7 @@ const LABEL: Record<string, string> = {
 
 const ApproveModal = ({ open, onClose }: ApproveModalProps) => {
   const {
+    multisig,
     proposals,
     detectedConfig,
     activeCommitment,
@@ -34,6 +35,37 @@ const ApproveModal = ({ open, onClose }: ApproveModalProps) => {
   // Why each proposal of the last batch failed, shown on its row.
   const [failures, setFailures] = useState<Record<string, string>>({});
   const [batchSigning, setBatchSigning] = useState(false);
+
+  const accountId = multisig?.accountId ?? null;
+  const handleSignProposalRef = useRef(handleSignProposal);
+  handleSignProposalRef.current = handleSignProposal;
+  const openRef = useRef(open);
+  openRef.current = open;
+  const accountIdRef = useRef(accountId);
+  accountIdRef.current = accountId;
+  const mountedRef = useRef(true);
+  const batchRunRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      batchRunRef.current += 1;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!open) batchRunRef.current += 1;
+  }, [open]);
+
+  useEffect(() => {
+    batchRunRef.current += 1;
+    setSelectedIds([]);
+    setFailures({});
+    setBatchSigning(false);
+  }, [accountId]);
+
+  const busy = batchSignDisabled({ batchSigning, accountOperationBusy });
 
   // Discarded in this browser: not offered for signing.
   const pendingProposals = useMemo(
@@ -61,9 +93,25 @@ const ApproveModal = ({ open, onClose }: ApproveModalProps) => {
   };
 
   const handleSignSelected = async () => {
+    if (busy) return;
+    const run = ++batchRunRef.current;
+    const startAccountId = accountIdRef.current;
+    const shouldContinue = () =>
+      mountedRef.current
+      && batchRunRef.current === run
+      && openRef.current
+      && accountIdRef.current === startAccountId;
     setBatchSigning(true);
     setFailures({});
-    const { signed, failed } = await signEach(selectedIds, handleSignProposal);
+    const { signed, failed } = await signEach(
+      selectedIds,
+      (id) => handleSignProposalRef.current(id),
+      { shouldContinue },
+    );
+    if (!shouldContinue()) {
+      if (mountedRef.current && batchRunRef.current === run) setBatchSigning(false);
+      return;
+    }
     setBatchSigning(false);
     // Failed proposals stay selected, with their reasons, so they can be retried.
     setSelectedIds(failed.map((failure) => failure.id));
@@ -148,11 +196,11 @@ const ApproveModal = ({ open, onClose }: ApproveModalProps) => {
                       <button
                         type="button"
                         onClick={() => handleToggle(proposal.id)}
-                        disabled={!selectable}
+                        disabled={!selectable || busy}
                         aria-label={`${isSelected ? "Deselect" : "Select"} ${proposalLabel(proposal.metadata?.proposalType)} proposal`}
                         className={`w-4 h-4 rounded-[4px] border-[1.5px] flex items-center justify-center shrink-0 transition-colors ${
                           isSelected ? "border-[#FF5500] bg-[#FF5500]" : "border-[rgba(0,0,0,0.2)]"
-                        } ${!selectable ? "opacity-30 cursor-not-allowed" : ""
+                        } ${!selectable || busy ? "opacity-30 cursor-not-allowed" : ""
                         }`}
                       >
                         {isSelected && (
@@ -212,8 +260,8 @@ const ApproveModal = ({ open, onClose }: ApproveModalProps) => {
               <div className="flex items-center justify-between px-5 py-4 border-t border-[rgba(0,0,0,0.06)] shrink-0">
                 <button
                   onClick={handleSelectAll}
-                  disabled={signableProposals.length === 0}
-                  className="h-9 px-4 rounded-[8px] border border-[rgba(0,0,0,0.08)] text-[12px] font-[500] text-[rgba(0,0,0,0.6)] hover:bg-gray-50 transition-colors"
+                  disabled={signableProposals.length === 0 || busy}
+                  className="h-9 px-4 rounded-[8px] border border-[rgba(0,0,0,0.08)] text-[12px] font-[500] text-[rgba(0,0,0,0.6)] hover:bg-gray-50 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   {selectedIds.length === signableProposals.length && signableProposals.length > 0
                     ? "Deselect all"
@@ -223,7 +271,7 @@ const ApproveModal = ({ open, onClose }: ApproveModalProps) => {
                 {selectedIds.length > 0 && (
                   <button
                     onClick={handleSignSelected}
-                    disabled={batchSignDisabled({ batchSigning, accountOperationBusy })}
+                    disabled={busy}
                     className="h-9 px-4 rounded-[8px] bg-[#FF5500] hover:bg-[#E64A00] text-white text-[12px] font-[500] transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
                   >
                     {batchSigning ? "Signing…" : `Sign selected (${selectedIds.length})`}

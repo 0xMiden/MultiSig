@@ -25,6 +25,7 @@ export function AdminFundingCard() {
     dismissedProposalIds,
     accountNonce,
     creatingProposal,
+    accountOperationBusy,
     handleCreateProcedureThresholdProposal,
   } = useMultisig();
   const { openReceiveModal } = useDashboardUI();
@@ -111,7 +112,7 @@ export function AdminFundingCard() {
                 <button
                   type="button"
                   onClick={() => void requestSingleSigner()}
-                  disabled={requesting || creatingProposal}
+                  disabled={requesting || creatingProposal || accountOperationBusy}
                   className="mt-2 h-9 px-3 rounded-[8px] border border-[rgba(0,0,0,0.12)] text-[12px] font-[500] text-[#111] hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
                 >
                   {requesting ? 'Creating proposal…' : 'Let a single signer receive'}

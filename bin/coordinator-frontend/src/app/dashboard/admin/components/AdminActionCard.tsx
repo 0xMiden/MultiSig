@@ -57,7 +57,7 @@ export function AdminActionCard({
   children,
   sender = 'multisig',
 }: AdminActionCardProps) {
-  const { multisig, midenWalletSession, handleCreateAdminProposal, handleDirectAdminAction } = useMultisig();
+  const { multisig, midenWalletSession, handleCreateAdminProposal, handleDirectAdminAction, accountOperationBusy } = useMultisig();
   const { active } = useAdminTarget();
   const direct = sender === 'bread';
   const breadAddress = midenWalletSession.connected ? (midenWalletSession.address ?? null) : null;
@@ -243,7 +243,7 @@ export function AdminActionCard({
           <button
             type="button"
             onClick={() => void handleContinue()}
-            disabled={checkingGuardrails}
+            disabled={checkingGuardrails || (!direct && accountOperationBusy)}
             className="h-10 rounded-[8px] bg-[#FF5500] hover:bg-[#E64A00] text-white text-[13px] font-[500] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
           >
             {checkingGuardrails ? 'Checking…' : (submitLabel ?? 'Continue')}
@@ -310,7 +310,7 @@ export function AdminActionCard({
             <button
               type="button"
               onClick={() => void handleSubmit()}
-              disabled={submitting}
+              disabled={submitting || (!direct && accountOperationBusy)}
               className="flex-[2] h-10 rounded-[8px] bg-[#28A857] hover:bg-[#239E4C] text-white text-[13px] font-[500] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
             >
               {direct ? (submitting ? 'Waiting for Bread…' : 'Sign with Bread') : submitting ? 'Creating…' : 'Create Proposal'}

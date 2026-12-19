@@ -12,9 +12,14 @@ export interface BatchResult {
  * Signs each proposal in turn and keeps every failure's own reason, so one
  * failure is neither hidden by a later success nor merged into a count.
  */
-export async function signEach(ids: readonly string[], sign: (id: string) => Promise<unknown>): Promise<BatchResult> {
+export async function signEach(
+  ids: readonly string[],
+  sign: (id: string) => Promise<unknown>,
+  opts?: { shouldContinue?: () => boolean },
+): Promise<BatchResult> {
   const result: BatchResult = { signed: [], failed: [] };
   for (const id of ids) {
+    if (opts?.shouldContinue && !opts.shouldContinue()) break;
     try {
       await sign(id);
       result.signed.push(id);

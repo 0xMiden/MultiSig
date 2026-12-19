@@ -42,11 +42,12 @@ const AccountStatusBanner = () => {
     undeliveredNotes,
     retryPrivateDeliveries,
     privateNoteGuard,
+    accountOperationBusy,
   } = useMultisig();
 
   // Node registration and the funding wait run in the background and do not
   // conflict with anything else, so they never disable unrelated Retry/Unlock buttons.
-  const busy = loadingAccount || registeringOnGuardian || syncingState || releasingCandidate || Boolean(executingProposal);
+  const busy = accountOperationBusy || loadingAccount || registeringOnGuardian || syncingState || releasingCandidate || Boolean(executingProposal);
   const funds = fundsOnRegistration(MIDEN_NETWORK);
   const configMissing = Boolean(multisig) && !detectedConfig && !busy;
   // Auto-load skips Ledger and an unplug unloads the account, so a Ledger user

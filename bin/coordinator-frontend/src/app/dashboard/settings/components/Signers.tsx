@@ -19,6 +19,7 @@ const Signers = () => {
     handleCreateAddSignerProposal,
     handleCreateRemoveSignerProposal,
     handleCreateChangeThresholdProposal,
+    accountOperationBusy,
   } = useMultisig();
 
   const [newCommitment, setNewCommitment] = useState("");
@@ -197,7 +198,7 @@ const Signers = () => {
                   {/* Remove */}
                   <button
                     onClick={() => setCommitmentToRemove(commitment)}
-                    disabled={!canRemove || creatingProposal}
+                    disabled={!canRemove || creatingProposal || accountOperationBusy}
                     title={canRemove ? "Propose removing this signer" : "Cannot remove the only signer"}
                     className="shrink-0 px-3 py-1.5 text-[11px] font-[500] rounded-[8px] border border-red-200 text-red-500 hover:bg-red-50 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
                   >
@@ -248,7 +249,7 @@ const Signers = () => {
 
         <button
           onClick={handleAddSigner}
-          disabled={creatingProposal || !newCommitment.trim()}
+          disabled={creatingProposal || accountOperationBusy || !newCommitment.trim()}
           className="w-full h-10 bg-[#FF5500] text-white font-[500] text-[13px] rounded-[8px] disabled:opacity-40 disabled:cursor-not-allowed hover:bg-[#E64A00] transition-colors"
         >
           Create Add Signer Proposal
@@ -340,7 +341,7 @@ const Signers = () => {
                 </button>
                 <button
                   onClick={confirmRemoveSigner}
-                  disabled={creatingProposal}
+                  disabled={creatingProposal || accountOperationBusy}
                   className="h-9 px-4 rounded-[8px] bg-[#FF5500] hover:bg-[#E64A00] text-white text-[12px] font-[500] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
                 >
                   Create Remove Proposal
@@ -399,6 +400,7 @@ const Signers = () => {
           onClick={handleChangeThreshold}
           disabled={
             creatingProposal ||
+            accountOperationBusy ||
             newThreshold === null ||
             newThreshold === currentThreshold
           }

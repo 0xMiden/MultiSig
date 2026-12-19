@@ -429,10 +429,11 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
   >(null);
   const [lockedCandidate, setLockedCandidate] = useState<AccountLock | null>(null);
   const [releasingCandidate, setReleasingCandidate] = useState(false);
-  // Execute and unlock both drive the account's single Guardian lock; never let
-  // them overlap (double clicks, or Execute pressed mid-unlock). Holds the id of
-  // the account the operation belongs to, so a switch never blocks the next one.
-  const accountOpInFlight = useRef<string | null>(null);
+  // One synchronous lock across all account-mutating, signing, sync, import, and registration ops.
+  const opLock = useRef(createOperationLock());
+  const creatingRef = useRef(false);
+  const loadingAccountRef = useRef(false);
+  const [importingProposal, setImportingProposal] = useState(false);
   // Long-running work checks this after every await and stops touching state
   // once the user has moved to another account.
   const multisigRef = useRef<Multisig | null>(null);
@@ -480,11 +481,19 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
   >(undefined);
   const [guardianState, setGuardianState] = useState<AccountState | null>(null);
 
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreatingState] = useState(false);
+  const commitCreating = useCallback((value: boolean) => {
+    creatingRef.current = value;
+    setCreatingState(value);
+  }, []);
   const [registeringOnGuardian, setRegisteringOnGuardian] = useState(false);
   const [guardianRegistrationRequired, setGuardianRegistrationRequired] = useState(false);
   const registrationRetryInProgress = useRef(false);
-  const [loadingAccount, setLoadingAccount] = useState(false);
+  const [loadingAccount, setLoadingAccountState] = useState(false);
+  const commitLoadingAccount = useCallback((value: boolean) => {
+    loadingAccountRef.current = value;
+    setLoadingAccountState(value);
+  }, []);
   const [detectedConfig, setDetectedConfig] =
     useState<DetectedMultisigConfig | null>(null);
   const [syncingState, setSyncingState] = useState(false);
@@ -499,8 +508,6 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
   const [proposalHistory, setProposalHistory] = useState<ProposalHistoryEntry[]>([]);
   const [creatingProposal, setCreatingProposal] = useState(false);
   const [signingProposal, setSigningProposal] = useState<string | null>(null);
-  // One signature at a time, across both sign paths (see createOperationLock).
-  const signLock = useRef(createOperationLock());
   const [cancelingProposal, setCancelingProposal] = useState<string | null>(null);
   const [dismissedProposalIds, setDismissedProposalIds] = useState<ReadonlySet<string>>(new Set());
   const [labelBindings, setLabelBindings] = useState<Readonly<Record<string, LabelBindingState>>>({});
@@ -606,7 +613,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
   }, [commitGuardianState, commitAccountNonce]);
 
   // Any account operation in flight: wallets and Guardian must not change under it.
-  const accountOperationBusy = creating || loadingAccount || creatingProposal || Boolean(signingProposal)
+  const accountOperationBusy = creating || loadingAccount || creatingProposal || importingProposal || Boolean(signingProposal)
     || Boolean(executingProposal) || Boolean(cancelingProposal) || releasingCandidate || syncingState || registeringOnGuardian
     || privateSendProgress.step === "creating-proposal";
 
@@ -940,6 +947,12 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       const blocked = deployedGuardianUrlProblem(url);
       if (blocked) return fail(blocked, !multisigClient);
       url = normalizeGuardianUrl(url) ?? url;
+      const activeMs = multisigRef.current;
+      const shouldLock = activeMs !== null;
+      const lockId = "connect-guardian";
+      if (shouldLock && (creatingRef.current || loadingAccountRef.current || !opLock.current.tryAcquire(lockId))) {
+        return { ok: false, error: "Another account operation is still running; try connecting again once it finishes." };
+      }
       setGuardianStatus("connecting");
       setError(null);
       try {
@@ -971,7 +984,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         // The app now talks to this Guardian, whatever happens to the account below.
         setGuardianUrl(url);
 
-        if (multisig && guardianState?.stateDataBase64) {
+        if (activeMs && guardianStateRef.current?.stateDataBase64) {
           setRegisteringOnGuardian(true);
           try {
             const clientSigner = createSigner(
@@ -983,7 +996,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
             await openGuardianSession(msClient.guardianClient, clientSigner, url);
             const reloadedMs = await loadMultisigAccount(
               msClient,
-              multisig.accountId,
+              activeMs.accountId,
               clientSigner,
             );
             if (walletSource === "ledger" && clientSigner !== latestLedgerSigner.current) throw new Error("Ledger session changed; load the account again.");
@@ -1005,13 +1018,13 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
                 // The account is not (or not currently) on the new Guardian:
                 // keep the old Guardian's pending note data, repoint, and
                 // register the account there, as a switch execute would have.
-                await multisig.preservePreSwitchProposalNotes();
-                if (multisigRef.current !== multisig) return { ok: true };
-                multisig.setGuardianClient(msClient.guardianClient);
-                await multisig.registerOnGuardian();
-                if (multisigRef.current !== multisig) return { ok: true };
-                await refreshAccount(multisig);
-                if (multisigRef.current !== multisig) return { ok: true };
+                await activeMs.preservePreSwitchProposalNotes();
+                if (multisigRef.current !== activeMs) return { ok: true };
+                activeMs.setGuardianClient(msClient.guardianClient);
+                await activeMs.registerOnGuardian();
+                if (multisigRef.current !== activeMs) return { ok: true };
+                await refreshAccount(activeMs);
+                if (multisigRef.current !== activeMs) return { ok: true };
                 toast.success("Account registered on new Guardian");
               } catch (registerErr) {
                 return fail(`Failed to register account on new Guardian: ${formatError(registerErr)}`);
@@ -1035,6 +1048,8 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         setGuardianCommitment("");
         setGuardianPublicKey(undefined);
         return fail(`Failed to connect to Guardian: ${msg}`);
+      } finally {
+        if (shouldLock) opLock.current.release(lockId);
       }
     },
     [midenClient, multisig, multisigClient, guardianUrl, signer, guardianState, buildExternalParams, walletSource, activeScheme, refreshAccount, openGuardianSession],
@@ -1266,12 +1281,12 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       }
       // Wait for start-up rather than failing a click that came in during it.
       const myCreateRun = ++createRun.current;
-      setCreating(true);
+      commitCreating(true);
       let ready;
       try {
         ready = await waitForClient();
       } catch (startupErr) {
-        if (createRun.current === myCreateRun) setCreating(false);
+        if (createRun.current === myCreateRun) commitCreating(false);
         const msg = formatError(startupErr);
         setError(msg);
         throw startupErr;
@@ -1385,13 +1400,14 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         }
         throw err;
       } finally {
-        if (createRun.current === myCreateRun) setCreating(false);
+        if (createRun.current === myCreateRun) commitCreating(false);
       }
     },
     [
       waitForClient,
       clearLoadedAccount,
       commitMultisig,
+      commitCreating,
       refreshAccount,
       guardianUrl,
       guardianPublicKey,
@@ -1411,12 +1427,12 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       }
       // Wait for start-up rather than failing a click that came in during it.
       const myLoadRun = ++loadRun.current;
-      setLoadingAccount(true);
+      commitLoadingAccount(true);
       let ready;
       try {
         ready = await waitForClient();
       } catch (startupErr) {
-        if (loadRun.current === myLoadRun) setLoadingAccount(false);
+        if (loadRun.current === myLoadRun) commitLoadingAccount(false);
         const msg = formatError(startupErr);
         setError(msg);
         throw startupErr;
@@ -1506,13 +1522,14 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         }
         throw err;
       } finally {
-        if (loadRun.current === myLoadRun) setLoadingAccount(false);
+        if (loadRun.current === myLoadRun) commitLoadingAccount(false);
       }
     },
     [
       waitForClient,
       clearLoadedAccount,
       commitMultisig,
+      commitLoadingAccount,
       refreshAccount,
       guardianUrl,
       walletSource,
@@ -1567,9 +1584,9 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
     walletSource,
   ]);
 
-  const handleSync = useCallback(async () => {
-    const ms = multisigRef.current;
-    if (!ms || !midenClient) return;
+  // Internal unlocked sync: callers either hold `opLock` or go through `handleSync`.
+  const syncAccount = useCallback(async (ms: Multisig) => {
+    if (!midenClient) return;
 
     setSyncingState(true);
     setError(null);
@@ -1626,12 +1643,25 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
     }
   }, [midenClient, refreshAccount, handleLocalStateAhead, updateLabelBindings]);
 
+  const handleSync = useCallback(async () => {
+    const ms = multisigRef.current;
+    if (!ms || !midenClient) return;
+    if (creatingRef.current || loadingAccountRef.current || !opLock.current.tryAcquire("sync")) return;
+    try {
+      await syncAccount(ms);
+    } finally {
+      opLock.current.release("sync");
+    }
+  }, [midenClient, syncAccount]);
+
   const retryGuardianRegistration = useCallback(async () => {
-    if (!multisig || !midenClient || !guardianRegistrationRequired || registrationRetryInProgress.current) return;
+    const ms = multisigRef.current;
+    if (!ms || !midenClient || !guardianRegistrationRequired || registrationRetryInProgress.current) return;
     if (walletSource === "ledger" && !ledger.signer) {
       setError("Reconnect the Ledger signer before retrying Guardian registration.");
       return;
     }
+    if (creatingRef.current || loadingAccountRef.current || !opLock.current.tryAcquire("register")) return;
 
     registrationRetryInProgress.current = true;
     setRegisteringOnGuardian(true);
@@ -1639,41 +1669,54 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
     try {
       const signerAtStart = ledger.signer;
       const result = await runRegistrationRetry({
-        register: () => multisig.registerOnGuardian(),
+        register: () => ms.registerOnGuardian(),
         sessionUnchanged: () => walletSource !== "ledger" || signerAtStart === latestLedgerSigner.current,
-        registerNoteTag: () => registerAccountNoteTag(midenClient, multisig.accountId),
+        registerNoteTag: () => registerAccountNoteTag(midenClient, ms.accountId),
         // Node registration and the funding note run in the background, like at
         // create. An account already on chain was registered before: skip it.
         requestFunding: async () => {
-          const account = await midenClient.accounts.get(multisig.accountId);
+          const account = await midenClient.accounts.get(ms.accountId);
           if (account && account.nonce().asInt() !== 0n) return;
-          void requestAccountFunding(multisig, { waitInBackground: true }).catch(() => {});
+          void requestAccountFunding(ms, { waitInBackground: true }).catch(() => {});
         },
-        sync: handleSync,
+        sync: () => syncAccount(ms),
       });
-      if (result.registered) setGuardianRegistrationRequired(false);
-      if (result.error) setError(formatError(result.error, "Guardian registration recovery failed"));
+      if (multisigRef.current === ms) {
+        if (result.registered) setGuardianRegistrationRequired(false);
+        if (result.error) setError(formatError(result.error, "Guardian registration recovery failed"));
+      }
     } finally {
+      opLock.current.release("register");
       registrationRetryInProgress.current = false;
       setRegisteringOnGuardian(false);
     }
-  }, [multisig, midenClient, guardianRegistrationRequired, walletSource, ledger.signer, requestAccountFunding, handleSync]);
+  }, [midenClient, guardianRegistrationRequired, walletSource, ledger.signer, requestAccountFunding, syncAccount]);
 
   // Re-sync (which re-verifies every proposal), then report this proposal's result.
   const retryProposalVerification = useCallback(
     async (proposalId: string) => {
-      if (!multisig) return;
-      await handleSync();
-      const proposal = multisig.listProposals().find((item) => item.id === proposalId);
-      if (!proposal) {
-        toast.info("The proposal is no longer on Guardian.");
-      } else if (proposal.verification.status === "failed") {
-        toast.error(`Still not verified: ${proposal.verification.message}`);
-      } else if (proposal.verification.status === "verified") {
-        toast.success("Proposal verified");
+      const ms = multisigRef.current;
+      if (!ms || !midenClient) return;
+      if (creatingRef.current || loadingAccountRef.current || !opLock.current.tryAcquire("verify-retry")) {
+        toast.info("Another account operation is still running; try again once it finishes.");
+        return;
+      }
+      try {
+        await syncAccount(ms);
+        if (multisigRef.current !== ms) return;
+        const proposal = ms.listProposals().find((item) => item.id === proposalId);
+        if (!proposal) {
+          toast.info("The proposal is no longer on Guardian.");
+        } else if (proposal.verification.status === "failed") {
+          toast.error(`Still not verified: ${proposal.verification.message}`);
+        } else if (proposal.verification.status === "verified") {
+          toast.success("Proposal verified");
+        }
+      } finally {
+        opLock.current.release("verify-retry");
       }
     },
-    [handleSync, multisig],
+    [midenClient, syncAccount],
   );
 
   useEffect(() => {
@@ -1688,13 +1731,14 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
     }
 
     // Only proposals that can still execute: one discarded here or outdated is not worth a sync.
+    if (!multisig || !midenClient || accountOperationBusy || opLock.current.holder !== null || walletSource === "ledger") return;
     const live = liveProposals(proposals, dismissedProposalIds, accountNonce);
     const retryable = proposalsToVerify(live, automaticVerificationRetries.current);
-    if (retryable.length === 0 || syncingState || walletSource === "ledger") return;
+    if (retryable.length === 0) return;
 
     retryable.forEach((proposal) => automaticVerificationRetries.current.add(proposal.id));
     void handleSync();
-  }, [handleSync, proposals, dismissedProposalIds, accountNonce, syncingState, walletSource]);
+  }, [multisig, midenClient, handleSync, proposals, dismissedProposalIds, accountNonce, accountOperationBusy, walletSource]);
 
   /** On a 409, ask Guardian which open proposal holds the lock and since when. */
   const inspectAccountLock = useCallback(async (ms: Multisig) => {
@@ -1732,8 +1776,12 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
    */
   const runProposalCreation = useCallback(
     async <T,>(label: string, create: (ms: Multisig) => Promise<T>): Promise<T> => {
-      const ms = multisig;
+      const ms = multisigRef.current;
       if (!ms) throw new Error("Load an account first");
+      const lockId = "create-proposal";
+      if (creatingRef.current || loadingAccountRef.current || !opLock.current.tryAcquire(lockId)) {
+        throw new UserFacingError("Another account operation is still running; try again once it finishes.");
+      }
       setCreatingProposal(true);
       setError(null);
       setPendingCandidateWarning(null);
@@ -1774,10 +1822,11 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         }
         throw err;
       } finally {
+        opLock.current.release(lockId);
         setCreatingProposal(false);
       }
     },
-    [multisig, midenClient, inspectAccountLock, commitAccountNonce],
+    [midenClient, inspectAccountLock, commitAccountNonce],
   );
 
   const handleCreateAddSignerProposal = useCallback(
@@ -2002,37 +2051,41 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
 
   const handleSignProposal = useCallback(
     async (proposalId: string) => {
-      if (!multisig) return;
-      // Synchronous: two clicks in one tick both see the state from before either started. A
-      // refusal throws, so a batch does not count the proposal as signed.
-      if (accountOperationBusy || !signLock.current.tryAcquire(proposalId)) {
+      const ms = multisigRef.current;
+      if (!ms) return;
+      const lockId = `sign:${proposalId}`;
+      // Synchronous: two clicks in one tick both see the state from before either started, and
+      // sequential batch signing advances in a microtask before React re-renders `accountOperationBusy`.
+      if (creatingRef.current || loadingAccountRef.current || !opLock.current.tryAcquire(lockId)) {
         throw new UserFacingError("Another account operation is still running; sign again once it finishes.");
       }
-      const current = () => multisigRef.current === multisig;
+      const current = () => multisigRef.current === ms;
 
       setSigningProposal(proposalId);
       setError(null);
       try {
         // Checked on the cached proposal first: the lock check and the sync
         // below are signed Guardian requests (device approvals on Ledger).
-        const cached = multisig.listProposals().find((proposal) => proposal.id === proposalId);
+        const cached = ms.listProposals().find((proposal) => proposal.id === proposalId);
         const blockedSwitch = cached && switchGuardianProblem(cached);
         if (blockedSwitch) throw new UserFacingError(blockedSwitch);
-        await ensurePrivateNotesClearRef.current(multisig);
-        const synced = await multisig.syncProposals();
-        if (current()) setProposals({ accountId: multisig.accountId, list: synced });
+        await ensurePrivateNotesClearRef.current(ms);
+        if (!current()) return;
+        const synced = await ms.syncProposals();
+        if (current()) setProposals({ accountId: ms.accountId, list: synced });
+        else return;
         const fresh = synced.find((proposal) => proposal.id === proposalId);
         if (!fresh) throw new Error("Proposal no longer exists on Guardian.");
         const unreachable = switchGuardianProblem(fresh);
         if (unreachable) throw new UserFacingError(unreachable);
-        const action = getProposalActionState(fresh, detectedConfig, activeCommitment, 0, accountNonce);
+        const action = getProposalActionState(fresh, detectedConfig, activeCommitment, 0, accountNonceRef.current);
         if (action.action !== "sign") {
           throw new Error(action.statusLabel);
         }
-        await assertLabelVerified(multisig, fresh);
+        await assertLabelVerified(ms, fresh);
         if (!current()) return;
-        await multisig.signProposal(proposalId);
-        if (current()) setProposals({ accountId: multisig.accountId, list: multisig.listProposals() });
+        await ms.signProposal(proposalId);
+        if (current()) setProposals({ accountId: ms.accountId, list: ms.listProposals() });
       } catch (err) {
         const message = operationErrorMessage(err, (e) =>
           walletSource !== "local"
@@ -2042,11 +2095,11 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         if (current()) setError(message);
         throw err;
       } finally {
-        signLock.current.release(proposalId);
+        opLock.current.release(lockId);
         setSigningProposal((now) => (now === proposalId ? null : now));
       }
     },
-    [activeCommitment, detectedConfig, multisig, walletSource, accountNonce, assertLabelVerified, accountOperationBusy],
+    [activeCommitment, detectedConfig, walletSource, assertLabelVerified],
   );
 
   const loadedAccountId = multisig?.accountId ?? null;
@@ -2135,8 +2188,9 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
   const handleCancelProposal = useCallback(
     async (proposalId: string) => {
       const ms = multisigRef.current;
+      const lockId = `cancel:${proposalId}`;
       // One cancel at a time, and none while another operation runs on the account.
-      if (!ms || cancelingProposal || accountOperationBusy) return;
+      if (!ms || creatingRef.current || loadingAccountRef.current || !opLock.current.tryAcquire(lockId)) return;
       const stillCurrent = () => multisigRef.current === ms;
       setCancelingProposal(proposalId);
       try {
@@ -2180,10 +2234,11 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       } catch (err) {
         if (stillCurrent()) toast.error(`Failed to cancel: ${err instanceof Error ? err.message : "Unknown"}`);
       } finally {
+        opLock.current.release(lockId);
         setCancelingProposal(null);
       }
     },
-    [refreshAccount, cancelingProposal, accountOperationBusy, dismissLocally],
+    [refreshAccount, dismissLocally],
   );
 
   // Hides an executed proposal's row in this browser: there is nothing to release on Guardian, and
@@ -2474,7 +2529,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
             // Unlocked, but Guardian could not rule out that it landed; it may
             // still be promoted. Never present this as "did not happen".
             setLockedCandidate(null);
-            await handleSync().catch(() => {});
+            await syncAccount(ms).catch(() => {});
             if (!stillCurrent()) return;
             void checkPrivateNotes(ms, 60_000, { fresh: true });
             setPendingCandidateWarning(
@@ -2485,7 +2540,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
           case "landed":
             setLockedCandidate(null);
             setPendingCandidateWarning("The earlier transaction did land on-chain, so nothing was unlocked. Syncing…");
-            await handleSync().catch(() => {});
+            await syncAccount(ms).catch(() => {});
             // Its private note (if any) is delivered from Guardian's record of it.
             if (stillCurrent()) void checkPrivateNotes(ms, 60_000, { fresh: true });
             return;
@@ -2494,7 +2549,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
             return;
           default:
             setLockedCandidate(null);
-            await handleSync().catch(() => {});
+            await syncAccount(ms).catch(() => {});
             if (!stillCurrent()) return;
             setPendingCandidateWarning(
               "Guardian no longer holds this execution as pending; it was resolved another way. Check the synced state before retrying.",
@@ -2504,14 +2559,14 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         if (stillCurrent()) setReleasingCandidate(false);
       }
     },
-    [handleSync, checkPrivateNotes],
+    [syncAccount, checkPrivateNotes],
   );
 
   const handleExecuteProposal = useCallback(
     async (proposalId: string) => {
-      if (!multisig || accountOpInFlight.current === multisig.accountId) return;
-      const ms = multisig;
-      accountOpInFlight.current = ms.accountId;
+      const ms = multisigRef.current;
+      const lockId = `execute:${proposalId}`;
+      if (!ms || creatingRef.current || loadingAccountRef.current || !opLock.current.tryAcquire(lockId)) return;
 
       setExecutingProposal(proposalId);
       setError(null);
@@ -2523,7 +2578,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         await ensurePrivateNotesClearRef.current(ms);
         // This tab's copy of the account must match Guardian's: 0.18.1 refuses
         // to execute a proposal made for another state than the one held here.
-        await retryIfSessionDied(() => multisig.syncState());
+        await retryIfSessionDied(() => ms.syncState());
         // Align local proposal cache with Guardian before executing. After any
         // previous execute, Guardian's proposal state can diverge from the local
         // cache — re-syncing here ensures getDeltaProposal inside executeProposal
@@ -2589,7 +2644,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
           // between still releases Guardian's lock below.
           await executeCustomProposal(ms, midenClient, fresh, () => markExecutionPushed(ms.accountId));
         } else {
-          await multisig.executeProposal(proposalId);
+          await ms.executeProposal(proposalId);
         }
         executingSends.current.delete(proposalId);
         // Durable record: Guardian prunes this from `proposals` once it is no
@@ -2682,27 +2737,27 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         clearExecutionPushed(ms.accountId);
         // Cleared even if the account changed meanwhile, or it stays "Executing…".
         setExecutingProposal((current) => (current === proposalId ? null : current));
-        if (accountOpInFlight.current === ms.accountId) accountOpInFlight.current = null;
+        opLock.current.release(lockId);
       }
     },
-    [multisig, midenClient, inspectAccountLock, releaseLock, refreshAccount, handleLocalStateAhead, checkPrivateNotes],
+    [midenClient, inspectAccountLock, releaseLock, refreshAccount, handleLocalStateAhead, checkPrivateNotes],
   );
 
   /** Lets any signer release a lock that has outlived every live execution. */
   const unlockAccount = useCallback(async () => {
-    const ms = multisig;
+    const ms = multisigRef.current;
     const lock = lockedCandidate;
-    if (!ms || !lock || accountOpInFlight.current === ms.accountId) return;
+    if (!ms || !lock) return;
     if (lock.accountId.toLowerCase() !== ms.accountId.toLowerCase()) return;
     if (msUntilUnlockable(lock) > 0) return;
-    accountOpInFlight.current = ms.accountId;
+    if (creatingRef.current || loadingAccountRef.current || !opLock.current.tryAcquire("unlock")) return;
     setError(null);
     try {
       await releaseLock(ms, lock);
     } finally {
-      if (accountOpInFlight.current === ms.accountId) accountOpInFlight.current = null;
+      opLock.current.release("unlock");
     }
-  }, [multisig, lockedCandidate, releaseLock]);
+  }, [lockedCandidate, releaseLock]);
 
   const handleExportProposal = useCallback(
     (proposalId: string) => {
@@ -2723,10 +2778,10 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
 
   const handleSignProposalOffline = useCallback(
     async (proposalId: string) => {
-      if (!multisig || accountOperationBusy) return;
-      if (!signLock.current.tryAcquire(proposalId)) return;
+      const ms = multisigRef.current;
+      const lockId = `sign-offline:${proposalId}`;
+      if (!ms || creatingRef.current || loadingAccountRef.current || !opLock.current.tryAcquire(lockId)) return;
 
-      const ms = multisig;
       setSigningProposal(proposalId);
       try {
         const proposal = ms.listProposals().find((p) => p.id === proposalId);
@@ -2746,18 +2801,20 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
           setError(operationErrorMessage(err, (e) => `Failed to sign offline: ${e instanceof Error ? e.message : "Unknown"}`));
         }
       } finally {
-        signLock.current.release(proposalId);
+        opLock.current.release(lockId);
         setSigningProposal((now) => (now === proposalId ? null : now));
       }
     },
-    [multisig, assertLabelVerified, accountOperationBusy],
+    [assertLabelVerified],
   );
 
   const handleImportProposal = useCallback(
     async (json: string) => {
       const ms = multisigRef.current;
       if (!ms || !json.trim()) return;
+      if (creatingRef.current || loadingAccountRef.current || !opLock.current.tryAcquire("import")) return;
 
+      setImportingProposal(true);
       try {
         await ensurePrivateNotesClearRef.current(ms);
         if (multisigRef.current !== ms) return;
@@ -2769,6 +2826,9 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         if (multisigRef.current === ms) {
           setError(operationErrorMessage(err, (e) => `Failed to import: ${e instanceof Error ? e.message : "Unknown"}`));
         }
+      } finally {
+        opLock.current.release("import");
+        setImportingProposal(false);
       }
     },
     [],

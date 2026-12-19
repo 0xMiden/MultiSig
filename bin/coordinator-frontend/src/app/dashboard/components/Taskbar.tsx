@@ -195,7 +195,7 @@ const TaskBar: React.FC<TaskBarProps> = () => {
                 <div className="flex gap-2">
                   <button
                     onClick={handleGuardianReconnect}
-                    disabled={guardianConnecting}
+                    disabled={guardianConnecting || accountOperationBusy}
                     className="flex-1 bg-[#FF5500] text-white text-[10px] px-2 py-1 rounded-sm hover:bg-[#E04A00] transition-colors disabled:opacity-60"
                   >
                     {guardianConnecting ? "CONNECTING…" : "RECONNECT"}
@@ -216,7 +216,8 @@ const TaskBar: React.FC<TaskBarProps> = () => {
             {localKeysAvailable && (
               <button
                 onClick={() => setWalletSource('local')}
-                className={`flex items-center px-3 h-full text-[11px] font-[500] rounded-[6px] transition-all ${
+                disabled={accountOperationBusy}
+                className={`flex items-center px-3 h-full text-[11px] font-[500] rounded-[6px] transition-all disabled:opacity-50 ${
                   walletSource === 'local'
                     ? 'bg-white text-[#FF5500] shadow-xs'
                     : 'text-[rgba(0,0,0,0.55)] hover:text-[#111]'
@@ -244,7 +245,8 @@ const TaskBar: React.FC<TaskBarProps> = () => {
                   if (paraSession.connected) setWalletSource('para');
                   else openParaModal();
                 }}
-                className={`flex items-center px-3 h-full text-[11px] font-[500] rounded-[6px] transition-all ${
+                disabled={accountOperationBusy}
+                className={`flex items-center px-3 h-full text-[11px] font-[500] rounded-[6px] transition-all disabled:opacity-50 ${
                   walletSource === 'para'
                     ? 'bg-white text-[#FF5500] shadow-xs'
                     : 'text-[rgba(0,0,0,0.55)] hover:text-[#111]'
@@ -258,7 +260,8 @@ const TaskBar: React.FC<TaskBarProps> = () => {
                 if (midenWalletSession.connected) setWalletSource('miden-wallet');
                 else connectMidenWallet();
               }}
-              className={`flex items-center px-3 h-full text-[11px] font-[500] rounded-[6px] transition-all ${
+              disabled={accountOperationBusy}
+              className={`flex items-center px-3 h-full text-[11px] font-[500] rounded-[6px] transition-all disabled:opacity-50 ${
                 walletSource === 'miden-wallet'
                   ? 'bg-white text-[#FF5500] shadow-xs'
                   : 'text-[rgba(0,0,0,0.55)] hover:text-[#111]'
@@ -274,7 +277,7 @@ const TaskBar: React.FC<TaskBarProps> = () => {
           {multisig && (
             <button
               onClick={handleSync}
-              disabled={syncingState}
+              disabled={accountOperationBusy || syncingState}
               className="flex items-center h-8 px-3 text-[11px] font-[500] text-[#111] bg-[rgba(245,245,245,1)] rounded-[8px] hover:bg-[rgba(235,235,235,1)] transition-colors disabled:opacity-50"
               title="Sync state"
             >

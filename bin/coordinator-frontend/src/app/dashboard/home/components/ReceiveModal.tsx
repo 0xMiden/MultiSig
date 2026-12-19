@@ -13,7 +13,7 @@ interface ReceiveModalProps {
 
 const ReceiveModal = ({ open, onClose }: ReceiveModalProps) => {
   const { receiveProposalDraft, clearReceiveProposalDraft } = useDashboardUI();
-  const { consumableNotes, proposals, handleCreateConsumeNotesProposal, creatingProposal, dismissedProposalIds, accountNonce } = useMultisig();
+  const { consumableNotes, proposals, handleCreateConsumeNotesProposal, creatingProposal, accountOperationBusy, dismissedProposalIds, accountNonce } = useMultisig();
   const [selectedNoteIds, setSelectedNoteIds] = useState<string[]>([]);
 
   const proposedNoteIds = useMemo(() => {
@@ -182,7 +182,7 @@ const ReceiveModal = ({ open, onClose }: ReceiveModalProps) => {
                 </button>
                 <button
                   onClick={handleClaimSelected}
-                  disabled={selectedNoteIds.length === 0 || creatingProposal}
+                  disabled={selectedNoteIds.length === 0 || creatingProposal || accountOperationBusy}
                   className="h-9 px-4 rounded-[8px] bg-[#FF5500] hover:bg-[#E64A00] text-white text-[12px] font-[500] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
                 >
                   {creatingProposal ? "Processing…" : `Claim selected (${selectedNoteIds.length})`}

@@ -110,7 +110,8 @@ export function AppHeader() {
                 {localKeysAvailable && (
                   <button
                     onClick={() => { setWalletSource('local'); setWalletPopoverOpen(false); }}
-                    className={`w-full text-left px-3 py-2 text-[11px] rounded-sm border ${
+                    disabled={accountOperationBusy}
+                    className={`w-full text-left px-3 py-2 text-[11px] rounded-sm border disabled:opacity-50 ${
                       walletSource === 'local' ? 'bg-[#FF5500] text-white border-[#FF5500]' : 'border-[#00000019] hover:border-[#FF5500]'
                     }`}
                   >
@@ -121,7 +122,8 @@ export function AppHeader() {
                 {!PARA_ENABLED ? null : paraSession.connected ? (
                   <button
                     onClick={() => { setWalletSource('para'); setWalletPopoverOpen(false); }}
-                    className={`w-full text-left px-3 py-2 text-[11px] rounded-sm border ${
+                    disabled={accountOperationBusy}
+                    className={`w-full text-left px-3 py-2 text-[11px] rounded-sm border disabled:opacity-50 ${
                       walletSource === 'para' ? 'bg-[#FF5500] text-white border-[#FF5500]' : 'border-[#00000019] hover:border-[#FF5500]'
                     }`}
                   >
@@ -130,7 +132,8 @@ export function AppHeader() {
                 ) : (
                   <button
                     onClick={() => { openParaModal(); setWalletPopoverOpen(false); }}
-                    className="w-full text-left px-3 py-2 text-[11px] rounded-sm border border-[#00000019] hover:border-[#FF5500]"
+                    disabled={accountOperationBusy}
+                    className="w-full text-left px-3 py-2 text-[11px] rounded-sm border border-[#00000019] hover:border-[#FF5500] disabled:opacity-50"
                   >
                     CONNECT PARA WALLET
                   </button>
@@ -148,7 +151,8 @@ export function AppHeader() {
                   <div className="flex items-center gap-1">
                     <button
                       onClick={() => { setWalletSource('miden-wallet'); setWalletPopoverOpen(false); }}
-                      className={`flex-1 text-left px-3 py-2 text-[11px] rounded-sm border ${
+                      disabled={accountOperationBusy}
+                      className={`flex-1 text-left px-3 py-2 text-[11px] rounded-sm border disabled:opacity-50 ${
                         walletSource === 'miden-wallet' ? 'bg-[#FF5500] text-white border-[#FF5500]' : 'border-[#00000019] hover:border-[#FF5500]'
                       }`}
                     >
@@ -156,7 +160,8 @@ export function AppHeader() {
                     </button>
                     <button
                       onClick={() => disconnectMidenWallet()}
-                      className="px-2 py-2 text-[10px] text-red-500 hover:text-red-700"
+                      disabled={accountOperationBusy}
+                      className="px-2 py-2 text-[10px] text-red-500 hover:text-red-700 disabled:opacity-50"
                     >
                       X
                     </button>
@@ -164,7 +169,8 @@ export function AppHeader() {
                 ) : (
                   <button
                     onClick={() => { connectMidenWallet(); setWalletPopoverOpen(false); }}
-                    className="w-full text-left px-3 py-2 text-[11px] rounded-sm border border-[#00000019] hover:border-[#FF5500]"
+                    disabled={accountOperationBusy}
+                    className="w-full text-left px-3 py-2 text-[11px] rounded-sm border border-[#00000019] hover:border-[#FF5500] disabled:opacity-50"
                   >
                     CONNECT BREAD
                   </button>
@@ -312,7 +318,8 @@ export function AppHeader() {
               {guardianError && <p role="alert" className="text-[10px] text-red-700 mb-2 wrap-break-word">{guardianError}</p>}
               <button
                 onClick={() => void handleGuardianSave()}
-                className="px-3 py-1.5 bg-[#FF5500] text-white text-[11px] rounded-sm hover:bg-[#E04A00] transition-colors"
+                disabled={accountOperationBusy}
+                className="px-3 py-1.5 bg-[#FF5500] text-white text-[11px] rounded-sm hover:bg-[#E04A00] transition-colors disabled:opacity-50"
               >
                 SAVE & RECONNECT
               </button>

@@ -20,6 +20,7 @@ const SendModal = ({ open, onClose }: SendModalProps) => {
     privateSendProgress,
     resetPrivateSendProgress,
     creatingProposal,
+    accountOperationBusy,
     detectedConfig,
   } = useMultisig();
 
@@ -264,7 +265,7 @@ const SendModal = ({ open, onClose }: SendModalProps) => {
                   </button>
                   <button
                     onClick={handleSubmit}
-                    disabled={creatingProposal || !formData.recipientId || !formData.amount || !formData.faucetId || token.status !== "ready"}
+                    disabled={accountOperationBusy || creatingProposal || !formData.recipientId || !formData.amount || !formData.faucetId || token.status !== "ready"}
                     className="flex-[2] h-10 rounded-[8px] bg-[#FF5500] hover:bg-[#E64A00] text-white text-[13px] font-[500] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
                   >
                     {creatingProposal
