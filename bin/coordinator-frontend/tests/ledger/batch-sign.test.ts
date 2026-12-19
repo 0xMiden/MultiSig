@@ -174,19 +174,53 @@ describe('MultisigContext and login page session guards', () => {
     const signerChip = readFileSync(new URL('../../src/components/SignerChip.tsx', import.meta.url), 'utf8');
     expect(signerChip).toContain('<SignerAccounts signer={ledger.signer} guardianUrl={guardianUrl} busy={accountOperationBusy} copied={copied} onCopy={copy} />');
     expect(signerChip).toContain('<SessionStatus state={guardianSession} busy={accountOperationBusy} onStart={() => void startGuardianSession()} />');
-    expect(signerChip).toContain('disabled={busy}');
-    expect(signerChip).toContain('disabled={state.status === "loading" || busy}');
-    expect(signerChip).toContain('lookupGenRef');
-    expect(signerChip).toContain('runAccountAction("lookup-signer-accounts"');
+    const startSessionTag = findJsxOpeningTag(signerChip, 'onClick={onStart}');
+    expect(hasDisabledJsxProp(startSessionTag)).toBe(true);
+    expect(startSessionTag).toContain('disabled={busy}');
+    expect(findJsxOpeningTag(signerChip, 'onClick={() => void find()}')).toContain('disabled={state.status === "loading" || busy}');
+    const signerFindStart = signerChip.indexOf('const find = async () => {');
+    const signerFindFn = signerChip.slice(signerFindStart, signerChip.indexOf('return (', signerFindStart));
+    expect(signerFindFn).toMatch(/runAccountAction\("lookup-signer-accounts",\s*async \(\) => \{\s*const gen = \+\+lookupGenRef\.current;/);
+    expect(signerFindFn).toMatch(/if \(lookupGenRef\.current === gen\) setState\(\{ status: "ready", accounts \}\);/);
+    expect(signerFindFn).toMatch(/if \(lookupGenRef\.current === gen\) setState\(\{ status: "error"/);
+    expect(signerFindFn).not.toContain('setState({ status: "idle" })');
     expect(ctx).toContain('const [walletActionBusy, setWalletActionBusy] = useState(false);');
     expect(ctx).toMatch(/const accountOperationBusy = [\s\S]{0,360}\|\| walletActionBusy/);
-    expect(ctx).toContain('const runAccountAction = useCallback(');
-    expect(ctx).toMatch(/const startGuardianSession = useCallback\(async \(\) => \{[\s\S]{0,200}runAccountAction\("start-session", async \(\) => \{/);
-    expect(ctx).toContain('multisigRef.current');
+    expect(ctx).toMatch(/runAccountAction:\s*<T>\(lockId: string, run: \(\) => Promise<T>, opts\?: \{ silent\?: boolean \}\) => Promise<\{ ok: true; value: T \} \| \{ ok: false \}>;/);
+    const runAccountActionFn = ctx.slice(ctx.indexOf('const runAccountAction = useCallback('), ctx.indexOf('// A sync that fails on the nonce'));
+    expect(runAccountActionFn).toContain('opts?: { silent?: boolean }');
+    expect(runAccountActionFn).toMatch(/if \(accountOperationBusy \|\| creatingRef\.current \|\| loadingAccountRef\.current \|\| !opLock\.current\.tryAcquire\(lockId\)\) \{\s*if \(!opts\?\.silent\) toast\.error\([\s\S]{0,160}\);\s*return \{ ok: false \};\s*\}/);
+    expect(runAccountActionFn).toMatch(/setWalletActionBusy\(true\);\s*try \{\s*return \{ ok: true, value: await run\(\) \};\s*\} finally \{\s*opLock\.current\.release\(lockId\);\s*setWalletActionBusy\(false\);\s*\}/);
+    expect(runAccountActionFn).toMatch(/\},\s*\[accountOperationBusy\]\);/);
+    const startSessionFn = ctx.slice(ctx.indexOf('const startGuardianSession = useCallback('), ctx.indexOf('/** Logout:'));
+    expect(startSessionFn).toMatch(/runAccountAction\("start-session", async \(\) => \{\s*const currentMs = multisigRef\.current;/);
+    expect(startSessionFn).toContain('await openGuardianSession(guardian, walletSigner, guardianUrlRef.current);');
+    const startSessionDeps = startSessionFn.match(/\},\s*\[([\s\S]*?)\]\);/)?.[1] ?? '';
+    expect(startSessionDeps).toContain('runAccountAction');
+    expect(startSessionDeps).not.toMatch(/\bmultisig\b|\bguardianUrl\b/);
     expect(ctx).toMatch(/const connectMidenWallet = useCallback\(async \(\) => \{[\s\S]{0,160}runAccountAction\("connect-wallet", async \(\) => \{/);
     expect(ctx).toMatch(/const disconnectMidenWallet = useCallback\(async \(\) => \{[\s\S]{0,160}runAccountAction\("disconnect-wallet", async \(\) => \{/);
-    expect(ctx).toMatch(/const openParaModal = useCallback\(\(\) => \{[\s\S]{0,200}opLock\.current\.holder !== null/);
-    expect(ctx).toMatch(/if \(!midenClient \|\| autoConnectAttempted\.current \|\| creatingRef\.current \|\| loadingAccountRef\.current \|\| opLock\.current\.holder !== null\) return;/);
+    const openParaModalFn = ctx.slice(ctx.indexOf('const openParaModal = useCallback('), ctx.indexOf('// What consumers see:'));
+    expect(openParaModalFn).toMatch(/if \(accountOperationBusy \|\| creatingRef\.current \|\| loadingAccountRef\.current \|\| opLock\.current\.holder !== null\) \{[\s\S]{0,160}return;\s*\}\s*setParaModalOpen\(true\);/);
+    expect(openParaModalFn).toMatch(/\},\s*\[accountOperationBusy\]\);/);
+    const autoConnectEffect = ctx.match(/const autoConnectAttempted = useRef\(false\);\s*useEffect\(\(\) => \{[\s\S]*?\}, \[[\s\S]*?\]\);/)?.[0] ?? '';
+    expect(autoConnectEffect).toMatch(/clientStartup\.phase !== "ready"\s*\|\|\s*autoConnectAttempted\.current\s*\|\|\s*accountOperationBusy\s*\|\|\s*creatingRef\.current\s*\|\|\s*loadingAccountRef\.current\s*\|\|\s*opLock\.current\.holder !== null/);
+    expect(autoConnectEffect).toMatch(/const savedSource = localStorage\.getItem\("currentWalletSource"\);\s*if \(savedSource !== "miden-wallet"\) \{\s*autoConnectAttempted\.current = true;\s*return;\s*\}/);
+    expect(autoConnectEffect).toMatch(/runAccountAction\("connect-wallet", async \(\) => \{\s*autoConnectAttempted\.current = true;\s*await connectMidenWalletRaw\(\)\.catch\([\s\S]{0,120}\);\s*\}, \{ silent: true \}\);/);
+    const autoConnectDeps = autoConnectEffect.match(/\},\s*\[([\s\S]*?)\]\);/)?.[1] ?? '';
+    expect(autoConnectDeps).toContain('clientStartup.phase');
+    expect(autoConnectDeps).toContain('accountOperationBusy');
+    expect(autoConnectDeps).toContain('runAccountAction');
+    expect(autoConnectDeps).toContain('connectMidenWalletRaw');
+    const directAdminFn = ctx.slice(ctx.indexOf('const handleDirectAdminAction = useCallback('), ctx.indexOf('// Creates the private send proposal only.'));
+    expect(directAdminFn).toMatch(/const outcome = await runAccountAction\("direct-admin", async \(\) => \{[\s\S]*?\}, \{ silent: true \}\);/);
+    expect(directAdminFn).toMatch(/if \(!outcome\.ok\) throw new UserFacingError\(/);
+    expect(directAdminFn).toContain('return outcome.value;');
+    expect(directAdminFn.match(/\},\s*\[([\s\S]*?)\],?\s*\);/)?.[1] ?? '').toContain('runAccountAction');
+    const adminActionCard = readFileSync(new URL('../../src/app/dashboard/admin/components/AdminActionCard.tsx', import.meta.url), 'utf8');
+    expect(adminActionCard).toMatch(/err instanceof UserFacingError\s*\?\s*err\.message\s*:\s*describeExecutionError\(/);
+    expect(findJsxOpeningTag(adminActionCard, 'void handleContinue()')).toContain('disabled={checkingGuardrails || accountOperationBusy}');
+    expect(findJsxOpeningTag(adminActionCard, 'void handleSubmit()')).toContain('disabled={submitting || accountOperationBusy}');
     expect(ctx).toMatch(/catch \(err\) \{\s*if \(staleConnect\(\)\) \{\s*restoreConnecting\(\);/);
     expect(createPage).toContain('isCreating ||');
     expect(createPage).toContain('creating ||');
@@ -222,18 +256,20 @@ describe('MultisigContext and login page session guards', () => {
     expect(ctx).toContain('restoreConnecting();');
     expect(ctx).toContain('if (multisigRef.current !== ms) throw new UserFacingError("Account changed while signing; proposal was not signed.");');
     expect(ctx).toMatch(/await retryIfSessionDied\(\(\) => ms\.syncState\(\)\);\s*if \(multisigRef\.current !== ms\) return;/);
-    expect(ctx).toMatch(/if \(accountOperationBusy \|\| creatingRef\.current \|\| loadingAccountRef\.current \|\| opLock\.current\.holder !== null\)/);
+    const setWalletSourceFn = ctx.slice(ctx.indexOf('const setWalletSource = useCallback('), ctx.indexOf('const previousLedgerSigner = useRef('));
+    expect(setWalletSourceFn).toMatch(/if \(accountOperationBusy \|\| creatingRef\.current \|\| loadingAccountRef\.current \|\| opLock\.current\.holder !== null\)/);
     expect(createPage).toContain('const created = await handleCreate(');
     expect(createPage).toContain('if (!created) return;');
     expect(loadPage).toContain('const loaded = await handleLoad(');
     expect(loadPage).toContain('if (!loaded) return;');
 
-    // autoLoad must skip and latch on any loaded account or active operation, return before latching when switching walletSource, re-check in timeout, and clearTimeout on cleanup.
+    // autoLoad must skip and latch on any loaded account or active operation (except deferring without latching for connect-wallet / connect-guardian-startup), return before latching when switching walletSource, re-check in timeout, and clearTimeout on cleanup.
     const autoLoadEffect = ctx.match(/const autoLoadAttemptedRef = useRef\(false\);\s*useEffect\(\(\) => \{[\s\S]*?\}, \[[\s\S]*?\]\);/)?.[0] ?? '';
-    expect(autoLoadEffect).toMatch(/if \(!savedId\) return;[\s\S]{0,220}if \(\s*multisigRef\.current !== null\s*\|\|\s*creatingRef\.current\s*\|\|\s*loadingAccountRef\.current\s*\|\|\s*opLock\.current\.holder !== null\s*\)\s*\{\s*autoLoadAttemptedRef\.current = true;\s*return;\s*\}\s*const savedSource/);
+    expect(autoLoadEffect).toMatch(/if \(!savedId\) return;[\s\S]{0,220}if \(\s*multisigRef\.current !== null\s*\|\|\s*creatingRef\.current\s*\|\|\s*loadingAccountRef\.current\s*\|\|\s*opLock\.current\.holder !== null\s*\)\s*\{\s*const deferringForLock =[\s\S]{0,260}opLock\.current\.holder === "connect-wallet" \|\| opLock\.current\.holder === "connect-guardian-startup"[\s\S]{0,60}if \(!deferringForLock\) autoLoadAttemptedRef\.current = true;\s*return;\s*\}\s*const savedSource/);
     expect(autoLoadEffect).toMatch(/if \(savedSource === "miden-wallet" && !midenWalletSession\.connected\) return;\s*if \(savedSource && savedSource !== walletSource\) \{\s*setWalletSource\(savedSource\);\s*return;\s*\}/);
-    expect(autoLoadEffect).toMatch(/const timer = setTimeout\(\(\) => \{\s*if \([\s\S]*?autoLoadAttemptedRef\.current[\s\S]*?multisigRef\.current !== null[\s\S]*?creatingRef\.current[\s\S]*?loadingAccountRef\.current[\s\S]*?opLock\.current\.holder !== null[\s\S]*?\)\s*\{\s*autoLoadAttemptedRef\.current = true;\s*return;\s*\}\s*autoLoadAttemptedRef\.current = true;\s*handleLoad\(savedId, savedScheme \?\? "falcon"\)\.catch\(/);
+    expect(autoLoadEffect).toMatch(/const timer = setTimeout\(\(\) => \{\s*if \([\s\S]*?autoLoadAttemptedRef\.current[\s\S]*?multisigRef\.current !== null[\s\S]*?creatingRef\.current[\s\S]*?loadingAccountRef\.current[\s\S]*?opLock\.current\.holder !== null[\s\S]*?\)\s*\{\s*const deferringForLock =[\s\S]{0,260}opLock\.current\.holder === "connect-wallet" \|\| opLock\.current\.holder === "connect-guardian-startup"[\s\S]{0,60}if \(!deferringForLock\) autoLoadAttemptedRef\.current = true;\s*return;\s*\}\s*autoLoadAttemptedRef\.current = true;\s*handleLoad\(savedId, savedScheme \?\? "falcon"\)\.catch\(/);
     expect(autoLoadEffect).toContain('return () => clearTimeout(timer);');
+    expect(autoLoadEffect.match(/\},\s*\[([\s\S]*?)\]\);/)?.[1] ?? '').toContain('accountOperationBusy');
 
     // connectToGuardian must set connectingGuardian inside accountOperationBusy while holding opLock.
     expect(ctx).toContain('const [connectingGuardian, setConnectingGuardian] = useState(false);');
@@ -271,7 +307,9 @@ describe('MultisigContext and login page session guards', () => {
     expect(hasDisabledJsxProp('<button type="button" onClick={ledger.cancel} disabled={busy}>')).toBe(true);
     expect(hasDisabledJsxProp('<button type="button" onClick={() => ledger.cancel()} className="disabled:opacity-50">')).toBe(false);
     expect(hasDisabledJsxProp(findJsxOpeningTag(ledgerPanel, 'onClick={ledger.cancel}'))).toBe(false);
-    expect(ctx).toMatch(/const previousLedgerSigner = useRef\(ledger\.signer\);\s*useEffect\(\(\) => \{\s*const previous = previousLedgerSigner\.current;\s*previousLedgerSigner\.current = ledger\.signer;\s*if \(ledger\.signer && ledger\.signer !== previous\) setWalletSource\("ledger"\);\s*\}, \[ledger\.signer, setWalletSource\]\);/);
+    expect(ctx).toMatch(/const previousLedgerSigner = useRef\(ledger\.signer\);\s*useEffect\(\(\) => \{\s*if \(accountOperationBusy \|\| creatingRef\.current \|\| loadingAccountRef\.current \|\| opLock\.current\.holder !== null\) return;\s*const previous = previousLedgerSigner\.current;\s*previousLedgerSigner\.current = ledger\.signer;\s*if \(ledger\.signer && ledger\.signer !== previous\) setWalletSource\("ledger"\);\s*\}, \[ledger\.signer, accountOperationBusy, setWalletSource\]\);/);
+    expect(ctx).toMatch(/const wasParaConnected = useRef\(false\);\s*useEffect\(\(\) => \{\s*if \(accountOperationBusy \|\| creatingRef\.current \|\| loadingAccountRef\.current \|\| opLock\.current\.holder !== null\) return;\s*if \(paraSession\.connected && !wasParaConnected\.current\) \{\s*setWalletSource\("para"\);\s*if \(paraModalOpen\) setParaModalOpen\(false\);\s*\}\s*wasParaConnected\.current = paraSession\.connected;\s*\}, \[paraSession\.connected, paraModalOpen, accountOperationBusy, setWalletSource\]\);/);
+    expect(ctx).toMatch(/const wasMidenConnected = useRef\(false\);\s*useEffect\(\(\) => \{\s*if \(accountOperationBusy \|\| creatingRef\.current \|\| loadingAccountRef\.current \|\| opLock\.current\.holder !== null\) return;\s*if \(midenWalletSession\.connected && !wasMidenConnected\.current\) \{\s*setWalletSource\("miden-wallet"\);\s*\}\s*wasMidenConnected\.current = midenWalletSession\.connected;\s*\}, \[midenWalletSession\.connected, accountOperationBusy, setWalletSource\]\);/);
 
     // ApproveModal must derive active selection from signable proposals and drop signed IDs if closed mid-batch.
     const approveModal = readFileSync(new URL('../../src/app/dashboard/home/components/ApproveModal.tsx', import.meta.url), 'utf8');
