@@ -53,6 +53,16 @@ describe('acceptExecutedMatches (a note seen on chain marks a proposal executed 
   it('accepts nothing at all while the account nonce is unknown, listed or not', () => {
     expect(acceptExecutedMatches([match('0xgone')], [], null)).toEqual([]);
   });
+
+  it('rejects an unlisted match with future nonce, mismatched/unreadable label, or block before boundBlockNum', () => {
+    const future = { ...match('0xgone'), nonce: 6 };
+    expect(acceptExecutedMatches([future], [], 5n)).toEqual([]);
+    const ok = { ...match('0xgone'), nonce: 5, boundBlockNum: 10, blockNum: 10 };
+    expect(acceptExecutedMatches([ok], [], 5n).map((m) => m.proposalId)).toEqual(['0xgone']);
+    expect(acceptExecutedMatches([{ ...ok, blockNum: 9 }], [], 5n)).toEqual([]);
+    expect(acceptExecutedMatches([ok], [], 5n, { '0xgone': { status: 'mismatch' } })).toEqual([]);
+    expect(acceptExecutedMatches([ok], [], 5n, { '0xgone': { status: 'unreadable' } })).toEqual([]);
+  });
 });
 
 describe('the Guardian view the history is judged against belongs to the loaded account', () => {

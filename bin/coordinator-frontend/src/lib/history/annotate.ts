@@ -62,6 +62,9 @@ export interface KnownProposal {
   proposalId: string;
   description: string;
   status: 'pending' | 'executed' | 'discarded';
+  nonce?: number;
+  boundBlockNum?: number;
+  txOutputNoteIds?: readonly string[];
 }
 
 export type KnownProposalIndex = ReadonlyMap<string, KnownProposal>;
@@ -74,15 +77,35 @@ export interface ProposalMatch extends KnownProposal {
 
 /**
  * Finds, for every transaction, the locally-known proposals it executed: a proposal matches a
- * transaction when the admin note the proposal builds is among the transaction's output notes.
+ * transaction when the admin note the proposal builds is among the transaction's output notes
+ * and agrees with any recorded nonce, anchor block, and committed `txSummary` output notes.
  * Works for erased notes too, since output notes are identified by id regardless of proof.
  */
-export function matchProposals(txs: readonly OnChainTx[], known: KnownProposalIndex): Map<string, ProposalMatch[]> {
+export function matchProposals(
+  txs: readonly OnChainTx[],
+  known: KnownProposalIndex,
+  opts: { accountNonce?: bigint | null } = {},
+): Map<string, ProposalMatch[]> {
   const out = new Map<string, ProposalMatch[]>();
+  const accountNonce = opts.accountNonce ?? null;
   for (const tx of txs) {
+    const txNoteIds = new Set(tx.outputNotes.map((n) => n.noteIdHex.toLowerCase()));
     for (const note of tx.outputNotes) {
       const k = known.get(note.noteIdHex);
       if (!k) continue;
+      if (k.boundBlockNum !== undefined && k.boundBlockNum > 0 && tx.blockNum < k.boundBlockNum) continue;
+      if (k.txOutputNoteIds !== undefined) {
+        const noteId = note.noteIdHex.toLowerCase();
+        // Require non-empty list so a corrupt/mismatched txSummary (`[]`) never matches vacuously.
+        if (
+          k.txOutputNoteIds.length === 0
+          || !k.txOutputNoteIds.includes(noteId)
+          || !k.txOutputNoteIds.every((id) => txNoteIds.has(id.toLowerCase()))
+        ) {
+          continue;
+        }
+      }
+      if (accountNonce !== null && k.nonce !== undefined && BigInt(k.nonce) > accountNonce) continue;
       const list = out.get(tx.txIdHex) ?? [];
       list.push({ ...k, noteIdHex: note.noteIdHex, txIdHex: tx.txIdHex, blockNum: tx.blockNum });
       out.set(tx.txIdHex, list);
@@ -174,12 +197,29 @@ export function sortNewestFirst<T extends { blockNum: number }>(txs: readonly T[
  * entries build is left unnamed rather than given to either. A discarded entry never claims a note.
  */
 export function claimNoteIds(
-  pairs: ReadonlyArray<readonly [{ id: string; status: KnownProposal['status']; description: string }, string]>,
+  pairs: ReadonlyArray<readonly [
+    {
+      id: string;
+      status: KnownProposal['status'];
+      description: string;
+      nonce?: number;
+      boundBlockNum?: number;
+      txOutputNoteIds?: readonly string[];
+    },
+    string,
+  ]>,
 ): KnownProposalIndex {
   const executed = new Map<string, KnownProposal>();
   const pending = new Map<string, Map<string, KnownProposal>>();
   for (const [entry, noteIdHex] of pairs) {
-    const claim: KnownProposal = { proposalId: entry.id, description: entry.description, status: entry.status };
+    const claim: KnownProposal = {
+      proposalId: entry.id,
+      description: entry.description,
+      status: entry.status,
+      ...(entry.nonce !== undefined ? { nonce: entry.nonce } : {}),
+      ...(entry.boundBlockNum !== undefined ? { boundBlockNum: entry.boundBlockNum } : {}),
+      ...(entry.txOutputNoteIds !== undefined ? { txOutputNoteIds: entry.txOutputNoteIds } : {}),
+    };
     if (entry.status === 'executed') {
       if (!executed.has(noteIdHex)) executed.set(noteIdHex, claim);
     } else if (entry.status === 'pending') {

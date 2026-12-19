@@ -23,6 +23,10 @@ import {
 } from '@/lib/history/annotate';
 import type { ProposalHistoryEntry } from '@/lib/proposalHistory';
 import { codec, parseGrpcWebFrames } from '@/lib/history/nodeRpc';
+import { indexKnownProposals } from '@/hooks/useOnChainHistory';
+import { encodeRecipeLabel, type AdminRecipe } from '@/lib/admin/recipe';
+import { buildAdminNoteBytes } from '@/lib/admin/noteBuilders';
+import { Note } from '@miden-sdk/miden-sdk';
 import { miden } from '@/lib/history/proto/miden_node';
 
 // A real `SyncTransactions` response for the testnet admin multisig, captured with the node's
@@ -154,6 +158,61 @@ describe('matchProposals / pendingProposalsExecutedOnChain', () => {
   it('sorts newest first', () => {
     const txs = sortNewestFirst(records.map((r) => decodeTransactionRecord(r, note_id_from_header)));
     for (let i = 1; i < txs.length; i++) expect(txs[i - 1].blockNum).toBeGreaterThanOrEqual(txs[i].blockNum);
+  });
+
+  it('rejects matches violating boundBlockNum, empty/missing txOutputNoteIds, or future nonce', () => {
+    const txs = sortNewestFirst(records.map((r) => decodeTransactionRecord(r, note_id_from_header)));
+    const tx = txs[0];
+    const admin = tx.outputNotes[0];
+    const base = { proposalId: 'p1', description: 'd', status: 'pending' as const };
+
+    expect(matchProposals([tx], new Map([[admin.noteIdHex, { ...base, boundBlockNum: tx.blockNum + 1 }]])).size).toBe(0);
+    expect(matchProposals([tx], new Map([[admin.noteIdHex, { ...base, txOutputNoteIds: [] }]])).size).toBe(0);
+    expect(matchProposals([tx], new Map([[admin.noteIdHex, { ...base, txOutputNoteIds: [admin.noteIdHex, '0xmissing'] }]])).size).toBe(0);
+    expect(matchProposals([tx], new Map([[admin.noteIdHex, { ...base, nonce: 10 }]]), { accountNonce: 9n }).size).toBe(0);
+    expect(matchProposals([tx], new Map([[admin.noteIdHex, { ...base, nonce: 9, boundBlockNum: tx.blockNum, txOutputNoteIds: [admin.noteIdHex] }]]), { accountNonce: 9n }).get(tx.txIdHex)?.map((m) => m.proposalId)).toEqual(['p1']);
+  });
+});
+
+describe('indexKnownProposals copycat defenses', () => {
+  const recipe: AdminRecipe = {
+    recipeVersion: 1,
+    action: 'pause',
+    senderAccountId: '0x010101000101011101010101010101',
+    faucetId: '0x090909080909093109090909090909',
+    feeFaucetId: '0x010101000101011101010101010102',
+    networkId: 'testnet',
+    actionArgs: { action: 'pause' },
+    saltHex: '0x' + '1'.repeat(64),
+    boundBlockNum: 42,
+  };
+  const label = encodeRecipeLabel(recipe);
+  const entry = (over: Partial<ProposalHistoryEntry> = {}): ProposalHistoryEntry => ({
+    id: 'p-copycat',
+    proposalType: 'custom',
+    rawProposalType: label,
+    description: 'Pause',
+    requiredSignatures: 2,
+    signatureCount: 1,
+    status: 'pending',
+    createdAt: 1,
+    updatedAt: 1,
+    ...over,
+  });
+
+  it('rejects copycat txOutputNoteIds, foreign senderAccountId, and mismatch/unreadable labelBindings', () => {
+    const noteId = Note.deserialize(buildAdminNoteBytes(recipe)).id().toString().toLowerCase();
+    expect(indexKnownProposals([entry({ txOutputNoteIds: ['0x' + '9'.repeat(64)] })]).size).toBe(0);
+    expect(indexKnownProposals([entry({ txOutputNoteIds: [] })]).size).toBe(0);
+    expect(indexKnownProposals([entry()], { accountIdHex: '0x020202000202021102020202020202' }).size).toBe(0);
+    expect(indexKnownProposals([entry()], { labelBindings: { 'p-copycat': { status: 'mismatch' } } }).size).toBe(0);
+    expect(indexKnownProposals([entry()], { labelBindings: { 'p-copycat': { status: 'unreadable' } } }).size).toBe(0);
+
+    const ok = indexKnownProposals(
+      [entry({ nonce: 5, boundBlockNum: 42, txOutputNoteIds: [noteId] })],
+      { accountIdHex: recipe.senderAccountId.toUpperCase().replace('0X', ''), labelBindings: { 'p-copycat': { status: 'verified' } } },
+    );
+    expect(ok.get(noteId)).toMatchObject({ proposalId: 'p-copycat', nonce: 5, boundBlockNum: 42, txOutputNoteIds: [noteId] });
   });
 });
 

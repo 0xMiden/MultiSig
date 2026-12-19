@@ -249,16 +249,24 @@ export function canRetryExecution(state: ConsumptionState): boolean {
  * With the account nonce unknown, nothing is: the proposals are then not known to be loaded either,
  * and a proposal missing from an empty list is not one Guardian dropped.
  */
-export function acceptExecutedMatches<M extends { proposalId: string }>(
+export function acceptExecutedMatches<
+  M extends { proposalId: string; nonce?: number; boundBlockNum?: number; blockNum?: number },
+>(
   matches: readonly M[],
   live: ReadonlyArray<{ id: string; nonce: number }>,
   accountNonce: bigint | null,
+  labelBindings?: Readonly<Record<string, { status: string }>>,
 ): M[] {
   if (accountNonce === null) return [];
   return matches.filter((m) => {
+    const labelStatus = labelBindings?.[m.proposalId]?.status;
+    if (labelStatus === 'mismatch' || labelStatus === 'unreadable') return false;
+    if (m.boundBlockNum !== undefined && m.boundBlockNum > 0 && m.blockNum !== undefined && m.blockNum < m.boundBlockNum) {
+      return false;
+    }
     const listed = live.find((p) => sameId(p.id, m.proposalId));
-    if (!listed) return true;
-    return BigInt(listed.nonce) <= accountNonce;
+    const proposalNonce = listed?.nonce ?? m.nonce;
+    return proposalNonce !== undefined ? BigInt(proposalNonce) <= accountNonce : true;
   });
 }
 
@@ -269,6 +277,7 @@ export interface LoadedAccountView<P> {
   proposalsAccountId: string | null;
   proposals: readonly P[];
   accountNonce: bigint | null;
+  labelBindings?: Readonly<Record<string, { status: string }>>;
 }
 
 /**
@@ -276,13 +285,16 @@ export interface LoadedAccountView<P> {
  * and the nonce are in for that account: while it loads, the list is empty or another account's,
  * and every match would look like a proposal Guardian no longer lists.
  */
-export function executedMatchesToRecord<M extends { proposalId: string }, P extends { id: string; nonce: number }>(
+export function executedMatchesToRecord<
+  M extends { proposalId: string; nonce?: number; boundBlockNum?: number; blockNum?: number },
+  P extends { id: string; nonce: number },
+>(
   matches: readonly M[],
   view: LoadedAccountView<P>,
 ): M[] {
-  const { loadedAccountId, proposalsAccountId, proposals, accountNonce } = view;
+  const { loadedAccountId, proposalsAccountId, proposals, accountNonce, labelBindings } = view;
   if (!loadedAccountId || !proposalsAccountId || !sameId(loadedAccountId, proposalsAccountId)) return [];
-  return acceptExecutedMatches(matches, proposals, accountNonce);
+  return acceptExecutedMatches(matches, proposals, accountNonce, labelBindings);
 }
 
 /**

@@ -179,4 +179,29 @@ describe('recordObserved and unchecked custom labels', () => {
     expect(observe('0xacc2', [customProposal('c1')], 3)['c1'].description).toBe('Set max supply');
     delete (globalThis as unknown as { window?: unknown }).window;
   });
+
+  it('records nonce, boundBlockNum, and txOutputNoteIds with ?? backfill without overwriting existing [] or 0', () => {
+    const p1 = { ...customProposal('p-meta'), nonce: 7 };
+    const extractor = (p: Proposal) => (p.id === 'p-meta' ? ['0xnote1'] : p.id === 'p-empty' ? [] : undefined);
+    const map1 = recordObserved(ACCT, [p1, { ...customProposal('p-empty'), nonce: 0 }], 1000, new Set(), extractor);
+    expect(map1['p-meta'].nonce).toBe(7);
+    expect(map1['p-meta'].boundBlockNum).toBe(42);
+    expect(map1['p-meta'].txOutputNoteIds).toEqual(['0xnote1']);
+    expect(map1['p-empty'].nonce).toBe(0);
+    expect(map1['p-empty'].txOutputNoteIds).toEqual([]);
+
+    // Later observation must not overwrite existing [] or 0.
+    const map2 = recordObserved(
+      ACCT,
+      [{ ...customProposal('p-meta'), nonce: 99 }, { ...customProposal('p-empty'), nonce: 5 }],
+      2000,
+      new Set(),
+      () => ['0xother'],
+    );
+    expect(map2['p-meta'].nonce).toBe(7);
+    expect(map2['p-meta'].boundBlockNum).toBe(42);
+    expect(map2['p-meta'].txOutputNoteIds).toEqual(['0xnote1']);
+    expect(map2['p-empty'].nonce).toBe(0);
+    expect(map2['p-empty'].txOutputNoteIds).toEqual([]);
+  });
 });

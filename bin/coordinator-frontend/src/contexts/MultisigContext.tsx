@@ -84,6 +84,7 @@ import { LOCAL_KEY_SCHEME_KEY, loadOrCreateSigner, localKeysAllowedOnNode } from
 import type { SignerInfo } from "@/types/psm";
 import type { WalletSource } from "@/wallets/types";
 import { canExecute, createOperationLock, getProposalActionState, liveProposals, openProposals, proposalsToVerify } from "@/lib/proposalActions";
+import { extractProposalOutputNoteIds } from "@/lib/admin/txSummaryNotes";
 import { useParaSession } from "@/hooks/useParaSession";
 import { useLedgerSession, type LedgerSession } from "@/hooks/useLedgerSession";
 import { deployedGuardianUrlProblem, normalizeGuardianUrl, switchGuardianProblem } from "@/lib/guardianUrl";
@@ -1963,7 +1964,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       return;
     }
     const observed = observedProposalsFor(loadedAccountId, proposalsAccountId, proposals);
-    const map = recordObserved(loadedAccountId, observed, Date.now(), verifiedLabels);
+    const map = recordObserved(loadedAccountId, observed, Date.now(), verifiedLabels, extractProposalOutputNoteIds);
     setProposalHistory(historyEntries(map));
   }, [proposals, proposalsAccountId, loadedAccountId, verifiedLabels]);
 
@@ -1983,7 +1984,10 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
     }, () => { /* not synced yet: the configured fee faucet, if any, is used meanwhile */ });
     return () => { current = false; };
   }, [midenClient, chainFeeFaucetId, syncingState]);
-  const onChainHistory = useOnChainHistory(loadedAccountId, proposalHistory, chainFeeFaucetId);
+  const onChainHistory = useOnChainHistory(loadedAccountId, proposalHistory, chainFeeFaucetId, {
+    labelBindings,
+    accountNonce,
+  });
   const { executedOnChain, refresh: refreshOnChainHistory } = onChainHistory;
   useEffect(() => {
     if (!loadedAccountId || executedOnChain.length === 0) return;
@@ -1991,12 +1995,12 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
     // A label copied from an executed proposal matches its note too: a proposal Guardian still
     // lists at a nonce the account has not reached is not marked (acceptExecutedMatches), and
     // nothing is until Guardian's proposals and the nonce are in for this account.
-    const view = { loadedAccountId, proposalsAccountId, proposals, accountNonce };
+    const view = { loadedAccountId, proposalsAccountId, proposals, accountNonce, labelBindings };
     for (const m of executedMatchesToRecord(executedOnChain, view)) {
       map = recordExecuted(loadedAccountId, m.proposalId, m.txIdHex);
     }
     if (map) setProposalHistory(historyEntries(map));
-  }, [executedOnChain, loadedAccountId, proposals, proposalsAccountId, accountNonce]);
+  }, [executedOnChain, loadedAccountId, proposals, proposalsAccountId, accountNonce, labelBindings]);
 
   // Hides a proposal in this browser only (stored per account), without asking Guardian anything.
   const dismissLocally = useCallback((accountId: string, proposalId: string) => {

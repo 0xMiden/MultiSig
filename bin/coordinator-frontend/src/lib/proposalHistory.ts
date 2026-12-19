@@ -39,6 +39,12 @@ export interface ProposalHistoryEntry {
   updatedAt: number;
   /** Execution transaction id, when known. */
   txId?: string;
+  /** Proposal nonce Slot, when observed live. */
+  nonce?: number;
+  /** Anchor block height decoded from a custom recipe label, when present. */
+  boundBlockNum?: number;
+  /** Output note IDs committed to by `txSummary` (`[]` if summary was invalid/mismatched). */
+  txOutputNoteIds?: string[];
 }
 
 export interface HistoryStats {
@@ -145,6 +151,8 @@ export function recordObserved(
   now: number = Date.now(),
   /** Ids of custom proposals whose label was verified; the others are recorded under a generic title. */
   verified: ReadonlySet<string> = new Set(),
+  /** Optional WASM-side extractor for committed output note IDs (keeps this module WASM-free). */
+  extractTxOutputNoteIds?: (proposal: Proposal) => string[] | undefined,
 ): HistoryMap {
   if (!accountId) return {};
   const map: HistoryMap = { ...loadHistory(accountId) };
@@ -155,7 +163,10 @@ export function recordObserved(
     const signatureCount = p.signatures?.length ?? 0;
     const requiredSignatures = p.metadata.requiredSignatures ?? existing?.requiredSignatures ?? 0;
     const rawProposalType = p.metadata.proposalType === 'custom' ? p.metadata.rawProposalType : undefined;
+    const nonce = typeof p.nonce === 'number' ? p.nonce : undefined;
+    const boundBlockNum = rawProposalType ? decodeRecipeLabel(rawProposalType)?.boundBlockNum : undefined;
     if (!existing) {
+      const txOutputNoteIds = extractTxOutputNoteIds?.(p);
       map[p.id] = {
         id: p.id,
         proposalType: p.metadata.proposalType,
@@ -166,9 +177,15 @@ export function recordObserved(
         status: p.status === 'finalized' ? 'executed' : 'pending',
         createdAt: now,
         updatedAt: now,
+        ...(nonce !== undefined ? { nonce } : {}),
+        ...(boundBlockNum !== undefined ? { boundBlockNum } : {}),
+        ...(txOutputNoteIds !== undefined ? { txOutputNoteIds } : {}),
       };
       continue;
     }
+    const nextNonce = existing.nonce ?? nonce;
+    const nextBoundBlockNum = existing.boundBlockNum ?? boundBlockNum;
+    const nextTxOutputNoteIds = existing.txOutputNoteIds ?? extractTxOutputNoteIds?.(p);
     // Keep a recorded terminal status; only refresh live fields while pending.
     const nextStatus: HistoryStatus =
       existing.status === 'pending' && p.status === 'finalized' ? 'executed' : existing.status;
@@ -181,6 +198,9 @@ export function recordObserved(
       signatureCount: existing.status === 'pending' ? signatureCount : existing.signatureCount,
       status: nextStatus,
       updatedAt: now,
+      ...(nextNonce !== undefined ? { nonce: nextNonce } : {}),
+      ...(nextBoundBlockNum !== undefined ? { boundBlockNum: nextBoundBlockNum } : {}),
+      ...(nextTxOutputNoteIds !== undefined ? { txOutputNoteIds: nextTxOutputNoteIds } : {}),
     };
   }
   saveHistory(accountId, map);
