@@ -150,6 +150,19 @@ describe('MultisigContext and login page session guards', () => {
     // AppHeader Ledger Disconnect button must be disabled while accountOperationBusy is true.
     const header = readFileSync(new URL('../../src/components/AppHeader.tsx', import.meta.url), 'utf8');
     expect(header).toMatch(/<button[^>]*onClick=\{ledger\.disconnect\}[^>]*disabled=\{accountOperationBusy\}|<button[^>]*disabled=\{accountOperationBusy\}[^>]*onClick=\{ledger\.disconnect\}/);
+
+    // LedgerPanel must disable switching controls on busy (keeping cancel enabled), and Ledger auto-switch must be edge-triggered.
+    const providers = readFileSync(new URL('../../src/components/Providers.tsx', import.meta.url), 'utf8');
+    const ledgerPanel = readFileSync(new URL('../../src/components/LedgerPanel.tsx', import.meta.url), 'utf8');
+    expect(providers).toContain('<LedgerPanel ledger={ledger} busy={accountOperationBusy} />');
+    expect(ledgerPanel).toContain('disabled={!ledger.ready || ledger.busy || busy}');
+    expect(ledgerPanel.match(/disabled=\{ledger\.busy \|\| busy\}/g)?.length).toBe(3);
+    expect(ledgerPanel).toMatch(/onClick=\{ledger\.cancel\}/);
+    expect(ledgerPanel).not.toMatch(/disabled=[^>]*onClick=\{ledger\.cancel\}/);
+    expect(ctx).toMatch(/const previousLedgerSigner = useRef\(ledger\.signer\);\s*useEffect\(\(\) => \{\s*const previous = previousLedgerSigner\.current;\s*previousLedgerSigner\.current = ledger\.signer;\s*if \(ledger\.signer && ledger\.signer !== previous\) setWalletSource\("ledger"\);\s*\}, \[ledger\.signer, setWalletSource\]\);/);
+
+    // AccountStatusBanner Check again and Retry delivery buttons must disable on busy.
+    expect(banner.match(/disabled=\{busy\}[\s\S]{0,120}onClick=\{\(\) => void retryPrivateDeliveries\(\)\}/g)?.length).toBe(2);
   });
 });
 

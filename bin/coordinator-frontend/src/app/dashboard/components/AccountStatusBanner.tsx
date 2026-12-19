@@ -95,8 +95,9 @@ const AccountStatusBanner = () => {
           </div>
           <button
             type="button"
+            disabled={busy}
             onClick={() => void retryPrivateDeliveries()}
-            className="min-h-8 shrink-0 rounded-[6px] bg-amber-600 px-3 text-[12px] font-[500] text-white hover:bg-amber-700"
+            className="min-h-8 shrink-0 rounded-[6px] bg-amber-600 px-3 text-[12px] font-[500] text-white hover:bg-amber-700 disabled:opacity-50 disabled:cursor-not-allowed"
           >
             Check again
           </button>
@@ -122,8 +123,9 @@ const AccountStatusBanner = () => {
           </div>
           <button
             type="button"
+            disabled={busy}
             onClick={() => void retryPrivateDeliveries()}
-            className="min-h-8 shrink-0 rounded-[6px] bg-amber-600 px-3 text-[12px] font-[500] text-white hover:bg-amber-700"
+            className="min-h-8 shrink-0 rounded-[6px] bg-amber-600 px-3 text-[12px] font-[500] text-white hover:bg-amber-700 disabled:opacity-50 disabled:cursor-not-allowed"
           >
             Retry delivery
           </button>

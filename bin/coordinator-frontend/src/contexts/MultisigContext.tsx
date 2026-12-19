@@ -709,8 +709,11 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
     setWalletSourceState(source);
   }, [walletSource, disconnectLedger, accountOperationBusy, localKeysAvailable, clearLoadedAccount]);
 
+  const previousLedgerSigner = useRef(ledger.signer);
   useEffect(() => {
-    if (ledger.signer) setWalletSource("ledger");
+    const previous = previousLedgerSigner.current;
+    previousLedgerSigner.current = ledger.signer;
+    if (ledger.signer && ledger.signer !== previous) setWalletSource("ledger");
   }, [ledger.signer, setWalletSource]);
 
   // A loaded account is bound to the Ledger signer it was loaded with. Unload
