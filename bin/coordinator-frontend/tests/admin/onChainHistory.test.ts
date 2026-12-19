@@ -164,6 +164,8 @@ describe('useOnChainHistory split state helpers', () => {
         txOutputNoteIds: ['0xnote1'],
       };
       expect(indexKnownProposals([entry], { accountIdHex: '0xaaa' }).size).toBe(1);
+      expect(indexKnownProposals([entry], { accountIdHex: '0xaaa' }).get('0xnote1')?.boundBlockNum).toBe(10);
+      expect(indexKnownProposals([{ ...entry, boundBlockNum: 999 }], { accountIdHex: '0xaaa' }).get('0xnote1')?.boundBlockNum).toBe(10);
       expect(indexKnownProposals([entry], { accountIdHex: '0xaaa', rejectedIds: new Set([' 0xAb ']) }).size).toBe(0);
     } finally {
       buildSpy.mockRestore();

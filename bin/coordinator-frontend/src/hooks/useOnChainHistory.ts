@@ -357,7 +357,7 @@ export function indexKnownProposals(
       if (e.txOutputNoteIds === undefined || !e.txOutputNoteIds.some((id) => sameHex(id, noteIdHex))) {
         continue;
       }
-      pairs.push([e, noteIdHex]);
+      pairs.push([{ ...e, boundBlockNum: recipe.boundBlockNum }, noteIdHex]);
     } catch {
       // A label this build cannot rebuild (older recipe version) simply stays unmatched.
     }
