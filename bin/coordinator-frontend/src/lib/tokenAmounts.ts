@@ -75,7 +75,8 @@ export const DECIMALS_LOOKUP_TIMEOUT_MS = DEFAULT_RPC_TIMEOUT_MS;
  * without importing the faucet into the local store. Throws when the faucet is
  * not a readable public fungible faucet, so callers fail closed instead of
  * guessing. Cached per faucet; failures are not cached, while an in-flight
- * lookup is reused across caller timeouts so slow nodes do not multiply RPCs.
+ * lookup is reused across caller timeouts (bounded by `TOKEN_INFO_INFLIGHT_MAX_MS`)
+ * so slow nodes do not multiply RPCs.
  */
 export function getTokenInfo(
   faucetId: string,
@@ -84,10 +85,11 @@ export function getTokenInfo(
   const key = faucetId.trim().toLowerCase();
   const cached = tokenInfoCache.get(key);
   if (cached) return Promise.resolve(cached);
+  const now = performance.now();
   let entry = tokenInfoInFlight.get(key);
-  if (!entry || Date.now() >= entry.expiresAt) {
+  if (!entry || now >= entry.expiresAt) {
     const raw = fetchTokenInfo(key);
-    const next = { promise: raw, expiresAt: Date.now() + TOKEN_INFO_INFLIGHT_MAX_MS };
+    const next = { promise: raw, expiresAt: now + TOKEN_INFO_INFLIGHT_MAX_MS };
     tokenInfoInFlight.set(key, next);
     entry = next;
     // Do not cache failures: only resolved values persist; in-flight entry clears on settle

@@ -75,11 +75,13 @@ describe('getFaucetDecimals timeout (review finding 22)', () => {
     }
   });
 
-  it('evicts a hung in-flight lookup after TOKEN_INFO_INFLIGHT_MAX_MS and ignores its late rejection', async () => {
+  it('evicts a hung in-flight lookup after TOKEN_INFO_INFLIGHT_MAX_MS using monotonic time and ignores its late rejection', async () => {
     vi.resetModules();
     let calls = 0;
-    let now = 1_000_000;
-    const nowSpy = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    let monoNow = 1_000;
+    let wallNow = 1_000_000;
+    const perfSpy = vi.spyOn(performance, 'now').mockImplementation(() => monoNow);
+    const nowSpy = vi.spyOn(Date, 'now').mockImplementation(() => wallNow);
     let rejectFirst!: (err: Error) => void;
     let resolveSecond!: (value: { account: () => object }) => void;
     const unhandled: unknown[] = [];
@@ -103,11 +105,14 @@ describe('getFaucetDecimals timeout (review finding 22)', () => {
       const { getTokenInfo, TOKEN_INFO_INFLIGHT_MAX_MS } = await import('../../src/lib/tokenAmounts');
       const faucet = '0x7cf0a4456218bfb111c55a10d5435a';
       await expect(getTokenInfo(faucet, 15)).rejects.toThrow('did not respond in time');
-      now += TOKEN_INFO_INFLIGHT_MAX_MS - 1;
+      monoNow += TOKEN_INFO_INFLIGHT_MAX_MS - 1;
+      wallNow += TOKEN_INFO_INFLIGHT_MAX_MS - 1;
       await expect(getTokenInfo(faucet, 15)).rejects.toThrow('did not respond in time');
       expect(calls).toBe(1);
 
-      now += 1;
+      monoNow += 1;
+      // Step wall clock backward past the eviction window: monotonic time must still evict.
+      wallNow -= 120_000;
       const retryPromise = getTokenInfo(faucet, 200);
       expect(calls).toBe(2);
 
@@ -123,6 +128,7 @@ describe('getFaucetDecimals timeout (review finding 22)', () => {
       expect(unhandled).toEqual([]);
       vi.doUnmock('@miden-sdk/miden-sdk');
     } finally {
+      perfSpy.mockRestore();
       nowSpy.mockRestore();
       process.off('unhandledRejection', onUnhandled);
     }
