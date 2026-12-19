@@ -402,7 +402,7 @@ export interface MultisigContextValue {
   setError: (error: string | null) => void;
 
   // Wallet actions
-  runAccountAction: <T>(lockId: string, run: () => Promise<T>) => Promise<{ ok: true; value: T } | { ok: false }>;
+  runAccountAction: <T>(lockId: string, run: () => Promise<T>, opts?: { silent?: boolean }) => Promise<{ ok: true; value: T } | { ok: false }>;
   connectMidenWallet: () => Promise<void>;
   disconnectMidenWallet: () => Promise<void>;
   openParaModal: () => void;
@@ -668,9 +668,10 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
   const runAccountAction = useCallback(async <T,>(
     lockId: string,
     run: () => Promise<T>,
+    opts?: { silent?: boolean },
   ): Promise<{ ok: true; value: T } | { ok: false }> => {
     if (accountOperationBusy || creatingRef.current || loadingAccountRef.current || !opLock.current.tryAcquire(lockId)) {
-      toast.error("Finish or cancel the current account operation before starting another wallet action.");
+      if (!opts?.silent) toast.error("Finish or cancel the current account operation before starting another wallet action.");
       return { ok: false };
     }
     setWalletActionBusy(true);
@@ -747,10 +748,11 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
 
   const previousLedgerSigner = useRef(ledger.signer);
   useEffect(() => {
+    if (accountOperationBusy || creatingRef.current || loadingAccountRef.current || opLock.current.holder !== null) return;
     const previous = previousLedgerSigner.current;
     previousLedgerSigner.current = ledger.signer;
     if (ledger.signer && ledger.signer !== previous) setWalletSource("ledger");
-  }, [ledger.signer, setWalletSource]);
+  }, [ledger.signer, accountOperationBusy, setWalletSource]);
 
   // A loaded account is bound to the Ledger signer it was loaded with. Unload
   // it when that signer goes away or is swapped for another address.
@@ -789,20 +791,22 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
 
   const wasParaConnected = useRef(false);
   useEffect(() => {
+    if (accountOperationBusy || creatingRef.current || loadingAccountRef.current || opLock.current.holder !== null) return;
     if (paraSession.connected && !wasParaConnected.current) {
       setWalletSource("para");
       if (paraModalOpen) setParaModalOpen(false);
     }
     wasParaConnected.current = paraSession.connected;
-  }, [paraSession.connected, paraModalOpen, setWalletSource]);
+  }, [paraSession.connected, paraModalOpen, accountOperationBusy, setWalletSource]);
 
   const wasMidenConnected = useRef(false);
   useEffect(() => {
+    if (accountOperationBusy || creatingRef.current || loadingAccountRef.current || opLock.current.holder !== null) return;
     if (midenWalletSession.connected && !wasMidenConnected.current) {
       setWalletSource("miden-wallet");
     }
     wasMidenConnected.current = midenWalletSession.connected;
-  }, [midenWalletSession.connected, setWalletSource]);
+  }, [midenWalletSession.connected, accountOperationBusy, setWalletSource]);
 
   // Attempt to auto-connect external wallets once the Miden client exists. The
   // wallet's connect handler derives the key commitment with the SDK's WASM,
@@ -810,15 +814,26 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
   // mount) fails in that handler and leaves the wallet "not connected".
   const autoConnectAttempted = useRef(false);
   useEffect(() => {
-    if (!midenClient || autoConnectAttempted.current || creatingRef.current || loadingAccountRef.current || opLock.current.holder !== null) return;
-    autoConnectAttempted.current = true;
+    if (
+      clientStartup.phase !== "ready"
+      || autoConnectAttempted.current
+      || accountOperationBusy
+      || creatingRef.current
+      || loadingAccountRef.current
+      || opLock.current.holder !== null
+    ) return;
     const savedSource = localStorage.getItem("currentWalletSource");
-    if (savedSource === "miden-wallet") {
-      connectMidenWalletRaw().catch(() => {
+    if (savedSource !== "miden-wallet") {
+      autoConnectAttempted.current = true;
+      return;
+    }
+    void runAccountAction("connect-wallet", async () => {
+      autoConnectAttempted.current = true;
+      await connectMidenWalletRaw().catch(() => {
         // Silently ignore auto-connect failures
       });
-    }
-  }, [connectMidenWalletRaw, midenClient, accountOperationBusy]);
+    }, { silent: true });
+  }, [clientStartup.phase, accountOperationBusy, runAccountAction, connectMidenWalletRaw]);
 
   // Null means "not connected": an external wallet source never borrows the
   // browser's local key.
@@ -1726,7 +1741,12 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       || loadingAccountRef.current
       || opLock.current.holder !== null
     ) {
-      autoLoadAttemptedRef.current = true;
+      const deferringForLock =
+        multisigRef.current === null
+        && !creatingRef.current
+        && !loadingAccountRef.current
+        && (opLock.current.holder === "connect-wallet" || opLock.current.holder === "connect-guardian-startup");
+      if (!deferringForLock) autoLoadAttemptedRef.current = true;
       return;
     }
 
@@ -1755,7 +1775,12 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         || loadingAccountRef.current
         || opLock.current.holder !== null
       ) {
-        autoLoadAttemptedRef.current = true;
+        const deferringForLock =
+          multisigRef.current === null
+          && !creatingRef.current
+          && !loadingAccountRef.current
+          && (opLock.current.holder === "connect-wallet" || opLock.current.holder === "connect-guardian-startup");
+        if (!deferringForLock) autoLoadAttemptedRef.current = true;
         return;
       }
       autoLoadAttemptedRef.current = true;
@@ -1771,6 +1796,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
     paraSession.connected,
     midenWalletSession.connected,
     walletSource,
+    accountOperationBusy,
   ]);
 
   // Internal unlocked sync: callers either hold `opLock` or go through `handleSync`.
@@ -2115,13 +2141,17 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
 
   const handleDirectAdminAction = useCallback(
     async (recipe: Omit<AdminRecipe, "saltHex" | "boundBlockNum" | "noteIdHex">): Promise<string> => {
-      if (walletSource !== "miden-wallet" || !midenWalletSession.connected || !midenWalletSession.address) {
-        throw new Error("Connect Bread first");
-      }
-      const built = await buildDirectAdminTransactionRequest({ ...recipe, saltHex: "", boundBlockNum: 0 });
-      return submitDirectAdminAction(midenWalletAdapter, midenWalletSession.address, built);
+      const outcome = await runAccountAction("direct-admin", async () => {
+        if (walletSource !== "miden-wallet" || !midenWalletSession.connected || !midenWalletSession.address) {
+          throw new Error("Connect Bread first");
+        }
+        const built = await buildDirectAdminTransactionRequest({ ...recipe, saltHex: "", boundBlockNum: 0 });
+        return submitDirectAdminAction(midenWalletAdapter, midenWalletSession.address, built);
+      }, { silent: true });
+      if (!outcome.ok) throw new UserFacingError("Finish or cancel the current account operation before submitting.");
+      return outcome.value;
     },
-    [walletSource, midenWalletSession, midenWalletAdapter],
+    [runAccountAction, walletSource, midenWalletSession, midenWalletAdapter],
   );
 
   // Creates the private send proposal only. The note is delivered after the

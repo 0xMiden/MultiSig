@@ -207,8 +207,8 @@ function SignerAccounts({ signer, guardianUrl, busy, copied, onCopy }: {
 
   const find = async () => {
     if (busy) return;
-    const gen = ++lookupGenRef.current;
-    const outcome = await runAccountAction("lookup-signer-accounts", async () => {
+    await runAccountAction("lookup-signer-accounts", async () => {
+      const gen = ++lookupGenRef.current;
       setState({ status: "loading" });
       try {
         const accounts = await lookupSignerAccounts(lookupClientFor(guardianUrl), signer);
@@ -217,7 +217,6 @@ function SignerAccounts({ signer, guardianUrl, busy, copied, onCopy }: {
         if (lookupGenRef.current === gen) setState({ status: "error", message: err instanceof Error ? err.message : String(err) });
       }
     });
-    if (!outcome.ok && lookupGenRef.current === gen) setState({ status: "idle" });
   };
 
   return (

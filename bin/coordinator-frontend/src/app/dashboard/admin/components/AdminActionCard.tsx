@@ -8,7 +8,7 @@ import type { AdminAction, AdminActionArgs, AdminRecipe } from '@/lib/admin/reci
 import { describeAdminRecipe } from '@/lib/admin/describe';
 import { runGuardrails, type GuardrailResult } from '@/lib/admin/guardrails';
 import { ValidationError } from '@/lib/admin/validation';
-import { describeExecutionError } from '@/lib/errors';
+import { describeExecutionError, UserFacingError } from '@/lib/errors';
 import { accountIdHexFromBech32, currentSenderAccountId, recipeSenderChanged, stepAfterGuardrails, type ActionSender } from '@/lib/admin/directAction';
 import { shortFaucetId } from '@/lib/tokenAmounts';
 import type { FaucetBytesState } from '@/hooks/useAdminTargets';
@@ -197,10 +197,12 @@ export function AdminActionCard({
       onSubmitted?.();
     } catch (err) {
       toast.error(
-        describeExecutionError(
-          err,
-          direct ? `Failed to ${title.toLowerCase()} via Bread` : `Failed to create the ${title.toLowerCase()} proposal`,
-        ),
+        err instanceof UserFacingError
+          ? err.message
+          : describeExecutionError(
+              err,
+              direct ? `Failed to ${title.toLowerCase()} via Bread` : `Failed to create the ${title.toLowerCase()} proposal`,
+            ),
       );
     } finally {
       setSubmitting(false);
@@ -243,7 +245,7 @@ export function AdminActionCard({
           <button
             type="button"
             onClick={() => void handleContinue()}
-            disabled={checkingGuardrails || (!direct && accountOperationBusy)}
+            disabled={checkingGuardrails || accountOperationBusy}
             className="h-10 rounded-[8px] bg-[#FF5500] hover:bg-[#E64A00] text-white text-[13px] font-[500] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
           >
             {checkingGuardrails ? 'Checking…' : (submitLabel ?? 'Continue')}
@@ -310,7 +312,7 @@ export function AdminActionCard({
             <button
               type="button"
               onClick={() => void handleSubmit()}
-              disabled={submitting || (!direct && accountOperationBusy)}
+              disabled={submitting || accountOperationBusy}
               className="flex-[2] h-10 rounded-[8px] bg-[#28A857] hover:bg-[#239E4C] text-white text-[13px] font-[500] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
             >
               {direct ? (submitting ? 'Waiting for Bread…' : 'Sign with Bread') : submitting ? 'Creating…' : 'Create Proposal'}
