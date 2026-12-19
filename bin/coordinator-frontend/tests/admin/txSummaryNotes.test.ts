@@ -66,9 +66,11 @@ describe('extractProposalOutputNoteIds', () => {
   it('AdminProposalList and useAdminNoteConsumption gate polling on binding status and committed note id', () => {
     const rowSource = readFileSync(new URL('../../src/app/dashboard/admin/components/AdminProposalList.tsx', import.meta.url), 'utf8');
     const hookSource = readFileSync(new URL('../../src/hooks/useAdminNoteConsumption.ts', import.meta.url), 'utf8');
+    expect(rowSource).toContain("const consumptionRecipe = binding?.status === 'mismatch' || binding?.status === 'unreadable' ? null : recipe;");
     expect(rowSource).toMatch(/useAdminNoteConsumption\(proposal,\s*consumptionRecipe,\s*binding\?\.status\)/);
     expect(hookSource).toMatch(/await initAdminWasm\(\);\s*if \(cancelled\) return;/);
-    expect(hookSource).toContain('proposalCommitsOutputNote(proposal, noteIdHex)');
+    expect(hookSource).toMatch(/if \(!proposalCommitsOutputNote\(proposal, noteIdHex\)\) \{[\s\S]{0,200}return;\s*\}/);
+    expect(hookSource).toContain("bindingStatus === 'mismatch' || bindingStatus === 'unreadable'");
     expect(hookSource).toContain('[baseState, recipe, midenClient, proposal.id, proposal.txSummary, bindingStatus]');
   });
 });

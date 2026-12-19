@@ -141,6 +141,6 @@ describe('ApproveModal close effect', () => {
     const closeEffect = source.match(/useEffect\(\(\)\s*=>\s*\{\s*if\s*\(!open\)[\s\S]*?\},\s*\[open\]\);/);
     expect(closeEffect?.[0]).toMatch(/batchRunRef\.current\s*\+=\s*1;/);
     expect(closeEffect?.[0]).toMatch(/setBatchSigning\(false\);/);
-    expect(source).toMatch(/batchRunRef\.current\s*===\s*run\)\s*setBatchSigning\(false\);/);
+    expect(source).toMatch(/if\s*\(!shouldContinue\(\)\)\s*\{\s*if\s*\(mountedRef\.current\s*&&\s*batchRunRef\.current\s*===\s*run\)\s*setBatchSigning\(false\);\s*return;/);
   });
 });
