@@ -72,10 +72,42 @@ export async function fetchNoteKind(
     freeAll,
   );
   try {
-    const full = fetched[0]?.asInputNote()?.note();
-    return full ? kinds.get(full.script().root().toHex().toLowerCase()) : undefined;
+    const first = fetched[0];
+    if (!first) return undefined;
+    const inputNote = first.asInputNote();
+    try {
+      const note = inputNote?.note();
+      if (!note) return undefined;
+      try {
+        const script = note.script();
+        try {
+          const root = script.root();
+          try {
+            return kinds.get(root.toHex().toLowerCase());
+          } finally {
+            freeSafe(root);
+          }
+        } finally {
+          freeSafe(script);
+        }
+      } finally {
+        freeSafe(note);
+      }
+    } finally {
+      freeSafe(inputNote);
+    }
   } finally {
     freeAll(fetched);
+  }
+}
+
+function freeSafe(handle: unknown): void {
+  try {
+    if (handle && typeof (handle as { free?: unknown }).free === 'function') {
+      (handle as { free: () => void }).free();
+    }
+  } catch {
+    // Best-effort WASM cleanup.
   }
 }
 

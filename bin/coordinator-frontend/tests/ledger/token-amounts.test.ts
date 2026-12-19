@@ -38,26 +38,41 @@ describe('formatTokenAmount (review C4)', () => {
 });
 
 describe('getFaucetDecimals timeout (review finding 22)', () => {
-  it('gives up on a stalled lookup and does not cache the failure', async () => {
+  it('reuses the in-flight lookup across timeouts and retries only after settlement', async () => {
     vi.resetModules();
     let calls = 0;
-    // Stub every SDK piece the lookup touches: a reset module graph has no
-    // initialised WASM, and the node's stall is what is under test.
-    vi.doMock('@miden-sdk/miden-sdk', () => ({
-      AccountId: { fromHex: (hex: string) => hex },
-      BasicFungibleFaucetComponent: { fromAccount: () => ({ decimals: () => 6, symbol: () => ({ toString: () => 'TST' }) }) },
-      Endpoint: class {},
-      RpcClient: class {
-        getAccountDetails() { calls += 1; return new Promise(() => {}); }
-        free() {}
-      },
-    }));
-    const { getFaucetDecimals } = await import('../../src/lib/tokenAmounts');
-    const faucet = '0x7cf0a4456218bfb111c55a10d5435a';
-    await expect(getFaucetDecimals(faucet, 20)).rejects.toThrow('did not respond in time');
-    await expect(getFaucetDecimals(faucet, 20)).rejects.toThrow('did not respond in time');
-    expect(calls).toBe(2);
-    vi.doUnmock('@miden-sdk/miden-sdk');
+    let rejectPending!: (err: Error) => void;
+    const unhandled: unknown[] = [];
+    const onUnhandled = (err: unknown) => { unhandled.push(err); };
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      vi.doMock('@miden-sdk/miden-sdk', () => ({
+        AccountId: { fromHex: (hex: string) => hex },
+        BasicFungibleFaucetComponent: { fromAccount: () => ({ decimals: () => 6, symbol: () => ({ toString: () => 'TST' }) }) },
+        Endpoint: class {},
+        RpcClient: class {
+          getAccountDetails() {
+            calls += 1;
+            if (calls === 1) return new Promise((_, reject) => { rejectPending = reject; });
+            return Promise.reject(new Error('node down'));
+          }
+          free() {}
+        },
+      }));
+      const { getFaucetDecimals } = await import('../../src/lib/tokenAmounts');
+      const faucet = '0x7cf0a4456218bfb111c55a10d5435a';
+      await expect(getFaucetDecimals(faucet, 20)).rejects.toThrow('did not respond in time');
+      await expect(getFaucetDecimals(faucet, 20)).rejects.toThrow('did not respond in time');
+      expect(calls).toBe(1);
+      rejectPending(new Error('node down'));
+      await new Promise((r) => setTimeout(r, 15));
+      await expect(getFaucetDecimals(faucet, 20)).rejects.toThrow('node down');
+      expect(calls).toBe(2);
+      expect(unhandled).toEqual([]);
+      vi.doUnmock('@miden-sdk/miden-sdk');
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
   });
 });
 
@@ -85,6 +100,42 @@ describe('getTokenInfo (review finding 3)', () => {
   it('labels a token without a symbol by its faucet id, never by a well-known name', async () => {
     const { getTokenInfo } = await load('   ');
     await expect(getTokenInfo('0x1234567890abcdef1234567890abcd')).resolves.toEqual({ decimals: 8, symbol: '0x123456…abcd' });
+    vi.doUnmock('@miden-sdk/miden-sdk');
+  });
+
+  it('frees every WASM handle allocated by fetchTokenInfo', async () => {
+    vi.resetModules();
+    const accountIdFree = vi.fn();
+    const fetchedFree = vi.fn();
+    const accountFree = vi.fn();
+    const faucetFree = vi.fn();
+    const symbolFree = vi.fn();
+    const rpcFree = vi.fn();
+    vi.doMock('@miden-sdk/miden-sdk', () => ({
+      AccountId: { fromHex: () => ({ free: accountIdFree }) },
+      BasicFungibleFaucetComponent: {
+        fromAccount: () => ({
+          decimals: () => 6,
+          symbol: () => ({ toString: () => 'USDCX', free: symbolFree }),
+          free: faucetFree,
+        }),
+      },
+      Endpoint: class {},
+      RpcClient: class {
+        async getAccountDetails() {
+          return { account: () => ({ free: accountFree }), free: fetchedFree };
+        }
+        free() { rpcFree(); }
+      },
+    }));
+    const { getTokenInfo } = await import('../../src/lib/tokenAmounts');
+    await expect(getTokenInfo('0x7cf0a4456218bfb111c55a10d5435a')).resolves.toEqual({ decimals: 6, symbol: 'USDCX' });
+    expect(accountIdFree).toHaveBeenCalledTimes(1);
+    expect(fetchedFree).toHaveBeenCalledTimes(1);
+    expect(accountFree).toHaveBeenCalledTimes(1);
+    expect(faucetFree).toHaveBeenCalledTimes(1);
+    expect(symbolFree).toHaveBeenCalledTimes(1);
+    expect(rpcFree).toHaveBeenCalledTimes(1);
     vi.doUnmock('@miden-sdk/miden-sdk');
   });
 });

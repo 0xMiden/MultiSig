@@ -51,7 +51,18 @@ export interface TokenInfo {
   symbol: string;
 }
 
-const tokenInfoCache = new Map<string, Promise<TokenInfo>>();
+const tokenInfoCache = new Map<string, TokenInfo>();
+const tokenInfoInFlight = new Map<string, Promise<TokenInfo>>();
+
+function freeSafe(handle: unknown): void {
+  try {
+    if (handle && typeof (handle as { free?: unknown }).free === 'function') {
+      (handle as { free: () => void }).free();
+    }
+  } catch {
+    // Best-effort WASM cleanup.
+  }
+}
 
 /** Upper bound on the metadata lookup; the SDK's RPC transport has no deadline of its own. */
 export const DECIMALS_LOOKUP_TIMEOUT_MS = DEFAULT_RPC_TIMEOUT_MS;
@@ -60,25 +71,37 @@ export const DECIMALS_LOOKUP_TIMEOUT_MS = DEFAULT_RPC_TIMEOUT_MS;
  * Decimals and symbol of a fungible faucet, read from its on-chain metadata
  * without importing the faucet into the local store. Throws when the faucet is
  * not a readable public fungible faucet, so callers fail closed instead of
- * guessing. Cached per faucet; failures are not cached.
+ * guessing. Cached per faucet; failures are not cached, while an in-flight
+ * lookup is reused across caller timeouts so slow nodes do not multiply RPCs.
  */
 export function getTokenInfo(
   faucetId: string,
   timeoutMs: number = DECIMALS_LOOKUP_TIMEOUT_MS,
 ): Promise<TokenInfo> {
   const key = faucetId.trim().toLowerCase();
-  let pending = tokenInfoCache.get(key);
-  if (!pending) {
-    pending = withTimeout(
-      fetchTokenInfo(key),
-      timeoutMs,
-      `Could not read token details for ${key}: the Miden node did not respond in time.`,
-    );
-    tokenInfoCache.set(key, pending);
-    // Do not cache failures: a transient RPC error must not stick.
-    pending.catch(() => tokenInfoCache.delete(key));
+  const cached = tokenInfoCache.get(key);
+  if (cached) return Promise.resolve(cached);
+  let raw = tokenInfoInFlight.get(key);
+  if (!raw) {
+    raw = fetchTokenInfo(key);
+    tokenInfoInFlight.set(key, raw);
+    // Do not cache failures: only resolved values persist; in-flight entry clears on settle.
+    raw
+      .then(
+        (info) => {
+          tokenInfoCache.set(key, info);
+        },
+        () => {},
+      )
+      .finally(() => {
+        tokenInfoInFlight.delete(key);
+      });
   }
-  return pending;
+  return withTimeout(
+    raw,
+    timeoutMs,
+    `Could not read token details for ${key}: the Miden node did not respond in time.`,
+  );
 }
 
 export async function getFaucetDecimals(
@@ -90,22 +113,34 @@ export async function getFaucetDecimals(
 
 async function fetchTokenInfo(faucetId: string): Promise<TokenInfo> {
   const rpc = new RpcClient(new Endpoint(MIDEN_RPC_URL));
+  let accountId: ReturnType<typeof AccountId.fromHex> | undefined;
+  let fetched: Awaited<ReturnType<typeof rpc.getAccountDetails>> | undefined;
+  let account: ReturnType<NonNullable<typeof fetched>['account']> | undefined;
+  let faucet: ReturnType<typeof BasicFungibleFaucetComponent.fromAccount> | undefined;
+  let symObj: ReturnType<NonNullable<typeof faucet>['symbol']> | undefined;
   try {
-    const fetched = await rpc.getAccountDetails(AccountId.fromHex(faucetId));
-    const account = fetched.account();
+    accountId = AccountId.fromHex(faucetId);
+    fetched = await rpc.getAccountDetails(accountId);
+    account = fetched.account();
     if (!account) throw new Error('faucet state is private');
-    const faucet = BasicFungibleFaucetComponent.fromAccount(account);
+    faucet = BasicFungibleFaucetComponent.fromAccount(account);
     const decimals = faucet.decimals();
     if (!Number.isInteger(decimals) || decimals < 0 || decimals > 18) {
       throw new Error(`unexpected decimals ${decimals}`);
     }
-    const symbol = faucet.symbol().toString().trim();
+    symObj = faucet.symbol();
+    const symbol = symObj.toString().trim();
     return { decimals, symbol: symbol || shortFaucetId(faucetId) };
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err);
     throw new Error(`Could not read token details for ${faucetId}: ${reason}`);
   } finally {
-    rpc.free();
+    freeSafe(symObj);
+    freeSafe(faucet);
+    freeSafe(account);
+    freeSafe(fetched);
+    freeSafe(accountId);
+    freeSafe(rpc);
   }
 }
 

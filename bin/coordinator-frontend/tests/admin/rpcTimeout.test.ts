@@ -224,19 +224,68 @@ describe('direct RpcClient timeouts', () => {
     checks.free();
   });
 
-  it('frees FetchedNote entries in fetchNoteKind on normal return, error, and late timeout resolution', async () => {
+  it('frees FetchedNote entries and intermediate handles in fetchNoteKind on normal return, error, and late timeout resolution', async () => {
     const f1 = vi.fn();
     const f2 = vi.fn();
+    const inputNoteFree = vi.fn();
+    const noteFree = vi.fn();
+    const scriptFree = vi.fn();
+    const rootFree = vi.fn();
     const kinds = new Map([['0xabc', 'mint']]);
     const okClient = {
       getNotesById: () => Promise.resolve([
-        { asInputNote: () => ({ note: () => ({ script: () => ({ root: () => ({ toHex: () => '0xabc' }) }) }) }), free: f1 },
+        {
+          asInputNote: () => ({
+            note: () => ({
+              script: () => ({
+                root: () => ({ toHex: () => '0xabc', free: rootFree }),
+                free: scriptFree,
+              }),
+              free: noteFree,
+            }),
+            free: inputNoteFree,
+          }),
+          free: f1,
+        },
         { asInputNote: () => undefined, free: f2 },
       ]),
     };
     await expect(fetchNoteKind(okClient as never, {} as NoteId, kinds, 500)).resolves.toBe('mint');
     expect(f1).toHaveBeenCalledTimes(1);
     expect(f2).toHaveBeenCalledTimes(1);
+    expect(inputNoteFree).toHaveBeenCalledTimes(1);
+    expect(noteFree).toHaveBeenCalledTimes(1);
+    expect(scriptFree).toHaveBeenCalledTimes(1);
+    expect(rootFree).toHaveBeenCalledTimes(1);
+
+    const innerInputFree = vi.fn();
+    const innerNoteFree = vi.fn();
+    const innerScriptFree = vi.fn();
+    const innerRootFree = vi.fn();
+    const innerErrFree = vi.fn();
+    const innerErrClient = {
+      getNotesById: () => Promise.resolve([
+        {
+          asInputNote: () => ({
+            note: () => ({
+              script: () => ({
+                root: () => ({ toHex: () => { throw new Error('bad root'); }, free: innerRootFree }),
+                free: innerScriptFree,
+              }),
+              free: innerNoteFree,
+            }),
+            free: innerInputFree,
+          }),
+          free: innerErrFree,
+        },
+      ]),
+    };
+    await expect(fetchNoteKind(innerErrClient as never, {} as NoteId, kinds, 500)).rejects.toThrow('bad root');
+    expect(innerErrFree).toHaveBeenCalledTimes(1);
+    expect(innerInputFree).toHaveBeenCalledTimes(1);
+    expect(innerNoteFree).toHaveBeenCalledTimes(1);
+    expect(innerScriptFree).toHaveBeenCalledTimes(1);
+    expect(innerRootFree).toHaveBeenCalledTimes(1);
 
     const fErr = vi.fn();
     const errClient = {
