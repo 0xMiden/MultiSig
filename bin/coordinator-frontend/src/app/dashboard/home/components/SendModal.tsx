@@ -1,5 +1,5 @@
 "use client";
-import { useState, useMemo, useEffect, useCallback } from "react";
+import { useState, useMemo, useEffect, useCallback, useRef } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { useMultisig } from "@/contexts/MultisigContext";
 import { toHexAccountId } from "@/lib/helpers";
@@ -16,6 +16,7 @@ interface SendModalProps {
 const SendModal = ({ open, onClose }: SendModalProps) => {
   const { sendProposalDraft, clearSendProposalDraft } = useDashboardUI();
   const {
+    multisig,
     handleCreateP2idProposal,
     handleSendPrivateNote,
     privateSendProgress,
@@ -30,6 +31,11 @@ const SendModal = ({ open, onClose }: SendModalProps) => {
   const [success, setSuccess] = useState(false);
   const [isPrivate, setIsPrivate] = useState(false);
   const [submitGuard] = useState(() => createSubmitGuard());
+  const openRef = useRef(open);
+  openRef.current = open;
+  const accountIdRef = useRef(multisig?.accountId ?? null);
+  accountIdRef.current = multisig?.accountId ?? null;
+  const submitRunRef = useRef(0);
 
   useEffect(() => {
     if (!open || !sendProposalDraft) return;
@@ -46,19 +52,29 @@ const SendModal = ({ open, onClose }: SendModalProps) => {
     isPrivate && privateSendProgress.step !== "idle" && privateSendProgress.step !== "error";
 
   const closeAndReset = useCallback(() => {
+    submitRunRef.current += 1;
+    setSuccess(false);
     resetPrivateSendProgress();
     onClose();
   }, [onClose, resetPrivateSendProgress]);
+  const closeAndResetRef = useRef(closeAndReset);
+  closeAndResetRef.current = closeAndReset;
 
   useEffect(() => {
-    if (privateSendProgress.step === "done") {
-      const timer = setTimeout(() => {
-        setFormData({ recipientId: "", amount: "", faucetId: "" });
-        closeAndReset();
-      }, 1500);
-      return () => clearTimeout(timer);
-    }
-  }, [closeAndReset, privateSendProgress.step]);
+    if (open) return;
+    submitRunRef.current += 1;
+    setSuccess(false);
+    resetPrivateSendProgress();
+  }, [open, resetPrivateSendProgress]);
+
+  useEffect(() => {
+    if (!open || (!success && privateSendProgress.step !== "done")) return;
+    const timer = setTimeout(() => {
+      setFormData({ recipientId: "", amount: "", faucetId: "" });
+      closeAndResetRef.current();
+    }, 1500);
+    return () => clearTimeout(timer);
+  }, [open, success, privateSendProgress.step]);
 
   const vaultBalances = useMemo(
     () => detectedConfig?.vaultBalances ?? [],
@@ -75,6 +91,7 @@ const SendModal = ({ open, onClose }: SendModalProps) => {
 
   const handleSubmit = async () => {
     await submitGuard.run(async () => {
+      if (success || privateSendProgress.step === "done") return;
       setError(null);
       if (!formData.recipientId.trim()) { setError("Recipient account ID is required"); return; }
       if (!formData.faucetId.trim()) { setError("Please select a token"); return; }
@@ -90,6 +107,8 @@ const SendModal = ({ open, onClose }: SendModalProps) => {
         return;
       }
       if (amount > selectedBalance) { setError("Amount exceeds the available balance"); return; }
+      const run = ++submitRunRef.current;
+      const startAccountId = accountIdRef.current;
       try {
         const recipientHex = toHexAccountId(formData.recipientId.trim());
         if (isPrivate) {
@@ -97,10 +116,13 @@ const SendModal = ({ open, onClose }: SendModalProps) => {
           return;
         }
         await handleCreateP2idProposal(recipientHex, formData.faucetId.trim(), amount);
-        setSuccess(true);
-        setTimeout(() => { setSuccess(false); setFormData({ recipientId: "", amount: "", faucetId: "" }); onClose(); }, 1500);
+        if (openRef.current && submitRunRef.current === run && accountIdRef.current === startAccountId) {
+          setSuccess(true);
+        }
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Failed to create send proposal");
+        if (openRef.current && submitRunRef.current === run && accountIdRef.current === startAccountId) {
+          setError(err instanceof Error ? err.message : "Failed to create send proposal");
+        }
       }
     });
   };
@@ -269,7 +291,7 @@ const SendModal = ({ open, onClose }: SendModalProps) => {
                   </button>
                   <button
                     onClick={handleSubmit}
-                    disabled={accountOperationBusy || creatingProposal || !formData.recipientId || !formData.amount || !formData.faucetId || token.status !== "ready"}
+                    disabled={accountOperationBusy || creatingProposal || success || privateSendProgress.step === "done" || !formData.recipientId || !formData.amount || !formData.faucetId || token.status !== "ready"}
                     className="flex-[2] h-10 rounded-[8px] bg-[#FF5500] hover:bg-[#E64A00] text-white text-[13px] font-[500] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
                   >
                     {creatingProposal

@@ -201,16 +201,23 @@ describe('MultisigContext and login page session guards', () => {
     expect(ctx).toMatch(/const connectMidenWallet = useCallback\(async \(\) => \{\s*await startMidenWalletConnect\(\{ silent: false \}\);\s*\}, \[startMidenWalletConnect\]\);/);
     const disconnectWalletFn = ctx.slice(ctx.indexOf('const disconnectMidenWallet = useCallback('), ctx.indexOf('const openParaModal = useCallback('));
     expect(disconnectWalletFn).toMatch(/autoConnectAttempted\.current = true;\s*if \(opLock\.current\.holder === "connect-wallet"\) \{\s*if \(!walletConnectCtrl\.cancel\(\)\) return;\s*void disconnectMidenWalletRaw\(\)\.catch\([\s\S]{0,40}\);\s*setMidenWalletAdapter\(/);
-    expect(disconnectWalletFn).toContain('runAccountAction("disconnect-wallet", async () => {');
+    expect(disconnectWalletFn).toMatch(/runAccountAction\("disconnect-wallet", async \(\) => \{\s*try \{\s*await withTimeout\(disconnectMidenWalletRaw\(\), 2_000, "Bread disconnect timed out"\);\s*\} catch \(err\) \{\s*toast\.error\(classifyWalletError\(err\)\);\s*\} finally \{[\s\S]{0,220}setMidenWalletAdapter\(\s*new MidenWalletAdapter\(\{ appName: "Miden Multisig" \}\),\s*\);\s*\}\s*\}\);/);
     const startConnectFn = ctx.slice(ctx.indexOf('const startMidenWalletConnect = useCallback('), ctx.indexOf('const connectMidenWallet = useCallback('));
     expect(startConnectFn).toMatch(/runAccountAction\("connect-wallet", async \(\) => \{\s*autoConnectAttempted\.current = true;\s*await walletConnectCtrl\.start\(connectMidenWalletRaw,/);
     expect(ctx).toMatch(/connectingMidenWallet:\s*boolean;/);
     expect(ctx.slice(ctx.indexOf('const value = useMemo('))).toMatch(/connectingMidenWallet,[\s\S]*\}\),\s*\[[\s\S]*connectingMidenWallet,/);
     const useMidenWalletSrc = readFileSync(new URL('../../src/hooks/useMidenWallet.ts', import.meta.url), 'utf8');
     expect(useMidenWalletSrc).toContain('const adapterGen = ++adapterGenRef.current;');
-    expect(useMidenWalletSrc).toMatch(/if \(adapterGenRef\.current !== adapterGen\) return;/);
+    for (const [start, end] of [
+      ['const handleConnect = (address: string) => {', 'const handleDisconnect = () => {'],
+      ['const handleDisconnect = () => {', 'const handleError = (err: Error) => {'],
+      ['const handleError = (err: Error) => {', "adapter.on('connect', handleConnect);"],
+    ] as const) {
+      const handler = useMidenWalletSrc.slice(useMidenWalletSrc.indexOf(start), useMidenWalletSrc.indexOf(end));
+      expect(handler).toContain('if (adapterGenRef.current !== adapterGen) return;');
+    }
     expect(useMidenWalletSrc).toMatch(/if \(connectAttemptRef\.current === attempt && adapterGenRef\.current === adapterGen\) connectingRef\.current = false;/);
-    expect(useMidenWalletSrc).toMatch(/const disconnect = useCallback\(async \(\) => \{\s*if \(!adapter\) return;\s*adapterGenRef\.current \+= 1;\s*connectAttemptRef\.current \+= 1;\s*connectingRef\.current = false;\s*setConnectError\(null\);/);
+    expect(useMidenWalletSrc).toMatch(/const disconnect = useCallback\(async \(\) => \{\s*if \(!adapter\) return;\s*adapterGenRef\.current \+= 1;\s*connectAttemptRef\.current \+= 1;\s*connectingRef\.current = false;\s*setConnectError\(null\);\s*setSession\(\{[\s\S]{0,140}connected:\s*false[\s\S]{0,120}\}\);\s*await adapter\.disconnect\(\);/);
     const openParaModalFn = ctx.slice(ctx.indexOf('const openParaModal = useCallback('), ctx.indexOf('// What consumers see:'));
     expect(openParaModalFn).toMatch(/if \(accountOperationBusy \|\| creatingRef\.current \|\| loadingAccountRef\.current \|\| opLock\.current\.holder !== null\) \{[\s\S]{0,160}return;\s*\}\s*setParaModalOpen\(true\);/);
     expect(openParaModalFn).toMatch(/\},\s*\[accountOperationBusy\]\);/);
@@ -225,6 +232,7 @@ describe('MultisigContext and login page session guards', () => {
     const sendPrivateFn = ctx.slice(ctx.indexOf('const handleSendPrivateNote = useCallback('), ctx.indexOf('const resetPrivateSendProgress = useCallback('));
     expect(sendPrivateFn).toMatch(/if \(creatingRef\.current \|\| loadingAccountRef\.current \|\| opLock\.current\.holder !== null\)\s*throw new UserFacingError\(/);
     expect(sendPrivateFn.indexOf('opLock.current.holder !== null')).toBeLessThan(sendPrivateFn.indexOf('setPrivateSendProgress('));
+    expect(sendPrivateFn).toMatch(/const startMs = multisigRef\.current;[\s\S]*if \(multisigRef\.current === startMs\) setPrivateSendProgress\(\(prev\) => \(\{ \.\.\.prev, step: "done" \}\)\);/);
     const directAdminFn = ctx.slice(ctx.indexOf('const handleDirectAdminAction = useCallback('), ctx.indexOf('// Creates the private send proposal only.'));
     expect(directAdminFn).toMatch(/const outcome = await runAccountAction\("direct-admin", async \(\) => \{[\s\S]*?\}, \{ silent: true \}\);/);
     expect(directAdminFn).toMatch(/if \(!outcome\.ok\) throw new UserFacingError\(/);
@@ -234,7 +242,11 @@ describe('MultisigContext and login page session guards', () => {
     expect(adminActionCard).toContain('executionErrorMessage(');
     expect(adminActionCard).toMatch(/submitGuard\.run\(async \(\) => \{/);
     expect(adminActionCard).toMatch(/if \(run === continueRun\.current\) setCheckingGuardrails\(false\);/);
-    expect(adminActionCard).toContain('setCheckingGuardrails(false);');
+    const senderChangedEffect = adminActionCard.slice(
+      adminActionCard.indexOf('if (!senderChanged || submitting) return;'),
+      adminActionCard.indexOf('}, [senderChanged, submitting, step]);'),
+    );
+    expect(senderChangedEffect).toMatch(/if \(!senderChanged \|\| submitting\) return;[\s\S]*continueRun\.current \+= 1;\s*setCheckingGuardrails\(false\);/);
     const reviewStep = adminActionCard.slice(adminActionCard.indexOf("step === 'review'"));
     expect(findJsxOpeningTag(reviewStep, 'onClick={reset}')).toContain('disabled={submitting || accountOperationBusy}');
     expect(findJsxOpeningTag(adminActionCard, 'void handleContinue()')).toContain('disabled={checkingGuardrails || accountOperationBusy}');
@@ -246,7 +258,12 @@ describe('MultisigContext and login page session guards', () => {
     expect(receiveModal).toContain("executionErrorMessage(error, 'Failed to create the receive proposal')");
     expect(receiveModal).toMatch(/claimGuard\.run\(async \(\) => \{/);
     const sendModal = readFileSync(new URL('../../src/app/dashboard/home/components/SendModal.tsx', import.meta.url), 'utf8');
-    expect(sendModal).toMatch(/submitGuard\.run\(async \(\) => \{/);
+    expect(sendModal).toMatch(/submitGuard\.run\(async \(\) => \{\s*if \(success \|\| privateSendProgress\.step === "done"\) return;/);
+    expect(sendModal).toMatch(/closeAndReset = useCallback\(\(\) => \{\s*submitRunRef\.current \+= 1;\s*setSuccess\(false\);\s*resetPrivateSendProgress\(\);/);
+    expect(sendModal).toMatch(/if \(open\) return;\s*submitRunRef\.current \+= 1;\s*setSuccess\(false\);\s*resetPrivateSendProgress\(\);/);
+    expect(sendModal).toMatch(/if \(!open \|\| \(!success && privateSendProgress\.step !== "done"\)\) return;\s*const timer = setTimeout\(\(\) => \{[\s\S]{0,120}closeAndResetRef\.current\(\);\s*\}, 1500\);\s*return \(\) => clearTimeout\(timer\);/);
+    expect(sendModal).toMatch(/if \(openRef\.current && submitRunRef\.current === run && accountIdRef\.current === startAccountId\) \{\s*setSuccess\(true\);/);
+    expect(sendModal).toMatch(/disabled=\{accountOperationBusy \|\| creatingProposal \|\| success \|\| privateSendProgress\.step === "done"/);
     expect(createPage).toMatch(/createGuard\.run\(async \(\) => \{/);
     expect(loadPage).toMatch(/loadGuard\.run\(async \(\) => \{/);
     const bannerSrc = readFileSync(new URL('../../src/app/dashboard/components/AccountStatusBanner.tsx', import.meta.url), 'utf8');
@@ -320,11 +337,19 @@ describe('MultisigContext and login page session guards', () => {
     expect(header).toContain("setWalletSource('ledger'); setWalletPopoverOpen(false);");
     expect(header).toMatch(/walletSource !== 'ledger' && <button[\s\S]{0,220}disabled=\{accountOperationBusy\}[\s\S]{0,220}Use Ledger/);
     expect(taskbar).toMatch(/if \(ledger\.signer && walletSource !== 'ledger'\) setWalletSource\('ledger'\);\s*else ledger\.show\(\);/);
-    expect(header).toMatch(/connectingMidenWallet \? \([\s\S]{0,260}disconnectMidenWallet[\s\S]{0,220}CANCEL BREAD[\s\S]{0,80}\) : midenWalletSession\.connected \?/);
+    expect(header).toMatch(/connectingMidenWallet \? \([\s\S]{0,260}void disconnectMidenWallet\(\)[\s\S]{0,220}CANCEL BREAD[\s\S]{0,80}\) : midenWalletSession\.connected \?/);
     expect(hasDisabledJsxProp(findJsxOpeningTag(header, 'CANCEL BREAD'))).toBe(false);
-    expect(taskbar).toMatch(/connectingMidenWallet \? \([\s\S]{0,260}disconnectMidenWallet[\s\S]{0,220}Cancel Bread/);
+    expect(taskbar).toMatch(/connectingMidenWallet \? \([\s\S]{0,260}void disconnectMidenWallet\(\)[\s\S]{0,220}Cancel Bread/);
+    expect(hasDisabledJsxProp(findJsxOpeningTag(taskbar, 'Cancel Bread'))).toBe(false);
     const securitySrc = readFileSync(new URL('../../src/app/dashboard/settings/components/Security.tsx', import.meta.url), 'utf8');
-    expect(securitySrc).toMatch(/connectingMidenWallet \? \([\s\S]{0,260}disconnectMidenWallet[\s\S]{0,220}CANCEL BREAD/);
+    expect(securitySrc).toMatch(/connectingMidenWallet \? \([\s\S]{0,260}void disconnectMidenWallet\(\)[\s\S]{0,220}CANCEL BREAD/);
+    expect(hasDisabledJsxProp(findJsxOpeningTag(securitySrc, 'CANCEL BREAD'))).toBe(false);
+    const headerXTag = findJsxOpeningTag(header.slice(header.indexOf('midenWalletSession.connected ? (')), 'void disconnectMidenWallet()');
+    expect(hasDisabledJsxProp(headerXTag)).toBe(true);
+    expect(headerXTag).toContain('accountOperationBusy');
+    const securityDisconnectTag = findJsxOpeningTag(securitySrc.slice(securitySrc.indexOf('/* Disconnect Bread */')), 'void disconnectMidenWallet()');
+    expect(hasDisabledJsxProp(securityDisconnectTag)).toBe(true);
+    expect(securityDisconnectTag).toContain('accountOperationBusy');
     expect(hasDisabledJsxProp(findJsxOpeningTag(header, "setLocalKeyScheme('falcon')"))).toBe(true);
     expect(findJsxOpeningTag(header, "setLocalKeyScheme('falcon')")).toContain('accountOperationBusy');
     expect(hasDisabledJsxProp(findJsxOpeningTag(header, "setLocalKeyScheme('ecdsa')"))).toBe(true);

@@ -97,7 +97,7 @@ const Security = () => {
           {/* Disconnect Bread */}
           {midenWalletSession.connected && walletSource === 'miden-wallet' && (
             <button
-              onClick={disconnectMidenWallet}
+              onClick={() => void disconnectMidenWallet()}
               disabled={accountOperationBusy}
               className="mt-3 px-4 py-2 text-[12px] border border-red-300 text-red-600 rounded-sm hover:bg-red-50 disabled:opacity-50"
             >

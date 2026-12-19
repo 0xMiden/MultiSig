@@ -168,7 +168,7 @@ export function AppHeader() {
                       BREAD (connected)
                     </button>
                     <button
-                      onClick={() => disconnectMidenWallet()}
+                      onClick={() => void disconnectMidenWallet()}
                       disabled={accountOperationBusy}
                       className="px-2 py-2 text-[10px] text-red-500 hover:text-red-700 disabled:opacity-50"
                     >

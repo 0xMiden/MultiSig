@@ -57,6 +57,7 @@ import {
 } from "@/lib/proposalHistory";
 import { formatError, classifyWalletError, describeExecutionError, operationErrorMessage, UserFacingError } from "@/lib/errors";
 import { createWalletConnectController } from "@/lib/midenWalletConnect";
+import { withTimeout } from "@/lib/withTimeout";
 import {
   createMidenClient,
   initializeSigner as initSigner,
@@ -2170,15 +2171,18 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
     async (recipientId: string, faucetId: string, amount: bigint) => {
       if (creatingRef.current || loadingAccountRef.current || opLock.current.holder !== null)
         throw new UserFacingError("Finish or cancel the current account operation before creating a proposal.");
+      const startMs = multisigRef.current;
       setPrivateSendProgress({ step: "creating-proposal", totalNotes: 0, relayedNotes: 0 });
       try {
         await runProposalCreation("Private send", (ms) =>
           ms.createP2idProposal(recipientId, faucetId, amount, { noteType: NoteType.Private }),
         );
-        setPrivateSendProgress((prev) => ({ ...prev, step: "done" }));
+        if (multisigRef.current === startMs) setPrivateSendProgress((prev) => ({ ...prev, step: "done" }));
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Unknown error";
-        setPrivateSendProgress((prev) => ({ ...prev, step: "error", error: message }));
+        if (multisigRef.current === startMs) {
+          const message = err instanceof Error ? err.message : "Unknown error";
+          setPrivateSendProgress((prev) => ({ ...prev, step: "error", error: message }));
+        }
         throw err;
       }
     },
@@ -3137,12 +3141,17 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       return;
     }
     await runAccountAction("disconnect-wallet", async () => {
-      await disconnectMidenWalletRaw();
-      // Recreate the adapter so the next connect() gets a clean instance —
-      // the extension may leave window.midenWallet in a stale state after disconnect.
-      setMidenWalletAdapter(
-        new MidenWalletAdapter({ appName: "Miden Multisig" }),
-      );
+      try {
+        await withTimeout(disconnectMidenWalletRaw(), 2_000, "Bread disconnect timed out");
+      } catch (err) {
+        toast.error(classifyWalletError(err));
+      } finally {
+        // Recreate the adapter so the next connect() gets a clean instance —
+        // the extension may leave window.midenWallet in a stale state after disconnect.
+        setMidenWalletAdapter(
+          new MidenWalletAdapter({ appName: "Miden Multisig" }),
+        );
+      }
     });
   }, [runAccountAction, walletConnectCtrl, disconnectMidenWalletRaw]);
 
