@@ -89,6 +89,7 @@ import {
   deriveStartupState,
   postCreateSessionChange,
   resetStoreExclusively,
+  shouldRunStartupGuardianConnect,
   startHoldingStoreLock,
   storeResetNotice,
   waitForClientParts,
@@ -98,7 +99,7 @@ import { readNodeIdentity } from "@/lib/nodeRegistration";
 import { LOCAL_KEY_SCHEME_KEY, loadOrCreateSigner, localKeysAllowedOnNode } from "@/lib/signerOptions";
 import type { SignerInfo } from "@/types/psm";
 import type { WalletSource } from "@/wallets/types";
-import { canExecute, createOperationLock, getProposalActionState, liveProposals, openProposals, proposalsToVerify } from "@/lib/proposalActions";
+import { canExecute, createOperationLock, getProposalActionState, liveProposals, openProposals, proposalsToVerify, waitUntilLockFree } from "@/lib/proposalActions";
 import { extractProposalOutputNoteIds } from "@/lib/admin/txSummaryNotes";
 import { withProposalSignLock } from "@/lib/batchSign";
 import { useParaSession } from "@/hooks/useParaSession";
@@ -1112,6 +1113,9 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
           return { ok: false, error: "Account changed while connecting to Guardian." };
         }
         const commitGuardianClient = () => {
+          clientPartsRef.current = mc && msClient && commitment
+            ? { midenClient: mc, multisigClient: msClient, guardianCommitment: commitment, guardianPublicKey: pubkey }
+            : null;
           setGuardianCommitment(commitment);
           setGuardianPublicKey(pubkey);
           setMultisigClient(msClient);
@@ -1280,6 +1284,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
           setGuardianStatus("connected");
           return fail(`Could not connect to ${url}: ${msg}. Still using ${previousGuardianUrl}.`, false);
         }
+        clientPartsRef.current = null;
         setGuardianStatus("error");
         setGuardianCommitment("");
         setGuardianPublicKey(undefined);
@@ -1361,15 +1366,16 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         }
       }
 
-      while (opLock.current.holder !== null) {
-        await opLock.current.waitUntilFree();
-        if (startupRunRef.current !== run) return;
-      }
-      const connected = await connectToGuardianRef.current(guardianUrlRef.current, client);
-      if (startupRunRef.current === run) {
-        if (!connected.ok) setStartupError(connected.error);
-        // After connecting, which clears the account error.
-        else if (keyProblem) setError(keyProblem);
+      if (!(await waitUntilLockFree(opLock.current, () => startupRunRef.current !== run))) return;
+      if (shouldRunStartupGuardianConnect({ hasClientParts: clientPartsRef.current !== null, hasActiveAccount: multisigRef.current !== null })) {
+        const connected = await connectToGuardianRef.current(guardianUrlRef.current, client);
+        if (startupRunRef.current === run) {
+          if (!connected.ok) setStartupError(connected.error);
+          // After connecting, which clears the account error.
+          else if (keyProblem) setError(keyProblem);
+        }
+      } else if (startupRunRef.current === run && keyProblem) {
+        setError(keyProblem);
       }
     } catch (err) {
       if (startupRunRef.current === run) {

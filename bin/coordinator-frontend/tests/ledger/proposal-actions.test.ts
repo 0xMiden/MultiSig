@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { canExecute, createOperationLock, createSubmitGuard, getProposalActionState, liveProposals, singleSignerReceivePending, proposalButtonBusy, proposalsToVerify } from '../../src/lib/proposalActions';
+import { canExecute, createOperationLock, createSubmitGuard, getProposalActionState, liveProposals, singleSignerReceivePending, proposalButtonBusy, proposalsToVerify, waitUntilLockFree } from '../../src/lib/proposalActions';
+import { shouldRunStartupGuardianConnect } from '../../src/lib/clientStartup';
 
 const SIGNER = `0x${'1'.repeat(64)}`;
 const config = { threshold: 2, signerCommitments: [SIGNER], procedureThresholds: [] } as never;
@@ -94,18 +95,53 @@ describe('signing is one operation at a time (Ledger, WASM and Guardian calls mu
     await Promise.all([w1, w2]);
     expect(woken).toBe(2);
 
-    // Loop handles sequential non-startup holders acquiring before the waiter resumes.
-    expect(lock.tryAcquire('connect-guardian')).toBe(true);
-    const loop = (async () => {
-      let waits = 0;
-      while (lock.holder !== null) {
-        waits += 1;
-        await lock.waitUntilFree();
-      }
-      return waits;
-    })();
-    lock.release('connect-guardian');
-    await expect(loop).resolves.toBe(1);
+  });
+  it('waitUntilLockFree handles sequential holders acquiring before resumption and supports cancellation', async () => {
+    const base = createOperationLock();
+    let waitCount = 0;
+    const lock = {
+      get holder() { return base.holder; },
+      tryAcquire: (id: string) => base.tryAcquire(id),
+      release: (id: string) => base.release(id),
+      waitUntilFree: () => {
+        waitCount += 1;
+        return base.waitUntilFree();
+      },
+    };
+
+    expect(lock.tryAcquire('connect-wallet')).toBe(true);
+    let settled = false;
+    // Register a preempting waiter first so holder-2 acquires synchronously before waitUntilLockFree resumes.
+    const preempt = base.waitUntilFree().then(() => {
+      expect(lock.tryAcquire('create')).toBe(true);
+    });
+    const waiting = waitUntilLockFree(lock).then((done) => {
+      settled = true;
+      return done;
+    });
+
+    lock.release('connect-wallet');
+    await preempt;
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(settled).toBe(false);
+    expect(waitCount).toBe(2);
+
+    lock.release('create');
+    await expect(waiting).resolves.toBe(true);
+
+    // Cancellation stops waiting immediately after the active holder releases.
+    expect(lock.tryAcquire('load')).toBe(true);
+    let cancelled = false;
+    const cancelledWait = waitUntilLockFree(lock, () => cancelled);
+    cancelled = true;
+    lock.release('load');
+    await expect(cancelledWait).resolves.toBe(false);
+
+    expect(shouldRunStartupGuardianConnect({ hasClientParts: false, hasActiveAccount: false })).toBe(true);
+    expect(shouldRunStartupGuardianConnect({ hasClientParts: true, hasActiveAccount: false })).toBe(false);
+    expect(shouldRunStartupGuardianConnect({ hasClientParts: false, hasActiveAccount: true })).toBe(false);
+    expect(shouldRunStartupGuardianConnect({ hasClientParts: true, hasActiveAccount: true })).toBe(false);
   });
 
   const idle = { signingProposal: null, executingProposal: null, releasingCandidate: false, accountOperationBusy: false, retrySyncing: false };

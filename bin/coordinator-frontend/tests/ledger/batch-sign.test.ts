@@ -294,6 +294,9 @@ describe('MultisigContext and login page session guards', () => {
     expect(ctx).toContain('url === previousGuardianUrl,');
     expect(ctx).toContain('if (multisigClient && url !== previousGuardianUrl) {');
     expect(ctx).toContain('const connected = await connectToGuardianRef.current(guardianUrlRef.current, client);');
+    expect(ctx).toMatch(/const commitGuardianClient = \(\) => \{\s*clientPartsRef\.current = mc && msClient && commitment/);
+    expect(ctx).toMatch(/clientPartsRef\.current = null;\s*setGuardianStatus\("error"\);/);
+    expect(ctx).toMatch(/if \(!\(await waitUntilLockFree\(opLock\.current, \(\) => startupRunRef\.current !== run\)\)\) return;\s*if \(shouldRunStartupGuardianConnect\(\{ hasClientParts: clientPartsRef\.current !== null, hasActiveAccount: multisigRef\.current !== null \}\)\) \{/);
     expect(ctx).toMatch(/if \(startupRunRef\.current === run\) \{\s*startingClientRef\.current = false;\s*setGeneratingSigner\(false\);\s*setStartupBuilding\(false\);\s*\}\s*\}\s*\}, \[\]\);/);
     expect(ctx).toMatch(/const handleCreate = useCallback\([\s\S]{0,600}!guardianUrlRef\.current\.trim\(\)/);
     expect(ctx).toMatch(/const handleLoad = useCallback\([\s\S]{0,400}!guardianUrlRef\.current\.trim\(\)/);

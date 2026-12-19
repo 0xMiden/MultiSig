@@ -284,6 +284,14 @@ export function deriveStartupState({ ready, building, error, guardianFailed }: {
   return { phase: 'starting' };
 }
 
+/** Whether start-up should run its automatic Guardian connect after waiting for any active operation lock. */
+export function shouldRunStartupGuardianConnect({ hasClientParts, hasActiveAccount }: {
+  hasClientParts: boolean;
+  hasActiveAccount: boolean;
+}): boolean {
+  return !hasClientParts && !hasActiveAccount;
+}
+
 /**
  * Waits until the client is ready and returns its current parts, instead of
  * failing a click that came in while it was still starting. Fails with the

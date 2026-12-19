@@ -248,6 +248,21 @@ export function createOperationLock(): OperationLock {
   };
 }
 
+/**
+ * Waits until `lock` is free after all intervening holders release.
+ * Returns `false` if `isCancelled` becomes true before returning control.
+ */
+export async function waitUntilLockFree(
+  lock: OperationLock,
+  isCancelled?: () => boolean,
+): Promise<boolean> {
+  while (lock.holder !== null) {
+    await lock.waitUntilFree();
+    if (isCancelled?.()) return false;
+  }
+  return !isCancelled?.();
+}
+
 /** Synchronous single-flight guard for async submit handlers before React commits `disabled`. */
 export interface SubmitGuard {
   readonly active: boolean;
