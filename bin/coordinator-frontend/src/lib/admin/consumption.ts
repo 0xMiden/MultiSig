@@ -89,10 +89,10 @@ export function resolveAdminNoteId(recipe: AdminRecipe): string {
     try {
       return noteId.toString();
     } finally {
-      noteId.free();
+      try { noteId.free(); } catch { /* best-effort WASM cleanup */ }
     }
   } finally {
-    note.free();
+    try { note.free(); } catch { /* best-effort WASM cleanup */ }
   }
 }
 
@@ -180,12 +180,12 @@ export async function getNetworkNoteConsumption(
     if (isNoteNotFound(err)) return 'not_found';
     throw err;
   } finally {
-    noteId.free();
+    try { noteId.free(); } catch { /* best-effort WASM cleanup */ }
   }
   try {
     return consumptionFromNetworkStatus(info);
   } finally {
-    info.free();
+    try { info.free(); } catch { /* best-effort WASM cleanup */ }
   }
 }
 

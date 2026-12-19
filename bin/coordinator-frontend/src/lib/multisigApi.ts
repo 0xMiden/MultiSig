@@ -139,15 +139,52 @@ export function createSigner(
  * already runs internally on every syncProposals().
  */
 export function getOutputNotesFromTxSummary(txSummaryBase64: string): Note[] {
+  const freeSafe = (handle: { free?: () => void } | undefined) => {
+    try { handle?.free?.(); } catch { /* best-effort WASM cleanup */ }
+  };
   const summary = TransactionSummary.deserialize(base64ToBytes(txSummaryBase64));
-  return summary
-    .outputNotes()
-    .notes()
-    .map((note) => note.intoFull())
-    .filter(
-      (note): note is Note =>
-        note !== undefined && note.metadata().noteType() === NoteType.Private,
-    );
+  try {
+    const outputNotes = summary.outputNotes();
+    try {
+      const rawNotes = outputNotes.notes();
+      const privateNotes: Note[] = [];
+      let freedFrom = 0;
+      try {
+        for (let i = 0; i < rawNotes.length; i += 1) {
+          const outNote = rawNotes[i];
+          let full: Note | undefined;
+          try {
+            full = outNote.intoFull();
+            if (full !== undefined) {
+              const meta = full.metadata();
+              let isPrivate = false;
+              try {
+                isPrivate = meta.noteType() === NoteType.Private;
+              } finally {
+                freeSafe(meta);
+              }
+              if (isPrivate) privateNotes.push(full);
+              else freeSafe(full);
+            }
+          } catch (err) {
+            if (full !== undefined && !privateNotes.includes(full)) freeSafe(full);
+            for (const kept of privateNotes) freeSafe(kept);
+            throw err;
+          } finally {
+            freedFrom = i + 1;
+            freeSafe(outNote);
+          }
+        }
+        return privateNotes;
+      } finally {
+        for (let i = freedFrom; i < rawNotes.length; i += 1) freeSafe(rawNotes[i]);
+      }
+    } finally {
+      freeSafe(outputNotes);
+    }
+  } finally {
+    freeSafe(summary);
+  }
 }
 
 /**
@@ -155,12 +192,43 @@ export function getOutputNotesFromTxSummary(txSummaryBase64: string): Note[] {
  * target account's suffix, then prefix); undefined for any other note script.
  */
 export function p2idRecipient(note: Note): string | undefined {
+  const freeSafe = (handle: { free?: () => void } | undefined) => {
+    try { handle?.free?.(); } catch { /* best-effort WASM cleanup */ }
+  };
   const recipient = note.recipient();
-  if (recipient.script().root().toHex() !== NoteScript.p2id().root().toHex()) return undefined;
-  const [suffix, prefix] = recipient.storage().items().map((felt) => felt.asInt().toString(16).padStart(16, '0'));
-  if (!suffix || !prefix) return undefined;
-  // The suffix felt carries the ID's last 7 bytes followed by a zero byte.
-  return `0x${prefix}${suffix.slice(0, 14)}`;
+  try {
+    const script = recipient.script();
+    const p2idScript = NoteScript.p2id();
+    try {
+      const root = script.root();
+      const p2idRoot = p2idScript.root();
+      try {
+        if (root.toHex() !== p2idRoot.toHex()) return undefined;
+      } finally {
+        freeSafe(p2idRoot);
+        freeSafe(root);
+      }
+    } finally {
+      freeSafe(p2idScript);
+      freeSafe(script);
+    }
+    const storage = recipient.storage();
+    try {
+      const items = storage.items();
+      try {
+        const [suffix, prefix] = items.map((felt) => felt.asInt().toString(16).padStart(16, '0'));
+        if (!suffix || !prefix) return undefined;
+        // The suffix felt carries the ID's last 7 bytes followed by a zero byte.
+        return `0x${prefix}${suffix.slice(0, 14)}`;
+      } finally {
+        for (const felt of items) freeSafe(felt);
+      }
+    } finally {
+      freeSafe(storage);
+    }
+  } finally {
+    freeSafe(recipient);
+  }
 }
 
 /**
@@ -239,18 +307,35 @@ export async function latestCanonicalPrivateNotes(
   if (typeof txSummary !== 'string') {
     throw new Error("Guardian's record of the latest transaction has no transaction summary, so its private notes cannot be checked.");
   }
-  const notes = readNotes(txSummary).map((note) => ({
-    id: note.id().toString(),
-    recipientId: p2idRecipient(note),
-    note,
-  }));
-  // Never report "clear" on fewer notes than Guardian lists.
-  if (notes.length < listedPrivate) {
-    throw new Error(
-      `Guardian lists ${listedPrivate} private note(s) in the latest transaction, but only ${notes.length} could be read, so they cannot be checked.`,
-    );
+  const rawNotes = readNotes(txSummary);
+  const notes: Array<{ id: string; recipientId: string | undefined; note: Note }> = [];
+  let keepNotes = false;
+  try {
+    for (const note of rawNotes) {
+      const noteId = note.id();
+      let id: string;
+      try {
+        id = noteId.toString();
+      } finally {
+        try { (noteId as { free?: () => void } | undefined)?.free?.(); } catch { /* best-effort WASM cleanup */ }
+      }
+      notes.push({ id, recipientId: p2idRecipient(note), note });
+    }
+    // Never report "clear" on fewer notes than Guardian lists.
+    if (notes.length < listedPrivate) {
+      throw new Error(
+        `Guardian lists ${listedPrivate} private note(s) in the latest transaction, but only ${notes.length} could be read, so they cannot be checked.`,
+      );
+    }
+    keepNotes = true;
+    return notes;
+  } finally {
+    if (!keepNotes) {
+      for (const note of rawNotes) {
+        try { (note as { free?: () => void } | undefined)?.free?.(); } catch { /* best-effort WASM cleanup */ }
+      }
+    }
   }
-  return notes;
 }
 
 /**
@@ -426,11 +511,21 @@ export function noteChainChecks(
       }
       freeProofSafe(proofs.get(key));
       proofs.set(key, proof);
-      return proof.location().blockNum();
+      const location = proof.location();
+      try {
+        return location.blockNum();
+      } finally {
+        freeProofSafe(location);
+      }
     },
     async isConsumed(note: Note, fromBlock: number): Promise<boolean> {
       const activeClient = rpc();
-      return (await runTracked(activeClient.getNullifierCommitHeight(note.nullifier(), fromBlock), 'getNullifierCommitHeight', (h) => h)) !== undefined;
+      const nullifier = note.nullifier();
+      try {
+        return (await runTracked(activeClient.getNullifierCommitHeight(nullifier, fromBlock), 'getNullifierCommitHeight', (h) => h)) !== undefined;
+      } finally {
+        freeProofSafe(nullifier);
+      }
     },
     free: () => {
       freed = true;

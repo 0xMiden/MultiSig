@@ -109,6 +109,14 @@ export function useAdminTargets(): { state: AdminTargetsState; refresh: () => vo
       await initAdminWasm();
       if (cancelled) return;
       const breadAccountId = breadAddress ? accountIdHexFromBech32(breadAddress) : null;
+      const actingAccountId = multisig ? (() => {
+        const id = multisig.account.id();
+        try {
+          return id.toString();
+        } finally {
+          try { id.free(); } catch { /* best-effort WASM cleanup */ }
+        }
+      })() : null;
       const evaluations = await Promise.all(
         getAdminTargets().map(async (target): Promise<TargetEvaluation> => {
           try {
@@ -117,7 +125,7 @@ export function useAdminTargets(): { state: AdminTargetsState; refresh: () => vo
               target,
               status: 'ready',
               bytes,
-              roles: multisig ? evaluateRoles(bytes, multisig.account.id().toString(), target) : null,
+              roles: actingAccountId ? evaluateRoles(bytes, actingAccountId, target) : null,
               breadRoles: breadAccountId ? evaluateRoles(bytes, breadAccountId, target) : null,
               breadAccountId,
             };

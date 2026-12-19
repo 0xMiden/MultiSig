@@ -24,7 +24,7 @@ export function extractProposalOutputNoteIds(
     try {
       if (hex(commitment.toHex()) !== hex(proposal.id)) return [];
     } finally {
-      commitment.free();
+      try { commitment.free(); } catch { /* best-effort WASM cleanup */ }
     }
     const outputNotes = summary.outputNotes();
     try {
@@ -51,12 +51,12 @@ export function extractProposalOutputNoteIds(
       }
       return ids;
     } finally {
-      outputNotes.free();
+      try { outputNotes.free(); } catch { /* best-effort WASM cleanup */ }
     }
   } catch {
     return [];
   } finally {
-    summary?.free();
+    try { summary?.free(); } catch { /* best-effort WASM cleanup */ }
   }
 }
 

@@ -43,10 +43,9 @@ import {
   type LabelBindingState,
 } from "@/lib/admin/labelBinding";
 import { executeCustomProposal } from "@/lib/admin/adminExecute";
-import { executedMatchesToRecord, markExecutedCustomProposals, observedProposalsFor } from "@/lib/admin/consumption";
+import { executedMatchesToRecord, markExecutedCustomProposals, observedProposalsFor, resolveAdminNoteId } from "@/lib/admin/consumption";
 import { assertProposalSender, buildDirectAdminTransactionRequest, submitDirectAdminAction } from "@/lib/admin/directAction";
 import { useOnChainHistory, type OnChainHistory } from "@/hooks/useOnChainHistory";
-import { buildAdminNoteBytes } from "@/lib/admin/noteBuilders";
 import { recipeTarget, type AdminRecipe } from "@/lib/admin/recipe";
 import { profileOf } from "@/lib/admin/target";
 import {
@@ -2081,9 +2080,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
           boundBlockNum: recipe.boundBlockNum ?? 0,
         };
         const built = await buildAdminTransactionRequest(midenClient, draft);
-        const noteIdHex = Note.deserialize(buildAdminNoteBytes(built.recipe))
-          .id()
-          .toString();
+        const noteIdHex = resolveAdminNoteId(built.recipe);
         return createAdminProposalWith(ms, built, noteIdHex);
       });
     },

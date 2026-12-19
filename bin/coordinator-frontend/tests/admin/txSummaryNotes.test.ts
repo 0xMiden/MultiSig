@@ -104,6 +104,21 @@ describe('extractProposalOutputNoteIds', () => {
     ])).toEqual(['0xcc', '0xdd']);
     expect(n0FreeThrow).toHaveBeenCalledTimes(1);
     expect(n1AfterFreeThrow).toHaveBeenCalledTimes(1);
+
+    const summaryFree = vi.fn(() => { throw new Error('summary free failed'); });
+    const outputNotesFree = vi.fn(() => { throw new Error('outputNotes free failed'); });
+    const commitmentFree = vi.fn(() => { throw new Error('commitment free failed'); });
+    expect(extractProposalOutputNoteIds(
+      { id: '0xabc', txSummary: 'AAAA' },
+      () => ({
+        toCommitment: () => ({ toHex: () => '0xabc', free: commitmentFree }),
+        outputNotes: () => ({ notes: () => [makeNote({})], free: outputNotesFree }),
+        free: summaryFree,
+      }) as never,
+    )).toEqual(['0x01']);
+    expect(commitmentFree).toHaveBeenCalledTimes(1);
+    expect(outputNotesFree).toHaveBeenCalledTimes(1);
+    expect(summaryFree).toHaveBeenCalledTimes(1);
   });
 
   it('AdminProposalList and useAdminNoteConsumption gate polling on binding status and committed note id', () => {

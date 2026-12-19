@@ -10,7 +10,14 @@ import {
 
 // Miden SDK 0.17: the note transport only accepts a note with its inclusion
 // proof, so a private note is delivered after its transaction commits.
-const note = (id: string) => ({ id: () => id as unknown as NoteId }) as unknown as Note;
+const noteWithSpy = (id: string) => {
+  const free = vi.fn();
+  return {
+    free,
+    note: { id: () => ({ toString: () => id, free }) } as unknown as Note,
+  };
+};
+const note = (id: string) => noteWithSpy(id).note;
 const proof = (id: string) => ({ id }) as unknown as NoteInclusionProof;
 const sleep = async () => {};
 
@@ -19,9 +26,11 @@ describe('deliverCommittedNotes', () => {
     const sendPrivate = vi.fn(async () => {});
     let polls = 0;
     const fetchProof = vi.fn(async (id: NoteId) => (++polls >= 3 ? proof(String(id)) : undefined));
-    await expect(deliverCommittedNotes({ notes: { sendPrivate } } as never, [note('a')], '0xrecipient', { fetchProof, sleep }))
+    const { note: n, free } = noteWithSpy('a');
+    await expect(deliverCommittedNotes({ notes: { sendPrivate } } as never, [n], '0xrecipient', { fetchProof, sleep }))
       .resolves.toBe('delivered');
     expect(polls).toBe(3);
+    expect(free).toHaveBeenCalledTimes(3);
     expect(sendPrivate).toHaveBeenCalledWith({ note: expect.anything(), to: '0xrecipient', inclusionProof: proof('a') });
   });
 

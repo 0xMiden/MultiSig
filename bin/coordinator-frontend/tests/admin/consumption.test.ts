@@ -308,6 +308,21 @@ describe('getNetworkNoteConsumption timeout', () => {
       resolveLate({ status: 'Pending', free: lateFree });
       await new Promise((r) => setTimeout(r, 10));
       expect(lateFree).toHaveBeenCalledTimes(1);
+
+      // Throwing .free() in finally must not mask 'not_found', RPC errors, or resolved status.
+      fromHexSpy.mockImplementation(() => ({ free: () => { throw new Error('noteId free boom'); } } as unknown as NoteId));
+      await expect(getNetworkNoteConsumption('0x' + '1'.repeat(64), {
+        timeoutMs: 100,
+        rpc: { getNetworkNoteStatus: () => Promise.reject(new Error('not found')) },
+      })).resolves.toBe('not_found');
+      await expect(getNetworkNoteConsumption('0x' + '1'.repeat(64), {
+        timeoutMs: 100,
+        rpc: { getNetworkNoteStatus: () => Promise.reject(new Error('rpc boom')) },
+      })).rejects.toThrow('rpc boom');
+      await expect(getNetworkNoteConsumption('0x' + '1'.repeat(64), {
+        timeoutMs: 100,
+        rpc: { getNetworkNoteStatus: () => Promise.resolve({ status: 'NullifierCommitted', free: () => { throw new Error('info free boom'); } } as never) },
+      })).resolves.toEqual({ state: 'applied' });
     } finally {
       fromHexSpy.mockRestore();
     }
