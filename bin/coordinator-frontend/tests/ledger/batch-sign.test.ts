@@ -104,6 +104,12 @@ describe('MultisigContext and login page session guards', () => {
 
     expect(ctx).not.toContain('const shouldLock = activeMs !== null;');
     expect(ctx).toContain('const blockedByStart = clientParam === undefined && (creatingRef.current || loadingAccountRef.current);');
+    expect(ctx).toMatch(/const staleConnect = \(\) =>\s*guardianConnectRun\.current !== connectRun\s*\|\| multisigRef\.current !== activeMs\s*\|\| \(clientParam === undefined && \(creatingRef\.current \|\| loadingAccountRef\.current\)\);/);
+    expect(ctx).toMatch(/if \(clientStartupRef\.current\.phase === "ready" && opLock\.current\.holder !== null\) \{[\s\S]{0,160}throw new UserFacingError\(msg\);\s*\}\s*const myStartRun = \+\+accountStartRun\.current;\s*const myCreateRun = \+\+createRun\.current;/);
+    expect(ctx).toMatch(/if \(clientStartupRef\.current\.phase === "ready" && opLock\.current\.holder !== null\) \{[\s\S]{0,160}throw new UserFacingError\(msg\);\s*\}\s*const myStartRun = \+\+accountStartRun\.current;\s*const myLoadRun = \+\+loadRun\.current;/);
+    expect(ctx).toMatch(/catch \(err\) \{\s*if \(staleConnect\(\)\) \{\s*restoreConnecting\(\);/);
+    expect(createPage).toContain('(accountOperationBusy && clientStartup.phase === "ready")');
+    expect(loadPage).toContain('disabled={loadingAccount || (accountOperationBusy && clientStartup.phase === "ready")}');
     expect(ctx).toMatch(/refreshAccount\(reloadedMs, undefined, \{ isCurrent: \(\) => multisigRef\.current === activeMs \}\);\s*if \(!refreshed \|\| staleConnect\(\)\) return[^;]*;\s*commitMultisig\(reloadedMs\);/);
     expect(ctx).toContain('withProposalSignLock(');
     // Both handleCreate and handleLoad check accountStartRun inside try/finally so creating/loading never leak true.

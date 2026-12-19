@@ -15,7 +15,7 @@ export const dynamic = 'force-dynamic';
 
 const CreateNewAccount = () => {
   const router = useRouter();
-  const { handleCreate, activeScheme, activeCommitment, walletSource, clientStartup, error: multisigError } = useMultisig();
+  const { handleCreate, activeScheme, activeCommitment, walletSource, clientStartup, accountOperationBusy, error: multisigError } = useMultisig();
   const {
     formData,
     currentStep,
@@ -835,6 +835,7 @@ const CreateNewAccount = () => {
               onClick={handleNext}
               disabled={
                 isCreating ||
+                (accountOperationBusy && clientStartup.phase === "ready") ||
                 (currentStep === 1 &&
                   (!formData.walletName ||
                     !formData.signatureThreshold ||

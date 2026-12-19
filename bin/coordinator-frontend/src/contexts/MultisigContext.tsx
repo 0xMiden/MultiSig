@@ -988,7 +988,10 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       setConnectingGuardian(true);
       const connectRun = ++guardianConnectRun.current;
       const prevStatus = guardianStatusRef.current;
-      const staleConnect = () => guardianConnectRun.current !== connectRun || multisigRef.current !== activeMs;
+      const staleConnect = () =>
+        guardianConnectRun.current !== connectRun
+        || multisigRef.current !== activeMs
+        || (clientParam === undefined && (creatingRef.current || loadingAccountRef.current));
       const restoreConnecting = () => {
         if (guardianConnectRun.current === connectRun) setGuardianStatus(prevStatus);
       };
@@ -1098,7 +1101,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         }
         return { ok: true };
       } catch (err) {
-        if (guardianConnectRun.current !== connectRun || multisigRef.current !== activeMs) {
+        if (staleConnect()) {
           restoreConnecting();
           return { ok: false, error: "Account changed while connecting to Guardian." };
         }
@@ -1345,6 +1348,11 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         throw new Error(msg);
       }
       // Wait for start-up rather than failing a click that came in during it.
+      if (clientStartupRef.current.phase === "ready" && opLock.current.holder !== null) {
+        const msg = "Another account operation is still running; try again once it finishes.";
+        setError(msg);
+        throw new UserFacingError(msg);
+      }
       const myStartRun = ++accountStartRun.current;
       const myCreateRun = ++createRun.current;
       commitCreating(true);
@@ -1495,6 +1503,11 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         throw new Error(msg);
       }
       // Wait for start-up rather than failing a click that came in during it.
+      if (clientStartupRef.current.phase === "ready" && opLock.current.holder !== null) {
+        const msg = "Another account operation is still running; try again once it finishes.";
+        setError(msg);
+        throw new UserFacingError(msg);
+      }
       const myStartRun = ++accountStartRun.current;
       const myLoadRun = ++loadRun.current;
       commitLoadingAccount(true);

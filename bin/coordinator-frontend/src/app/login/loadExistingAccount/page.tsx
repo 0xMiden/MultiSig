@@ -11,7 +11,7 @@ export const dynamic = 'force-dynamic';
 const LoadExistingWallet = () => {
     const router = useRouter();
     const { setWalletId } = useAuth();
-    const { handleLoad, loadingAccount, error: multisigError, activeScheme } = useMultisig();
+    const { handleLoad, loadingAccount, accountOperationBusy, clientStartup, error: multisigError, activeScheme } = useMultisig();
     const [accountId, setAccountId] = useState("");
     const [accountName, setAccountName] = useState("");
     const [localError, setLocalError] = useState<string | null>(null);
@@ -126,7 +126,7 @@ const LoadExistingWallet = () => {
                         </button>
                         <button
                             onClick={handleLoadWallet}
-                            disabled={loadingAccount}
+                            disabled={loadingAccount || (accountOperationBusy && clientStartup.phase === "ready")}
                             className="bg-[rgba(255,85,0,1)] px-4 min-w-[144px] rounded-[8px] h-full font-[500] lg:text-[14px] md:text-[13px] sm:text-[12px] text-[11px] text-white disabled:opacity-50 disabled:cursor-not-allowed"
                         >
                             {loadingAccount ? "Loading..." : "Load Account"}
