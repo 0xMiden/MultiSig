@@ -46,7 +46,7 @@ export async function fetchBlockTimestamp(
   try {
     return header.timestamp();
   } finally {
-    header.free();
+    try { header.free(); } catch { /* best-effort WASM cleanup */ }
   }
 }
 
@@ -312,10 +312,10 @@ export function indexKnownProposals(
         try {
           noteIdHex = noteId.toString().toLowerCase();
         } finally {
-          noteId.free();
+          try { noteId.free(); } catch { /* best-effort WASM cleanup */ }
         }
       } finally {
-        note.free();
+        try { note.free(); } catch { /* best-effort WASM cleanup */ }
       }
       if (e.txOutputNoteIds === undefined || !e.txOutputNoteIds.some((id) => sameHex(id, noteIdHex))) {
         continue;
@@ -457,6 +457,7 @@ export function useOnChainHistory(
                 }
               }
             }
+            if (stale()) return;
             let consumption: NetworkNoteConsumption | undefined;
             if (role === 'admin' && note.committed) {
               try {

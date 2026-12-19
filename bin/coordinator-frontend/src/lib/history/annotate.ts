@@ -132,8 +132,9 @@ export function pendingProposalsExecutedOnChain(
   const seen = new Set<string>();
   for (const matches of matchProposals(txs, known).values()) {
     for (const m of matches) {
-      if (m.status !== 'pending' || seen.has(m.proposalId)) continue;
-      seen.add(m.proposalId);
+      const id = normHex(m.proposalId);
+      if (m.status !== 'pending' || seen.has(id)) continue;
+      seen.add(id);
       result.push(m);
     }
   }

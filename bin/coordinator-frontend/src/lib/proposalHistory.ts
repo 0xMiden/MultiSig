@@ -167,22 +167,27 @@ function findAndMergeMatching(
     const [dupKey, dup] = matches[i];
     duplicates.push(dupKey);
     const nonce = merged.nonce ?? dup.nonce;
-    const boundBlockNum = merged.boundBlockNum ?? dup.boundBlockNum;
     const txOutputNoteIds = merged.txOutputNoteIds ?? dup.txOutputNoteIds;
+    const adoptDupLabel = merged.description === UNCHECKED_ADMIN_TITLE && dup.description !== UNCHECKED_ADMIN_TITLE;
+    const nextRawProposalType = adoptDupLabel
+      ? dup.rawProposalType ?? merged.rawProposalType
+      : merged.rawProposalType ?? dup.rawProposalType;
+    const nextBoundBlockNum = adoptDupLabel
+      ? dup.boundBlockNum
+      : merged.rawProposalType !== undefined
+        ? (merged.boundBlockNum ?? (dup.rawProposalType === merged.rawProposalType ? dup.boundBlockNum : undefined))
+        : dup.boundBlockNum ?? merged.boundBlockNum;
     merged = {
       ...merged,
       txId: merged.txId ?? dup.txId,
-      rawProposalType: merged.rawProposalType ?? dup.rawProposalType,
-      description:
-        merged.description === UNCHECKED_ADMIN_TITLE && dup.description !== UNCHECKED_ADMIN_TITLE
-          ? dup.description
-          : merged.description,
+      rawProposalType: nextRawProposalType,
+      description: adoptDupLabel ? dup.description : merged.description,
       signatureCount:
         merged.status === 'pending' ? Math.max(merged.signatureCount, dup.signatureCount) : merged.signatureCount,
       createdAt: Math.min(merged.createdAt, dup.createdAt),
       updatedAt: Math.max(merged.updatedAt, dup.updatedAt),
       ...(nonce !== undefined ? { nonce } : {}),
-      ...(boundBlockNum !== undefined ? { boundBlockNum } : {}),
+      ...(nextBoundBlockNum !== undefined ? { boundBlockNum: nextBoundBlockNum } : {}),
       ...(txOutputNoteIds !== undefined ? { txOutputNoteIds } : {}),
     };
   }
@@ -234,16 +239,25 @@ export function recordObserved(
       continue;
     }
     const nextNonce = existing.nonce ?? nonce;
-    const nextBoundBlockNum = existing.boundBlockNum ?? boundBlockNum;
+    const isCustom = p.metadata.proposalType === 'custom';
+    const nextDescription = isCustom && !labelVerified ? existing.description : description;
+    const nextRawProposalType = isCustom
+      ? (labelVerified ? (rawProposalType ?? existing.rawProposalType) : (existing.rawProposalType ?? rawProposalType))
+      : (rawProposalType ?? existing.rawProposalType);
+    const nextBoundBlockNum = isCustom
+      ? (labelVerified
+        ? boundBlockNum
+        : (existing.boundBlockNum ?? (existing.rawProposalType === undefined || existing.rawProposalType === rawProposalType ? boundBlockNum : undefined)))
+      : (existing.boundBlockNum ?? boundBlockNum);
     const nextTxOutputNoteIds = existing.txOutputNoteIds ?? extractTxOutputNoteIds?.(p);
     // Keep a recorded terminal status; only refresh live fields while pending.
     const nextStatus: HistoryStatus =
       existing.status === 'pending' && p.status === 'finalized' ? 'executed' : existing.status;
     map[targetKey] = {
       ...existing,
-      // A checked title is kept; an unchecked custom one never replaces it.
-      description: p.metadata.proposalType === 'custom' && !labelVerified ? existing.description : description,
-      rawProposalType: rawProposalType ?? existing.rawProposalType,
+      // Keep label-derived (description, rawProposalType, boundBlockNum) together under labelVerified.
+      description: nextDescription,
+      rawProposalType: nextRawProposalType,
       requiredSignatures,
       signatureCount: existing.status === 'pending' ? signatureCount : existing.signatureCount,
       status: nextStatus,

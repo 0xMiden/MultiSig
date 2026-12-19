@@ -212,6 +212,55 @@ describe('recordObserved and unchecked custom labels', () => {
     expect(map2['p-empty'].nonce).toBe(0);
     expect(map2['p-empty'].txOutputNoteIds).toEqual([]);
 
+    // Unverified boundBlockNum (999999) is replaced together with description & rawProposalType when verified (42);
+    // a later unverified mutated label never overwrites verified description, rawProposalType, or boundBlockNum.
+    const badRecipe: AdminRecipe = { ...customRecipe, boundBlockNum: 999999 };
+    const goodRecipe: AdminRecipe = { ...customRecipe, boundBlockNum: 42 };
+    const badLabel = encodeRecipeLabel(badRecipe);
+    const goodLabel = encodeRecipeLabel(goodRecipe);
+    recordObserved(ACCT, [{ ...customProposal('p-bind'), metadata: { proposalType: 'custom', rawProposalType: badLabel, requiredSignatures: 2 } } as unknown as Proposal], 3000, new Set());
+    const afterVerified = recordObserved(ACCT, [{ ...customProposal('p-bind'), metadata: { proposalType: 'custom', rawProposalType: goodLabel, requiredSignatures: 2 } } as unknown as Proposal], 4000, new Set(['p-bind']));
+    expect(afterVerified['p-bind'].boundBlockNum).toBe(42);
+    expect(afterVerified['p-bind'].rawProposalType).toBe(goodLabel);
+    const afterUnverified = recordObserved(ACCT, [{ ...customProposal('p-bind'), metadata: { proposalType: 'custom', rawProposalType: badLabel, requiredSignatures: 2 } } as unknown as Proposal], 5000, new Set());
+    expect(afterUnverified['p-bind'].boundBlockNum).toBe(42);
+    expect(afterUnverified['p-bind'].rawProposalType).toBe(goodLabel);
+
+    // Duplicate-entry merge keeps (description, rawProposalType, boundBlockNum) from the same verified label.
+    (globalThis as unknown as { window: { localStorage: MemoryStorage } }).window.localStorage.setItem(
+      `proposalHistory:${ACCT.toLowerCase()}`,
+      JSON.stringify({
+        '0xAB': {
+          id: '0xAB',
+          proposalType: 'custom',
+          rawProposalType: badLabel,
+          boundBlockNum: 999999,
+          description: 'Admin proposal (not checked)',
+          requiredSignatures: 2,
+          signatureCount: 1,
+          status: 'executed',
+          createdAt: 1,
+          updatedAt: 2,
+        },
+        ab: {
+          id: 'ab',
+          proposalType: 'custom',
+          rawProposalType: goodLabel,
+          boundBlockNum: 42,
+          description: 'Pause USDCx',
+          requiredSignatures: 2,
+          signatureCount: 1,
+          status: 'pending',
+          createdAt: 1,
+          updatedAt: 3,
+        },
+      }),
+    );
+    const merged = recordObserved(ACCT, [{ ...customProposal('0xab'), metadata: { proposalType: 'custom', rawProposalType: badLabel, requiredSignatures: 2 } } as unknown as Proposal], 6000, new Set());
+    expect(merged['0xAB'].description).toBe('Pause USDCx');
+    expect(merged['0xAB'].rawProposalType).toBe(goodLabel);
+    expect(merged['0xAB'].boundBlockNum).toBe(42);
+
     // Legacy entry with nonce, boundBlockNum, and txOutputNoteIds omitted (undefined) backfills via ??.
     (globalThis as unknown as { window: { localStorage: MemoryStorage } }).window.localStorage.setItem(
       `proposalHistory:${ACCT.toLowerCase()}`,
