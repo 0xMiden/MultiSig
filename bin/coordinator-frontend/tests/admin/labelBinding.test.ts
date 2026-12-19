@@ -244,7 +244,13 @@ describe('bindingsToKeepAfterSync', () => {
     // Guardian switches clear label bindings immediately; sync/cancel/execute sync nonce and prune transient entries.
     expect(ctx).toMatch(/const pruneLabelBindings = useCallback\(\(nextProposals\?: ReadonlyArray<\{ id: string; metadata: \{ proposalType: string; rawProposalType\?: string \} \}>\) => \{\s*labelCheckGen\.current \+= 1;\s*const kept = bindingsToKeepAfterSync\(labelBindingsRef\.current, \{ nextProposals, checkedLabels: checkedLabelsRef\.current \}\);/);
     expect(ctx).toMatch(/const syncNonceAndLabelChecks = useCallback\(\(ms: Multisig, alwaysPrune = false\) => \{\s*if \(multisigRef\.current !== ms\) return;\s*const nextNonce = ms\.account\.nonce\(\)\.asInt\(\);\s*const changed = accountNonceRef\.current === null \|\| nextNonce !== accountNonceRef\.current;\s*if \(changed\) commitAccountNonce\(nextNonce\);\s*if \(changed \|\| alwaysPrune\) pruneLabelBindings\(ms\.listProposals\(\)\);\s*\}, \[commitAccountNonce, pruneLabelBindings\]\);/);
-    expect(ctx).toMatch(/commitMultisig\(reloadedMs\);\s*labelCheckGen\.current \+= 1;\s*const kept = bindingsToKeepOnGuardianSwitch\(/);
+    const reloadAfterCommit = ctx.slice(ctx.indexOf('commitMultisig(reloadedMs);'), ctx.indexOf('} catch (postCommitErr) {', ctx.indexOf('commitMultisig(reloadedMs);')));
+    const reloadTryIdx = reloadAfterCommit.indexOf('try {');
+    const reloadGenIdx = reloadAfterCommit.indexOf('labelCheckGen.current += 1;');
+    const reloadBindingsIdx = reloadAfterCommit.indexOf('const kept = bindingsToKeepOnGuardianSwitch(');
+    expect(reloadTryIdx).toBeGreaterThan(-1);
+    expect(reloadGenIdx).toBeGreaterThan(reloadTryIdx);
+    expect(reloadBindingsIdx).toBeGreaterThan(reloadGenIdx);
     const fallbackBranch = ctx.slice(ctx.indexOf('if (isNotFound || isNonceTooLow) {'), ctx.indexOf('} else {', ctx.indexOf('if (isNotFound || isNonceTooLow) {')));
     const regClientIdx = fallbackBranch.indexOf('activeMs.setGuardianClient(msClient.guardianClient);');
     const regIdx = fallbackBranch.indexOf('await activeMs.registerOnGuardian();');

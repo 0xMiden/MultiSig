@@ -1154,129 +1154,129 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
           };
           setRegisteringOnGuardian(true);
           try {
-            clientSigner = createSigner(
-              signer,
-              walletSource === "ledger" ? "ecdsa" : signer?.activeScheme ?? activeScheme,
-              buildExternalParams(),
-            );
-            // A session on this Guardian before reloading the account on it.
-            // When switching Guardians, defer until after commit so a failed load
-            // or register never revokes the previous Guardian's session.
-            if (!switchingGuardian) {
-              await openGuardianSession(msClient.guardianClient, clientSigner, url);
-              if (staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
-            }
-            const reloadedMs = await loadMultisigAccount(
-              msClient,
-              activeMs.accountId,
-              clientSigner,
-            );
-            if (walletSource === "ledger" && clientSigner !== latestLedgerSigner.current) throw new Error("Ledger session changed; load the account again.");
-            if (staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
-            // Refresh before committing so a 404/nonce-too-low fallback still sees multisigRef.current === activeMs.
-            const refreshed = await refreshAccount(reloadedMs, undefined, { isCurrent: () => multisigRef.current === activeMs });
-            if (!refreshed || staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
-            commitGuardianClient();
-            committed = true;
-            commitMultisig(reloadedMs);
-            labelCheckGen.current += 1;
-            const kept = bindingsToKeepOnGuardianSwitch(
-              labelBindingsRef.current,
-              activeMs.listProposals(),
-              reloadedMs.listProposals(),
-              url === previousGuardianUrl,
-              checkedLabelsRef.current,
-            );
-            for (const key of [...checkedLabelsRef.current.keys()]) {
-              if (!Object.hasOwn(kept, key)) checkedLabelsRef.current.delete(key);
-            }
-            updateLabelBindings(kept);
-            if (switchingGuardian) {
-              if (multisigRef.current !== reloadedMs) return { ok: true };
-              if (!ledgerChanged()) {
+            try {
+              clientSigner = createSigner(
+                signer,
+                walletSource === "ledger" ? "ecdsa" : signer?.activeScheme ?? activeScheme,
+                buildExternalParams(),
+              );
+              // A session on this Guardian before reloading the account on it.
+              // When switching Guardians, defer until after commit so a failed load
+              // or register never revokes the previous Guardian's session.
+              if (!switchingGuardian) {
                 await openGuardianSession(msClient.guardianClient, clientSigner, url);
+                if (staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
               }
-              if (multisigRef.current !== reloadedMs) return { ok: true };
-            }
-            if (reloadedMs.accountId) await watchAccountNotes(mc, reloadedMs.accountId);
-            if (multisigRef.current !== reloadedMs) return { ok: true };
-            setGuardianRegistrationRequired(false);
-            await runPostRegistrationRecovery({
-              wasRegistrationRequired,
-              hasAccountId: Boolean(reloadedMs.accountId),
-              isCurrent: () => multisigRef.current === reloadedMs && !ledgerChanged(),
-              readNonce: async () => (await mc.accounts.get(reloadedMs.accountId))?.nonce().asInt() ?? null,
-              requestFunding: () => {
-                void requestAccountFundingRef.current(reloadedMs, { waitInBackground: true }).catch(() => {});
-              },
-              syncChain: async () => {
-                await mc.sync();
-                if (multisigRef.current === reloadedMs && !ledgerChanged()) setChainSyncs((n) => n + 1);
-              },
-              fetchPrivateNotes: () => fetchPrivateNotes(mc),
-            });
-            if (multisigRef.current !== reloadedMs) return { ok: true };
-            toast.success("Account loaded from Guardian");
-          } catch (loadErr) {
-            const isNotFound =
-              loadErr instanceof GuardianHttpError && loadErr.status === 404;
-            const isNonceTooLow =
-              loadErr instanceof Error &&
-              loadErr.message.includes("nonce") &&
-              loadErr.message.includes("too low");
-
-            if (isNotFound || isNonceTooLow) {
-              const preSwitchProposals = activeMs.listProposals();
-              try {
-                // The account is not (or not currently) on the new Guardian:
-                // keep the old Guardian's pending note data, repoint, and
-                // register the account there, as a switch execute would have.
-                if (staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
-                await activeMs.preservePreSwitchProposalNotes();
-                if (staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
-                activeMs.setGuardianClient(msClient.guardianClient);
-                repointedActiveMs = true;
-                await activeMs.registerOnGuardian();
-                registeredOnNewGuardian = true;
-              } catch (registerErr) {
-                rollbackActiveMs();
-                if (staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
-                return fail(`Failed to register account on ${guardianTargetLabel(!switchingGuardian)}: ${formatError(registerErr)}`);
-              }
+            } catch (prepErr) {
               if (staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
-              // Registration succeeded: rollback is no longer valid, so commit the new Guardian now.
-              commitGuardianClient();
-              committed = true;
-              labelCheckGen.current += 1;
-              if (switchingGuardian) {
-                if (staleConnect()) return { ok: true };
-                if (clientSigner && !ledgerChanged()) {
-                  await openGuardianSession(msClient.guardianClient, clientSigner, url);
+              return fail(`Failed to load account from Guardian: ${formatError(prepErr)}`);
+            }
+            let reloadedMs: Multisig;
+            try {
+              reloadedMs = await loadMultisigAccount(
+                msClient,
+                activeMs.accountId,
+                clientSigner,
+              );
+            } catch (loadErr) {
+              const isNotFound =
+                loadErr instanceof GuardianHttpError && loadErr.status === 404;
+              const isNonceTooLow =
+                loadErr instanceof Error &&
+                loadErr.message.includes("nonce") &&
+                loadErr.message.includes("too low");
+
+              if (isNotFound || isNonceTooLow) {
+                const preSwitchProposals = activeMs.listProposals();
+                try {
+                  // The account is not (or not currently) on the new Guardian:
+                  // keep the old Guardian's pending note data, repoint, and
+                  // register the account there, as a switch execute would have.
+                  if (staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
+                  await activeMs.preservePreSwitchProposalNotes();
+                  if (staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
+                  activeMs.setGuardianClient(msClient.guardianClient);
+                  repointedActiveMs = true;
+                  await activeMs.registerOnGuardian();
+                  registeredOnNewGuardian = true;
+                } catch (registerErr) {
+                  rollbackActiveMs();
+                  if (staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
+                  return fail(`Failed to register account on ${guardianTargetLabel(!switchingGuardian)}: ${formatError(registerErr)}`);
                 }
-                if (staleConnect()) return { ok: true };
-              }
-              if (activeMs.accountId) await watchAccountNotes(mc, activeMs.accountId);
-              if (staleConnect()) return { ok: true };
-              setGuardianRegistrationRequired(false);
-              await runPostRegistrationRecovery({
-                wasRegistrationRequired,
-                hasAccountId: Boolean(activeMs.accountId),
-                isCurrent: () => !staleConnect() && !ledgerChanged(),
-                readNonce: async () => (await mc.accounts.get(activeMs.accountId))?.nonce().asInt() ?? null,
-                requestFunding: () => {
-                  void requestAccountFundingRef.current(activeMs, { waitInBackground: true }).catch(() => {});
-                },
-                syncChain: async () => {
-                  await mc.sync();
-                  if (!staleConnect() && !ledgerChanged()) setChainSyncs((n) => n + 1);
-                },
-                fetchPrivateNotes: () => fetchPrivateNotes(mc),
-              });
-              if (staleConnect()) return { ok: true };
-              try {
-                const refreshedAfterReg = await refreshAccount(activeMs);
-                if (staleConnect()) return { ok: true };
-                if (!refreshedAfterReg) {
+                if (staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
+                // Registration succeeded: rollback is no longer valid, so commit the new Guardian now.
+                commitGuardianClient();
+                committed = true;
+                labelCheckGen.current += 1;
+                try {
+                  if (switchingGuardian) {
+                    if (staleConnect()) return { ok: true };
+                    if (clientSigner && !ledgerChanged()) {
+                      await openGuardianSession(msClient.guardianClient, clientSigner, url);
+                    }
+                    if (staleConnect()) return { ok: true };
+                  }
+                  if (activeMs.accountId) await watchAccountNotes(mc, activeMs.accountId);
+                  if (staleConnect()) return { ok: true };
+                  setGuardianRegistrationRequired(false);
+                  await runPostRegistrationRecovery({
+                    wasRegistrationRequired,
+                    hasAccountId: Boolean(activeMs.accountId),
+                    isCurrent: () => !staleConnect() && !ledgerChanged(),
+                    readNonce: async () => (await mc.accounts.get(activeMs.accountId))?.nonce().asInt() ?? null,
+                    requestFunding: () => {
+                      void requestAccountFundingRef.current(activeMs, { waitInBackground: true }).catch(() => {});
+                    },
+                    syncChain: async () => {
+                      await mc.sync();
+                      if (!staleConnect() && !ledgerChanged()) setChainSyncs((n) => n + 1);
+                    },
+                    fetchPrivateNotes: () => fetchPrivateNotes(mc),
+                  });
+                  if (staleConnect()) return { ok: true };
+                } catch (postCommitErr) {
+                  if (staleConnect()) return { ok: true };
+                  if (ledgerChanged()) return fail("Ledger session changed; load the account again.");
+                  const warning = `Account registered on ${guardianTargetLabel(!switchingGuardian)}, but failed to finish setup: ${formatError(postCommitErr)}`;
+                  setError(warning);
+                  return { ok: true, warning };
+                }
+                try {
+                  const refreshedAfterReg = await refreshAccount(activeMs);
+                  if (staleConnect()) return { ok: true };
+                  if (!refreshedAfterReg) {
+                    const kept = bindingsToKeepOnGuardianSwitch(
+                      labelBindingsRef.current,
+                      preSwitchProposals,
+                      [],
+                      false,
+                      checkedLabelsRef.current,
+                    );
+                    for (const key of [...checkedLabelsRef.current.keys()]) {
+                      if (!Object.hasOwn(kept, key)) checkedLabelsRef.current.delete(key);
+                    }
+                    updateLabelBindings(kept);
+                    const warning = `Account registered on ${guardianTargetLabel(!switchingGuardian)}, but failed to refresh account state.`;
+                    setError(warning);
+                    return { ok: true, warning };
+                  }
+                  const kept = bindingsToKeepOnGuardianSwitch(
+                    labelBindingsRef.current,
+                    preSwitchProposals,
+                    refreshedAfterReg.proposals,
+                    url === previousGuardianUrl,
+                    checkedLabelsRef.current,
+                  );
+                  for (const key of [...checkedLabelsRef.current.keys()]) {
+                    if (!Object.hasOwn(kept, key)) checkedLabelsRef.current.delete(key);
+                  }
+                  updateLabelBindings(kept);
+                  pruneLabelBindings(refreshedAfterReg.proposals);
+                  toast.success(`Account registered on ${guardianTargetLabel(!switchingGuardian)}`);
+                  return { ok: true };
+                } catch (refreshErr) {
+                  if (staleConnect()) return { ok: true };
                   const kept = bindingsToKeepOnGuardianSwitch(
                     labelBindingsRef.current,
                     preSwitchProposals,
@@ -1288,43 +1288,78 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
                     if (!Object.hasOwn(kept, key)) checkedLabelsRef.current.delete(key);
                   }
                   updateLabelBindings(kept);
-                  const warning = `Account registered on ${guardianTargetLabel(!switchingGuardian)}, but failed to refresh account state.`;
+                  const warning = `Account registered on ${guardianTargetLabel(!switchingGuardian)}, but failed to refresh: ${formatError(refreshErr)}`;
                   setError(warning);
                   return { ok: true, warning };
                 }
-                const kept = bindingsToKeepOnGuardianSwitch(
-                  labelBindingsRef.current,
-                  preSwitchProposals,
-                  refreshedAfterReg.proposals,
-                  url === previousGuardianUrl,
-                  checkedLabelsRef.current,
-                );
-                for (const key of [...checkedLabelsRef.current.keys()]) {
-                  if (!Object.hasOwn(kept, key)) checkedLabelsRef.current.delete(key);
-                }
-                updateLabelBindings(kept);
-                pruneLabelBindings(refreshedAfterReg.proposals);
-                toast.success(`Account registered on ${guardianTargetLabel(!switchingGuardian)}`);
-              } catch (refreshErr) {
-                if (staleConnect()) return { ok: true };
-                const kept = bindingsToKeepOnGuardianSwitch(
-                  labelBindingsRef.current,
-                  preSwitchProposals,
-                  [],
-                  false,
-                  checkedLabelsRef.current,
-                );
-                for (const key of [...checkedLabelsRef.current.keys()]) {
-                  if (!Object.hasOwn(kept, key)) checkedLabelsRef.current.delete(key);
-                }
-                updateLabelBindings(kept);
-                const warning = `Account registered on ${guardianTargetLabel(!switchingGuardian)}, but failed to refresh: ${formatError(refreshErr)}`;
-                setError(warning);
-                return { ok: true, warning };
+              } else {
+                if (staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
+                return fail(`Failed to load account from Guardian: ${formatError(loadErr)}`);
               }
-            } else {
+            }
+            let refreshed: Awaited<ReturnType<typeof refreshAccount>> = null;
+            try {
+              if (walletSource === "ledger" && clientSigner !== latestLedgerSigner.current) throw new Error("Ledger session changed; load the account again.");
               if (staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
-              return fail(`Failed to load account from Guardian: ${formatError(loadErr)}`);
+              // Refresh before committing so a 404/nonce-too-low fallback still sees multisigRef.current === activeMs.
+              refreshed = await refreshAccount(reloadedMs, undefined, { isCurrent: () => multisigRef.current === activeMs });
+            } catch (postLoadErr) {
+              if (staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
+              return fail(`Failed to load account from Guardian: ${formatError(postLoadErr)}`);
+            }
+            if (!refreshed || staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
+            commitGuardianClient();
+            committed = true;
+            commitMultisig(reloadedMs);
+            const reloadedStale = () =>
+              guardianConnectRun.current !== connectRun
+              || multisigRef.current !== reloadedMs
+              || (!isStartupConnect && (creatingRef.current || loadingAccountRef.current));
+            try {
+              labelCheckGen.current += 1;
+              const kept = bindingsToKeepOnGuardianSwitch(
+                labelBindingsRef.current,
+                activeMs.listProposals(),
+                reloadedMs.listProposals(),
+                url === previousGuardianUrl,
+                checkedLabelsRef.current,
+              );
+              for (const key of [...checkedLabelsRef.current.keys()]) {
+                if (!Object.hasOwn(kept, key)) checkedLabelsRef.current.delete(key);
+              }
+              updateLabelBindings(kept);
+              if (switchingGuardian) {
+                if (multisigRef.current !== reloadedMs) return { ok: true };
+                if (!ledgerChanged()) {
+                  await openGuardianSession(msClient.guardianClient, clientSigner, url);
+                }
+                if (multisigRef.current !== reloadedMs) return { ok: true };
+              }
+              if (reloadedMs.accountId) await watchAccountNotes(mc, reloadedMs.accountId);
+              if (multisigRef.current !== reloadedMs) return { ok: true };
+              setGuardianRegistrationRequired(false);
+              await runPostRegistrationRecovery({
+                wasRegistrationRequired,
+                hasAccountId: Boolean(reloadedMs.accountId),
+                isCurrent: () => multisigRef.current === reloadedMs && !ledgerChanged(),
+                readNonce: async () => (await mc.accounts.get(reloadedMs.accountId))?.nonce().asInt() ?? null,
+                requestFunding: () => {
+                  void requestAccountFundingRef.current(reloadedMs, { waitInBackground: true }).catch(() => {});
+                },
+                syncChain: async () => {
+                  await mc.sync();
+                  if (multisigRef.current === reloadedMs && !ledgerChanged()) setChainSyncs((n) => n + 1);
+                },
+                fetchPrivateNotes: () => fetchPrivateNotes(mc),
+              });
+              if (multisigRef.current !== reloadedMs) return { ok: true };
+              toast.success("Account loaded from Guardian");
+            } catch (postCommitErr) {
+              if (reloadedStale()) return { ok: true };
+              if (ledgerChanged()) return fail("Ledger session changed; load the account again.");
+              const warning = `Account loaded from Guardian, but failed to finish setup: ${formatError(postCommitErr)}`;
+              setError(warning);
+              return { ok: true, warning };
             }
           } finally {
             if (!committed) {
