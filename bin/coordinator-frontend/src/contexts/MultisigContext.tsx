@@ -460,9 +460,14 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
   });
 
   const [guardianUrl, setGuardianUrl] = useState(GUARDIAN_ENDPOINT);
-  const [guardianStatus, setGuardianStatus] = useState<
+  const [guardianStatus, setGuardianStatusState] = useState<
     "connected" | "connecting" | "error"
   >("connecting");
+  const guardianStatusRef = useRef<"connected" | "connecting" | "error">("connecting");
+  const setGuardianStatus = useCallback((status: "connected" | "connecting" | "error") => {
+    guardianStatusRef.current = status;
+    setGuardianStatusState(status);
+  }, []);
   const [guardianCommitment, setGuardianCommitment] = useState("");
   // Start-up: only whether a build is running and why the last one failed are
   // tracked; the phase is derived from the client parts (see deriveStartupState).
@@ -965,7 +970,11 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         return { ok: false, error: "Another account operation is still running; try connecting again once it finishes." };
       }
       const connectRun = ++guardianConnectRun.current;
+      const prevStatus = guardianStatusRef.current;
       const staleConnect = () => guardianConnectRun.current !== connectRun || multisigRef.current !== activeMs;
+      const restoreConnecting = () => {
+        if (guardianConnectRun.current === connectRun) setGuardianStatus(prevStatus);
+      };
       setGuardianStatus("connecting");
       setError(null);
       try {
@@ -974,10 +983,16 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
           // No MidenClient yet — fetch pubkey directly from Guardian HTTP API
           const { GuardianHttpClient } =
             await import("@openzeppelin/guardian-client");
-          if (staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
+          if (staleConnect()) {
+            restoreConnecting();
+            return { ok: false, error: "Account changed while connecting to Guardian." };
+          }
           const guardianHttp = new GuardianHttpClient(url);
           const pubkeyResp = await guardianHttp.getPubkey();
-          if (staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
+          if (staleConnect()) {
+            restoreConnecting();
+            return { ok: false, error: "Account changed while connecting to Guardian." };
+          }
           setGuardianCommitment(pubkeyResp.commitment ?? "");
           setGuardianPublicKey(pubkeyResp.pubkey);
           setGuardianStatus("connected");
@@ -990,7 +1005,10 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
           guardianCommitment: commitment,
           guardianPubkey: pubkey,
         } = await initMultisigClient(mc, url);
-        if (staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
+        if (staleConnect()) {
+          restoreConnecting();
+          return { ok: false, error: "Account changed while connecting to Guardian." };
+        }
         setGuardianCommitment(commitment);
         setGuardianPublicKey(pubkey);
         setMultisigClient(msClient);
@@ -1045,9 +1063,11 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
                 if (staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
                 toast.success("Account registered on new Guardian");
               } catch (registerErr) {
+                if (staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
                 return fail(`Failed to register account on new Guardian: ${formatError(registerErr)}`);
               }
             } else {
+              if (staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
               return fail(`Failed to load account from Guardian: ${formatError(loadErr)}`);
             }
           } finally {
@@ -1057,6 +1077,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         return { ok: true };
       } catch (err) {
         if (guardianConnectRun.current !== connectRun || multisigRef.current !== activeMs) {
+          restoreConnecting();
           return { ok: false, error: "Account changed while connecting to Guardian." };
         }
         const msg = formatError(err);
@@ -1304,21 +1325,20 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       const myStartRun = ++accountStartRun.current;
       const myCreateRun = ++createRun.current;
       commitCreating(true);
-      let ready;
       try {
-        ready = await waitForClient();
-      } catch (startupErr) {
-        if (createRun.current === myCreateRun) commitCreating(false);
-        const msg = formatError(startupErr);
-        setError(msg);
-        throw startupErr;
-      }
-      if (accountStartRun.current !== myStartRun) return false;
-      const { multisigClient, guardianCommitment, midenClient } = ready;
+        let ready;
+        try {
+          ready = await waitForClient();
+        } catch (startupErr) {
+          if (createRun.current === myCreateRun) setError(formatError(startupErr));
+          throw startupErr;
+        }
+        if (accountStartRun.current !== myStartRun) return false;
+        const { multisigClient, guardianCommitment, midenClient } = ready;
 
-      clearLoadedAccount();
-      const run = accountSessionRun.current;
-      try {
+        clearLoadedAccount();
+        const run = accountSessionRun.current;
+        try {
         // A required invitation code is checked with the node first, so a
         // mistyped one is corrected before an account exists that cannot register.
         if (invitationCodeRequired(MIDEN_NETWORK)) {
@@ -1424,6 +1444,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
             walletSource !== "local" ? classifyWalletError(e) : formatError(e, "Failed to create")));
         }
         throw err;
+      }
       } finally {
         if (createRun.current === myCreateRun) commitCreating(false);
       }
@@ -1454,26 +1475,25 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       const myStartRun = ++accountStartRun.current;
       const myLoadRun = ++loadRun.current;
       commitLoadingAccount(true);
-      let ready;
       try {
-        ready = await waitForClient();
-      } catch (startupErr) {
-        if (loadRun.current === myLoadRun) commitLoadingAccount(false);
-        const msg = formatError(startupErr);
-        setError(msg);
-        throw startupErr;
-      }
-      if (accountStartRun.current !== myStartRun) return false;
-      const { multisigClient, midenClient } = ready;
+        let ready;
+        try {
+          ready = await waitForClient();
+        } catch (startupErr) {
+          if (loadRun.current === myLoadRun) setError(formatError(startupErr));
+          throw startupErr;
+        }
+        if (accountStartRun.current !== myStartRun) return false;
+        const { multisigClient, midenClient } = ready;
 
-      let normalizedId = accountId;
-      if (!normalizedId.startsWith("0x")) {
-        normalizedId = `0x${normalizedId}`;
-      }
+        let normalizedId = accountId;
+        if (!normalizedId.startsWith("0x")) {
+          normalizedId = `0x${normalizedId}`;
+        }
 
-      clearLoadedAccount();
-      const run = accountSessionRun.current;
-      try {
+        clearLoadedAccount();
+        const run = accountSessionRun.current;
+        try {
         setSigner((prev) =>
           prev ? { ...prev, activeScheme: signatureScheme } : prev,
         );
@@ -1549,6 +1569,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
           }
         }
         throw err;
+      }
       } finally {
         if (loadRun.current === myLoadRun) commitLoadingAccount(false);
       }

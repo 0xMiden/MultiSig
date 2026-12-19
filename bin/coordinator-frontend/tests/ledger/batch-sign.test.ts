@@ -104,9 +104,14 @@ describe('MultisigContext and login page session guards', () => {
 
     expect(ctx).not.toContain('const shouldLock = activeMs !== null;');
     expect(ctx).toContain('const blockedByStart = clientParam === undefined && (creatingRef.current || loadingAccountRef.current);');
-    expect(ctx).toMatch(/refreshAccount\(reloadedMs, undefined, \{ isCurrent: \(\) => multisigRef\.current === activeMs \}\);[\s\S]*commitMultisig\(reloadedMs\);/);
+    expect(ctx).toMatch(/refreshAccount\(reloadedMs, undefined, \{ isCurrent: \(\) => multisigRef\.current === activeMs \}\);\s*if \(!refreshed \|\| staleConnect\(\)\) return[^;]*;\s*commitMultisig\(reloadedMs\);/);
     expect(ctx).toContain('withProposalSignLock(');
-    expect(ctx).toMatch(/if \(accountStartRun\.current !== myStartRun\) return false;/);
+    // Both handleCreate and handleLoad check accountStartRun inside try/finally so creating/loading never leak true.
+    expect(ctx).toMatch(/const myCreateRun = \+\+createRun\.current;\s*commitCreating\(true\);\s*try \{[\s\S]{0,400}if \(accountStartRun\.current !== myStartRun\) return false;/);
+    expect(ctx).toMatch(/const myLoadRun = \+\+loadRun\.current;\s*commitLoadingAccount\(true\);\s*try \{[\s\S]{0,400}if \(accountStartRun\.current !== myStartRun\) return false;/);
+    expect(ctx).toMatch(/if \(staleConnect\(\)\) return \{ ok: false, error: "Account changed while connecting to Guardian\." \};\s*return fail\(`Failed to register account on new Guardian:/);
+    expect(ctx).toMatch(/if \(staleConnect\(\)\) return \{ ok: false, error: "Account changed while connecting to Guardian\." \};\s*return fail\(`Failed to load account from Guardian:/);
+    expect(ctx).toContain('restoreConnecting();');
     expect(ctx).toContain('if (multisigRef.current !== ms) throw new UserFacingError("Account changed while signing; proposal was not signed.");');
     expect(ctx).toMatch(/await retryIfSessionDied\(\(\) => ms\.syncState\(\)\);\s*if \(multisigRef\.current !== ms\) return;/);
     expect(ctx).toMatch(/if \(accountOperationBusy \|\| creatingRef\.current \|\| loadingAccountRef\.current \|\| opLock\.current\.holder !== null\)/);
