@@ -204,9 +204,11 @@ export function encodeRecipeLabel(r: AdminRecipe): string {
 
 /**
  * Decodes a note label produced by `encodeRecipeLabel`. Returns `null` for
- * any label that has neither known prefix, that fails to decode/parse, or
- * whose prefix names a different contract kind than the payload's `target`
- * (the prefix is not part of the payload, so a mismatch is never ours).
+ * any label that has neither known prefix, that fails to decode/parse, that
+ * carries a `noteIdHex` override (note ids are always derived, never taken
+ * from an untrusted label), or whose prefix names a different contract kind
+ * than the payload's `target` (the prefix is not part of the payload, so a
+ * mismatch is never ours).
  */
 export function decodeRecipeLabel(label: string): AdminRecipe | null {
   const kind = LABEL_PREFIXES.find((k) => label.startsWith(profileOf(k).labelPrefix));
@@ -214,7 +216,9 @@ export function decodeRecipeLabel(label: string): AdminRecipe | null {
   try {
     const json = base32Decode(label.slice(profileOf(kind).labelPrefix.length));
     const recipe: unknown = JSON.parse(json);
-    return isAdminRecipe(recipe) && recipeTarget(recipe) === kind ? recipe : null;
+    return isAdminRecipe(recipe) && !Object.hasOwn(recipe, 'noteIdHex') && recipeTarget(recipe) === kind
+      ? recipe
+      : null;
   } catch {
     return null;
   }

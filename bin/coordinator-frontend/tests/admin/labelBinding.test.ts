@@ -55,6 +55,24 @@ describe('verifyAdminLabel (the description a cosigner reads is written by the p
     const spelled = encodeRecipeLabel({ ...recipe, senderAccountId: ACCOUNT.toUpperCase().replace('0X', '0x') });
     await expect(verifyAdminLabel(proposalWith(spelled, ID.slice(2)), ACCOUNT, async () => ID)).resolves.toEqual({ status: 'verified' });
   });
+
+  it('marks a label carrying noteIdHex unreadable without calling deriveCommitment', async () => {
+    const alphabet = 'abcdefghijklmnopqrstuvwxyz234567';
+    const bytes = Buffer.from(JSON.stringify({ ...recipe, noteIdHex: '0xdeadbeef' }), 'utf-8');
+    let bits = 0, value = 0, b32 = '';
+    for (const byte of bytes) {
+      value = (value << 8) | byte;
+      bits += 8;
+      while (bits >= 5) {
+        b32 += alphabet[(value >>> (bits - 5)) & 31];
+        bits -= 5;
+      }
+    }
+    if (bits > 0) b32 += alphabet[(value << (5 - bits)) & 31];
+    const derive = vi.fn(async () => ID);
+    await expect(verifyAdminLabel(proposalWith(`usdcx_v1_${b32}`), ACCOUNT, derive)).resolves.toMatchObject({ status: 'unreadable' });
+    expect(derive).not.toHaveBeenCalled();
+  });
 });
 
 describe('labelBindingDue (which proposals are checked in the background)', () => {

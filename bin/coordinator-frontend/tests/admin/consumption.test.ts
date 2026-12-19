@@ -121,9 +121,11 @@ describe('deriveStateFromProposal', () => {
 });
 
 describe('resolveAdminNoteId', () => {
-  it('returns recipe.noteIdHex verbatim when present', () => {
+  it('ignores recipe.noteIdHex and derives the real note id from the recipe', () => {
     const r = recipe({ noteIdHex: '0xdeadbeef' });
-    expect(resolveAdminNoteId(r)).toBe('0xdeadbeef');
+    const expected = Note.deserialize(buildAdminNoteBytes(r)).id().toString();
+    expect(resolveAdminNoteId(r)).toBe(expected);
+    expect(resolveAdminNoteId(r)).not.toBe('0xdeadbeef');
   });
 
   it('rebuilds the note id from the recipe when noteIdHex is absent', () => {
@@ -160,13 +162,12 @@ describe('resolveAdminNoteId', () => {
     expect(resolveAdminNoteId(r)).not.toBe('0xFEEFEEFEE');
   });
 
-  it('never calls the note builder when noteIdHex is already present', () => {
+  it('still calls the note builder when noteIdHex is already present', () => {
     const r = recipe({ noteIdHex: '0xdeadbeef' });
-    expect(resolveAdminNoteId(r)).toBe('0xdeadbeef');
-    // Genuine observation of the builder itself (`buildAdminNoteBytes` is a `vi.fn` spy wrapping
-    // the real implementation -- see the `vi.mock` above), not an inference from the return
-    // value: resolveAdminNoteId must short-circuit entirely on the noteIdHex path.
-    expect(buildAdminNoteBytes).not.toHaveBeenCalled();
+    const id = resolveAdminNoteId(r);
+    expect(buildAdminNoteBytes).toHaveBeenCalledTimes(1);
+    expect(buildAdminNoteBytes).toHaveBeenCalledWith(r);
+    expect(id).toBe(Note.deserialize(vi.mocked(buildAdminNoteBytes).mock.results[0].value).id().toString());
   });
 
   it('calls the note builder when noteIdHex is absent (contrasting case)', () => {

@@ -71,19 +71,16 @@ export function deriveStateFromProposal(
  * fee note alongside the admin note, at no guaranteed index -- so picking `[0]` (or any fixed
  * index) risks reporting the fee note's id as the admin note's.
  *
- * The note id is instead derived deterministically from the recipe itself: `noteIdHex` when the
- * proposer already computed and stored it (see `createAdminProposalWith`,
- * `src/lib/admin/adminRequest.ts`), or by rebuilding the same note bytes a co-signer would see
- * (`buildAdminNoteBytes`, which is itself deterministic in the recipe's salt) and reading
- * `Note.id()` off the result. Either path arrives at the same id, since `noteIdHex` is always
- * computed this same way when it is set.
+ * The note id is always derived deterministically from the recipe itself by
+ * rebuilding the note bytes a co-signer would see (`buildAdminNoteBytes`,
+ * deterministic in the recipe's salt) and reading `Note.id()` off the result,
+ * ignoring any `recipe.noteIdHex` so an untrusted label or stale cache entry
+ * can never redirect consumption checks to a different note.
  *
  * Requires the admin WASM module to already be initialized (`initAdminWasm()` /
- * `__setInitializedForTests()`) when `recipe.noteIdHex` is absent, since that path calls
- * `buildAdminNoteBytes`.
+ * `__setInitializedForTests()`).
  */
 export function resolveAdminNoteId(recipe: AdminRecipe): string {
-  if (recipe.noteIdHex) return recipe.noteIdHex;
   return Note.deserialize(buildAdminNoteBytes(recipe)).id().toString();
 }
 
