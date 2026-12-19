@@ -127,8 +127,19 @@ describe('MultisigContext and login page session guards', () => {
     const autoLoadEffect = ctx.match(/const autoLoadAttemptedRef = useRef\(false\);\s*useEffect\(\(\) => \{[\s\S]*?\}, \[[\s\S]*?\]\);/)?.[0] ?? '';
     expect(autoLoadEffect).toMatch(/if \(!savedId\) return;[\s\S]{0,220}if \(\s*multisigRef\.current !== null\s*\|\|\s*creatingRef\.current\s*\|\|\s*loadingAccountRef\.current\s*\|\|\s*opLock\.current\.holder !== null\s*\)\s*\{\s*autoLoadAttemptedRef\.current = true;\s*return;\s*\}\s*const savedSource/);
     expect(autoLoadEffect).toMatch(/if \(savedSource === "miden-wallet" && !midenWalletSession\.connected\) return;\s*if \(savedSource && savedSource !== walletSource\) \{\s*setWalletSource\(savedSource\);\s*return;\s*\}/);
-    expect(autoLoadEffect).toMatch(/const timer = setTimeout\(\(\) => \{\s*if \([\s\S]*?autoLoadAttemptedRef\.current[\s\S]*?multisigRef\.current !== null[\s\S]*?creatingRef\.current[\s\S]*?loadingAccountRef\.current[\s\S]*?opLock\.current\.holder !== null[\s\S]*?\)\s*\{\s*autoLoadAttemptedRef\.current = true;\s*return;\s*\}\s*autoLoadAttemptedRef\.current = true;\s*handleLoad\(/);
+    expect(autoLoadEffect).toMatch(/const timer = setTimeout\(\(\) => \{\s*if \([\s\S]*?autoLoadAttemptedRef\.current[\s\S]*?multisigRef\.current !== null[\s\S]*?creatingRef\.current[\s\S]*?loadingAccountRef\.current[\s\S]*?opLock\.current\.holder !== null[\s\S]*?\)\s*\{\s*autoLoadAttemptedRef\.current = true;\s*return;\s*\}\s*autoLoadAttemptedRef\.current = true;\s*handleLoad\(savedId, savedScheme \?\? "falcon"\)\.catch\(/);
     expect(autoLoadEffect).toContain('return () => clearTimeout(timer);');
+
+    // connectToGuardian must set connectingGuardian inside accountOperationBusy while holding opLock.
+    expect(ctx).toContain('const [connectingGuardian, setConnectingGuardian] = useState(false);');
+    expect(ctx).toMatch(/const accountOperationBusy = [\s\S]{0,300}\|\| connectingGuardian/);
+    expect(ctx).toMatch(/if \(blockedByStart \|\| !opLock\.current\.tryAcquire\(lockId\)\) \{[\s\S]{0,160}\}\s*setConnectingGuardian\(true\);/);
+    expect(ctx).toMatch(/finally \{\s*opLock\.current\.release\(lockId\);\s*setConnectingGuardian\(false\);\s*\}/);
+
+    // AccountStatusBanner must disable LedgerNotice during busy without turning "Load account" into "Loading…".
+    const banner = readFileSync(new URL('../../src/app/dashboard/components/AccountStatusBanner.tsx', import.meta.url), 'utf8');
+    expect(banner).toContain('<LedgerNotice ledger={ledger} accountLoaded={Boolean(multisig)} loading={loadingAccount} disabled={busy} onLoad={handleLoad} />');
+    expect(banner).toContain('disabled={disabled || loading || ledger.busy}');
 
     // AppHeader Ledger Disconnect button must be disabled while accountOperationBusy is true.
     const header = readFileSync(new URL('../../src/components/AppHeader.tsx', import.meta.url), 'utf8');

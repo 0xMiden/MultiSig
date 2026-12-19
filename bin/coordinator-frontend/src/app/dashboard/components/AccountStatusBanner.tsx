@@ -131,7 +131,7 @@ const AccountStatusBanner = () => {
       )}
 
       {ledgerNeeded && (
-        <LedgerNotice ledger={ledger} accountLoaded={Boolean(multisig)} loading={loadingAccount} onLoad={handleLoad} />
+        <LedgerNotice ledger={ledger} accountLoaded={Boolean(multisig)} loading={loadingAccount} disabled={busy} onLoad={handleLoad} />
       )}
 
       {accountFunding.phase !== "idle" && (
@@ -268,10 +268,11 @@ function InvitationCodeForm({ busy, onRegister }: { busy: boolean; onRegister: (
   );
 }
 
-function LedgerNotice({ ledger, accountLoaded, loading, onLoad }: {
+function LedgerNotice({ ledger, accountLoaded, loading, disabled = false, onLoad }: {
   ledger: MultisigContextValue["ledger"];
   accountLoaded: boolean;
   loading: boolean;
+  disabled?: boolean;
   onLoad: MultisigContextValue["handleLoad"];
 }) {
   const [savedId] = useState(() => {
@@ -306,7 +307,7 @@ function LedgerNotice({ ledger, accountLoaded, loading, onLoad }: {
         <button
           type="button"
           onClick={run[action]}
-          disabled={loading || ledger.busy}
+          disabled={disabled || loading || ledger.busy}
           className="min-h-8 shrink-0 rounded-[6px] bg-[#FF5500] px-3 text-[12px] font-[500] text-white hover:bg-[#E64A00] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FF5500] disabled:cursor-not-allowed disabled:opacity-60"
         >
           {label}

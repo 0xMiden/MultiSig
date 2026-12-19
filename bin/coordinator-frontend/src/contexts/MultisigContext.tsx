@@ -500,6 +500,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
     setCreatingState(value);
   }, []);
   const [registeringOnGuardian, setRegisteringOnGuardian] = useState(false);
+  const [connectingGuardian, setConnectingGuardian] = useState(false);
   const [guardianRegistrationRequired, setGuardianRegistrationRequired] = useState(false);
   const registrationRetryInProgress = useRef(false);
   const [loadingAccount, setLoadingAccountState] = useState(false);
@@ -644,7 +645,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
   // Any account operation in flight: wallets and Guardian must not change under it.
   const accountOperationBusy = creating || loadingAccount || creatingProposal || importingProposal || Boolean(signingProposal)
     || Boolean(executingProposal) || Boolean(cancelingProposal) || releasingCandidate || syncingState || registeringOnGuardian
-    || privateSendProgress.step === "creating-proposal";
+    || connectingGuardian || privateSendProgress.step === "creating-proposal";
 
   // A sync that fails on the nonce right after execute usually means Guardian
   // has not caught up. If the chain confirms the local state, show its config;
@@ -984,6 +985,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       if (blockedByStart || !opLock.current.tryAcquire(lockId)) {
         return { ok: false, error: "Another account operation is still running; try connecting again once it finishes." };
       }
+      setConnectingGuardian(true);
       const connectRun = ++guardianConnectRun.current;
       const prevStatus = guardianStatusRef.current;
       const staleConnect = () => guardianConnectRun.current !== connectRun || multisigRef.current !== activeMs;
@@ -1112,6 +1114,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         return fail(`Failed to connect to Guardian: ${msg}`);
       } finally {
         opLock.current.release(lockId);
+        setConnectingGuardian(false);
       }
     },
     [midenClient, multisig, multisigClient, guardianUrl, signer, guardianState, buildExternalParams, walletSource, activeScheme, refreshAccount, openGuardianSession, updateLabelBindings],
@@ -1656,7 +1659,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         return;
       }
       autoLoadAttemptedRef.current = true;
-      handleLoad(savedId, savedScheme ?? "falcon");
+      handleLoad(savedId, savedScheme ?? "falcon").catch(() => { /* reported through `error` */ });
     }, 100);
     return () => clearTimeout(timer);
   }, [
