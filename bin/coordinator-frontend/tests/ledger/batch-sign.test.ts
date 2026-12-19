@@ -171,6 +171,16 @@ describe('MultisigContext and login page session guards', () => {
     expect(createPage).toContain('loadingAccount ||');
     expect(createPage).toContain('(accountOperationBusy && !startupGuardianConnecting)');
     expect(loadPage).toContain('disabled={loadingAccount || creating || (accountOperationBusy && !startupGuardianConnecting)}');
+    expect(ctx).toMatch(/const \[guardianUrl, setGuardianUrlState\] = useState\(GUARDIAN_ENDPOINT\);\s*const guardianUrlRef = useRef\(guardianUrl\);\s*guardianUrlRef\.current = guardianUrl;\s*const setGuardianUrl = useCallback\(\(url: string\) => \{\s*guardianUrlRef\.current = url;\s*setGuardianUrlState\(url\);\s*\}, \[\]\);/);
+    expect(ctx).toContain('const previousGuardianUrl = guardianUrlRef.current;');
+    expect(ctx).toContain('url === previousGuardianUrl,');
+    expect(ctx).toContain('if (multisigClient && url !== previousGuardianUrl) {');
+    expect(ctx).toContain('const connected = await connectToGuardianRef.current(guardianUrlRef.current, client);');
+    expect(ctx).toMatch(/if \(startupRunRef\.current === run\) \{\s*startingClientRef\.current = false;\s*setGeneratingSigner\(false\);\s*setStartupBuilding\(false\);\s*\}\s*\}\s*\}, \[\]\);/);
+    expect(ctx).toMatch(/const handleCreate = useCallback\([\s\S]{0,600}!guardianUrlRef\.current\.trim\(\)/);
+    expect(ctx).toMatch(/const handleLoad = useCallback\([\s\S]{0,400}!guardianUrlRef\.current\.trim\(\)/);
+    expect(ctx).toContain('const noteIdHex = resolveAdminNoteId(built.recipe);');
+    expect(ctx).not.toContain('Note.deserialize(buildAdminNoteBytes(built.recipe))');
     expect(ctx).toMatch(/const startClient = useCallback\(async \(\) => \{\s*if \(startingClientRef\.current\) return;\s*startingClientRef\.current = true;\s*const run = \+\+startupRunRef\.current;/);
     expect(ctx).toMatch(/finally \{\s*if \(startupRunRef\.current === run\) \{\s*startingClientRef\.current = false;\s*setGeneratingSigner\(false\);\s*setStartupBuilding\(false\);\s*\}\s*\}/);
     const schemeFn = ctx.slice(ctx.indexOf('const setLocalKeyScheme = useCallback('), ctx.indexOf('const activeCommitment = useMemo('));

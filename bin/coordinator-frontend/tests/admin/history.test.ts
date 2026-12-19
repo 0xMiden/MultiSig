@@ -153,6 +153,13 @@ describe('matchProposals / pendingProposalsExecutedOnChain', () => {
     expect(executed.map((m) => m.proposalId)).toEqual(['p-set-attester']);
     expect(executed[0].txIdHex).toBe(txs[0].txIdHex);
     expect(executed[0].blockNum).toBe(51088);
+
+    // Mixed-case / 0x-prefixed proposal IDs matching different notes deduplicate to one entry.
+    const dupKnown = new Map([
+      [txs[0].outputNotes[0].noteIdHex, { proposalId: '0xAb', description: 'a', status: 'pending' as const }],
+      [txs[0].outputNotes[1]?.noteIdHex ?? txs[0].outputNotes[0].noteIdHex, { proposalId: 'ab', description: 'b', status: 'pending' as const }],
+    ]);
+    expect(pendingProposalsExecutedOnChain(txs, dupKnown)).toHaveLength(1);
   });
 
   it('sorts newest first', () => {
@@ -174,8 +181,10 @@ describe('matchProposals / pendingProposalsExecutedOnChain', () => {
     // Non-empty list containing only a different note from the same tx must not match.
     const otherNote = tx.outputNotes.find((n) => n.noteIdHex !== admin.noteIdHex) ?? { noteIdHex: '0x' + 'f'.repeat(64) };
     expect(matchProposals([tx], new Map([[admin.noteIdHex, { ...base, txOutputNoteIds: [otherNote.noteIdHex] }]])).size).toBe(0);
-    // Uppercase / unprefixed txOutputNoteIds and known key still match.
+    // Uppercase, unprefixed, and whitespace-padded txOutputNoteIds and known key still match.
+    const unprefixedUpper = ` ${admin.noteIdHex.replace(/^0x/i, '').toUpperCase()} `;
     expect(matchProposals([tx], new Map([[admin.noteIdHex.toUpperCase(), { ...base, txOutputNoteIds: [admin.noteIdHex.toUpperCase()] }]])).get(tx.txIdHex)?.map((m) => m.proposalId)).toEqual(['p1']);
+    expect(matchProposals([tx], new Map([[unprefixedUpper, { ...base, txOutputNoteIds: [unprefixedUpper] }]])).get(tx.txIdHex)?.map((m) => m.proposalId)).toEqual(['p1']);
   });
 });
 
@@ -265,10 +274,10 @@ describe('history sync key and live proposal status', () => {
     expect(historySyncKey([entry({ rawProposalType: 'usdcx_v1_other' })])).not.toBe(base);
   });
 
-  it('reports only on-chain proposals the history still records as pending, each once', () => {
-    const txs = [{ proposals: [match('p1'), match('p2')] }, { proposals: [match('p1', { txIdHex: '0xlater' }), match('p3')] }];
-    const entries = [entry({ id: 'p1' }), entry({ id: 'p2', status: 'executed' }), entry({ id: 'p3', status: 'discarded' })];
-    expect(matchesStillPending(txs, entries).map((m) => [m.proposalId, m.txIdHex])).toEqual([['p1', '0xtx-p1']]);
+  it('reports only on-chain proposals the history still records as pending, each once (hex-normalized)', () => {
+    const txs = [{ proposals: [match('0xAb'), match('p2')] }, { proposals: [match('ab', { txIdHex: '0xlater' }), match('p3')] }];
+    const entries = [entry({ id: ' ab ' }), entry({ id: 'p2', status: 'executed' }), entry({ id: 'p3', status: 'discarded' })];
+    expect(matchesStillPending(txs, entries).map((m) => [m.proposalId, m.txIdHex])).toEqual([['0xAb', '0xtx-0xAb']]);
   });
 
   it('stops reporting a proposal as soon as the history records it executed, without a refetch', () => {
@@ -349,8 +358,12 @@ describe('parseGrpcWebFrames', () => {
 });
 
 describe('useOnChainHistory per-note NoteId parsing isolation', () => {
-  it('keeps NoteId.fromHex inside the per-note try/catch and guards noteId?.free() in finally', () => {
+  it('keeps NoteId.fromHex inside the per-note try/catch, checks stale() before consumption RPC, and guards free() in finally', () => {
     const src = readFileSync(new URL('../../src/hooks/useOnChainHistory.ts', import.meta.url), 'utf8');
     expect(src).toMatch(/let noteId: NoteId \| undefined;\s*try \{\s*noteId = NoteId\.fromHex\(note\.noteIdHex\);\s*kind = await fetchNoteKind\(client, noteId, kinds\);\s*\} catch \{[\s\S]{0,140}\} finally \{\s*try \{\s*noteId\?\.free\(\);\s*\} catch \{/);
+    expect(src).toMatch(/noteId\?\.free\(\);[\s\S]{0,160}if \(stale\(\)\) return;\s*let consumption:/);
+    expect(src).toMatch(/\} finally \{\s*try \{ header\.free\(\); \} catch \{/);
+    expect(src).toMatch(/\} finally \{\s*try \{ noteId\.free\(\); \} catch \{/);
+    expect(src).toMatch(/\} finally \{\s*try \{ note\.free\(\); \} catch \{/);
   });
 });

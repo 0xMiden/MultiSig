@@ -15,8 +15,8 @@ function deferred<T>() {
 
 function fakeNote(id = '0x' + 'a'.repeat(64)): Note {
   return {
-    id: () => ({ toString: () => id }),
-    nullifier: () => ({ toHex: () => '0x' + 'b'.repeat(64) }),
+    id: () => ({ toString: () => id, free: vi.fn() }),
+    nullifier: () => ({ toHex: () => '0x' + 'b'.repeat(64), free: vi.fn() }),
   } as unknown as Note;
 }
 
@@ -167,27 +167,59 @@ describe('direct RpcClient timeouts', () => {
     expect(free).toHaveBeenCalledTimes(1);
   });
 
-  it('frees NoteId handles returned by note.id() in noteChainChecks.fetchProof and committedAt', async () => {
-    const proof = { location: () => ({ blockNum: () => 99 }), free: vi.fn() } as unknown as NoteInclusionProof;
+  it('frees NoteId, NoteLocation, and nullifier handles in noteChainChecks on resolved and rejected paths', async () => {
+    const locFrees: ReturnType<typeof vi.fn>[] = [];
+    const proof = {
+      location: () => {
+        const lf = vi.fn();
+        locFrees.push(lf);
+        return { blockNum: () => 99, free: lf };
+      },
+      free: vi.fn(),
+    } as unknown as NoteInclusionProof;
+    let rejectNext = false;
     const createClient = vi.fn(() => ({
-      getNotesById: () => Promise.resolve([{ inclusionProof: proof, free: vi.fn() }]),
+      getNotesById: () => rejectNext ? Promise.reject(new Error('rpc fail')) : Promise.resolve([{ inclusionProof: proof, free: vi.fn() }]),
       getNullifierCommitHeight: () => Promise.resolve(undefined),
       free: vi.fn(),
     }));
     const checks = noteChainChecks('https://rpc.example', { timeoutMs: 500, createClient: createClient as never });
     const idFrees: ReturnType<typeof vi.fn>[] = [];
-    const makeNote = () => ({
+    const nullFrees: ReturnType<typeof vi.fn>[] = [];
+    const makeNote = (throwToString = false) => ({
       id: () => {
         const f = vi.fn();
         idFrees.push(f);
-        return { toString: () => '0xnote1', free: f };
+        return {
+          toString: () => {
+            if (throwToString) throw new Error('toString fail');
+            return '0xnote1';
+          },
+          free: f,
+        };
+      },
+      nullifier: () => {
+        const f = vi.fn();
+        nullFrees.push(f);
+        return { toHex: () => '0x' + 'b'.repeat(64), free: f };
       },
     }) as unknown as Note;
 
     await expect(checks.committedAt(makeNote())).resolves.toBe(99);
     await expect(checks.fetchProof(makeNote())).resolves.toBe(proof);
     await expect(checks.fetchProof(makeNote())).resolves.toBe(proof);
-    expect(idFrees.length).toBeGreaterThan(0);
+    expect(idFrees).toHaveLength(3);
+    expect(locFrees).toHaveLength(1);
+    for (const f of locFrees) expect(f).toHaveBeenCalledTimes(1);
+
+    rejectNext = true;
+    await expect(checks.committedAt(makeNote())).rejects.toThrow('rpc fail');
+    await expect(checks.fetchProof(makeNote())).rejects.toThrow('rpc fail');
+    await expect(checks.fetchProof(makeNote(true))).rejects.toThrow('toString fail');
+    await expect(checks.isConsumed(makeNote(), 1)).resolves.toBe(false);
+    expect(idFrees).toHaveLength(6);
+    expect(nullFrees).toHaveLength(1);
+    expect(nullFrees[0]).toHaveBeenCalledTimes(1);
     for (const f of idFrees) expect(f).toHaveBeenCalledTimes(1);
     checks.free();
   });

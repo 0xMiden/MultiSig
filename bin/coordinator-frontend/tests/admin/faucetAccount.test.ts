@@ -180,9 +180,9 @@ describe('fetchFaucetAccount import dedup and sync policy', () => {
 
   it('useAdminTargets keeps allowSync out of fetch deps and reads allowSyncRef after WASM init', () => {
     const source = readFileSync(new URL('../../src/hooks/useAdminTargets.ts', import.meta.url), 'utf8');
-    expect(source).toMatch(/useMultisig\(\)[\s\S]*registeringOnGuardian,/);
+    expect(source).toMatch(/const\s*\{[^}]*\bregisteringOnGuardian\b[^}]*\}\s*=\s*useMultisig\(\);/);
     expect(source).toMatch(/canSyncContracts\(\{[^}]*registeringOnGuardian,?\s*\}\)/);
-    expect(source).toMatch(/await initAdminWasm\(\);[\s\S]{0,400}fetchFaucetBytes\(midenClient,\s*target\.contractId,\s*\{\s*synced,\s*allowSync:\s*allowSyncRef\.current\s*\}\)/);
+    expect(source).toMatch(/await initAdminWasm\(\);[\s\S]{0,700}fetchFaucetBytes\(midenClient,\s*target\.contractId,\s*\{\s*synced,\s*allowSync:\s*allowSyncRef\.current\s*\}\)/);
     expect(source).toContain('}, [midenClient, multisig, breadAddress, tick, quietTick]);');
     expect(source).toContain('observeNonceChange(lastNonce.current, accountNonce, allowSync)');
   });
