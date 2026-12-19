@@ -327,6 +327,25 @@ describe('MultisigContext and login page session guards', () => {
     expect(fundingRefAssign).toBeGreaterThan(fundingDecl);
     const connectDeps = ctx.slice(connectDecl, ctx.indexOf('const connectToGuardianRef = useRef(connectToGuardian);'));
     expect(connectDeps).not.toMatch(/,\s*requestAccountFunding\b/);
+    // C-3: defer openGuardianSession until after commit on Guardian switch and pause/preserve terminal session phases on resume effect.
+    expect(ctx.match(/\bsetGuardianSession\(/g)?.length).toBe(1);
+    const resumeEffect = ctx.slice(ctx.indexOf('const guardianSessionPhaseRef = useRef'), ctx.indexOf('const startGuardianSession = useCallback('));
+    expect(resumeEffect).toMatch(/if \(connectingGuardian \|\| !multisig \|\| !walletSessionKey \|\| sessions\.walletKey !== walletSessionKey\) return;/);
+    const endAllIdx = resumeEffect.indexOf('void sessions.endAll();');
+    const phaseGuardIdx = resumeEffect.indexOf('if (guardianSessionPhaseRef.current === "failed" || guardianSessionPhaseRef.current === "unsupported" || guardianSessionPhaseRef.current === "ended") return;');
+    expect(endAllIdx).toBeGreaterThan(-1);
+    expect(phaseGuardIdx).toBeGreaterThan(endAllIdx);
+    const resumeDeps = resumeEffect.match(/\},\s*\[([^\]]*connectingGuardian[^\]]*)\]\);/)?.[1] ?? '';
+    expect(resumeDeps).toContain('connectingGuardian');
+    expect(resumeDeps).not.toContain('guardianSession.phase');
+    expect(ctx).toMatch(/if \(!switchingGuardian\) \{\s*await openGuardianSession\(msClient\.guardianClient, clientSigner, url\);/);
+    const reloadPostCommit = ctx.slice(ctx.indexOf('commitMultisig(reloadedMs);'), ctx.indexOf('} catch (loadErr) {'));
+    expect(reloadPostCommit.indexOf('if (switchingGuardian)')).toBeGreaterThan(-1);
+    expect(reloadPostCommit.indexOf('openGuardianSession(msClient.guardianClient, clientSigner, url)')).toBeGreaterThan(reloadPostCommit.indexOf('if (switchingGuardian)'));
+    expect(reloadPostCommit.indexOf('openGuardianSession(msClient.guardianClient, clientSigner, url)')).toBeLessThan(reloadPostCommit.indexOf('await watchAccountNotes(mc, reloadedMs.accountId);'));
+    const fallbackPostCommit = ctx.slice(ctx.indexOf('if (isNotFound || isNonceTooLow) {'), ctx.indexOf('const refreshedAfterReg = await refreshAccount(activeMs'));
+    expect(fallbackPostCommit.indexOf('openGuardianSession(msClient.guardianClient, clientSigner, url)')).toBeGreaterThan(fallbackPostCommit.indexOf('commitGuardianClient();'));
+    expect(fallbackPostCommit.indexOf('openGuardianSession(msClient.guardianClient, clientSigner, url)')).toBeLessThan(fallbackPostCommit.indexOf('await watchAccountNotes(mc, activeMs.accountId);'));
     expect(ctx).toMatch(/if \(staleConnect\(\)\) return \{ ok: false, error: "Account changed while connecting to Guardian\." \};\s*return fail\(`Failed to load account from Guardian:/);
     expect(ctx).toContain('restoreConnecting();');
     expect(ctx).toContain('if (multisigRef.current !== ms) throw new UserFacingError("Account changed while signing; proposal was not signed.");');

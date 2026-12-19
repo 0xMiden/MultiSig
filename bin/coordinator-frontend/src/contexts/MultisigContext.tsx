@@ -973,10 +973,15 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
     grantAnswer.current = { id, resolve };
     setSessionGrantPrompt({ id, rows: sessionGrantRows(grant) });
   }), []);
+  const guardianSessionPhaseRef = useRef<GuardianSessionState["phase"]>("off");
+  const commitGuardianSession = useCallback((next: GuardianSessionState) => {
+    guardianSessionPhaseRef.current = next.phase;
+    setGuardianSession(next);
+  }, []);
   const [sessions] = useState(() => new GuardianSessionManager({
     confirm: confirmSessionGrant,
     cancelConfirm: cancelSessionGrant,
-    onState: setGuardianSession,
+    onState: commitGuardianSession,
   }));
 
   const sessionKeyFor = useCallback((url: string) =>
@@ -1007,20 +1012,21 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
   // put the stored session on it too (no prompt). An account that moved to
   // another Guardian (a switch_guardian execute) ends this Guardian's sessions.
   useEffect(() => {
-    if (!multisig || !walletSessionKey || sessions.walletKey !== walletSessionKey) return;
+    if (connectingGuardian || !multisig || !walletSessionKey || sessions.walletKey !== walletSessionKey) return;
     if (multisig.signerCommitment.toLowerCase() !== activeCommitment?.toLowerCase()) return;
     const guardian = multisigGuardian(multisig);
     if ((normalizeGuardianUrl(guardianEndpoint(guardian)) ?? "") !== (normalizeGuardianUrl(guardianUrl) ?? guardianUrl)) {
       void sessions.endAll();
       return;
     }
+    if (guardianSessionPhaseRef.current === "failed" || guardianSessionPhaseRef.current === "unsupported" || guardianSessionPhaseRef.current === "ended") return;
     if (sessions.holds(guardian)) return;
     try {
       void sessions.resume(guardian, createSigner(signer, activeScheme, buildExternalParams()));
     } catch {
       /* the wallet is not ready: its requests keep using the wallet */
     }
-  }, [multisig, walletSessionKey, sessions, activeCommitment, guardianUrl, signer, activeScheme, buildExternalParams]);
+  }, [connectingGuardian, multisig, walletSessionKey, sessions, activeCommitment, guardianUrl, signer, activeScheme, buildExternalParams]);
 
   /** "Start session" in the signer chip, after a decline, failure or expiry. */
   const startGuardianSession = useCallback(async () => {
@@ -1033,12 +1039,12 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       try {
         walletSigner = createSigner(signer, activeScheme, buildExternalParams());
       } catch (err) {
-        setGuardianSession({ phase: "failed", message: formatError(err) });
+        commitGuardianSession({ phase: "failed", message: formatError(err) });
         return;
       }
       await openGuardianSession(guardian, walletSigner, guardianUrlRef.current);
     });
-  }, [runAccountAction, activeCommitment, signer, activeScheme, buildExternalParams, openGuardianSession]);
+  }, [runAccountAction, activeCommitment, signer, activeScheme, buildExternalParams, openGuardianSession, commitGuardianSession]);
 
   /** Logout: every stored session key of this site is deleted, then every session is revoked. */
   const endGuardianSession = useCallback(async () => {
@@ -1154,8 +1160,12 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
               buildExternalParams(),
             );
             // A session on this Guardian before reloading the account on it.
-            await openGuardianSession(msClient.guardianClient, clientSigner, url);
-            if (staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
+            // When switching Guardians, defer until after commit so a failed load
+            // or register never revokes the previous Guardian's session.
+            if (!switchingGuardian) {
+              await openGuardianSession(msClient.guardianClient, clientSigner, url);
+              if (staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
+            }
             const reloadedMs = await loadMultisigAccount(
               msClient,
               activeMs.accountId,
@@ -1181,6 +1191,13 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
               if (!Object.hasOwn(kept, key)) checkedLabelsRef.current.delete(key);
             }
             updateLabelBindings(kept);
+            if (switchingGuardian) {
+              if (multisigRef.current !== reloadedMs) return { ok: true };
+              if (!ledgerChanged()) {
+                await openGuardianSession(msClient.guardianClient, clientSigner, url);
+              }
+              if (multisigRef.current !== reloadedMs) return { ok: true };
+            }
             if (reloadedMs.accountId) await watchAccountNotes(mc, reloadedMs.accountId);
             if (multisigRef.current !== reloadedMs) return { ok: true };
             setGuardianRegistrationRequired(false);
@@ -1231,6 +1248,13 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
               commitGuardianClient();
               committed = true;
               labelCheckGen.current += 1;
+              if (switchingGuardian) {
+                if (staleConnect()) return { ok: true };
+                if (clientSigner && !ledgerChanged()) {
+                  await openGuardianSession(msClient.guardianClient, clientSigner, url);
+                }
+                if (staleConnect()) return { ok: true };
+              }
               if (activeMs.accountId) await watchAccountNotes(mc, activeMs.accountId);
               if (staleConnect()) return { ok: true };
               setGuardianRegistrationRequired(false);
