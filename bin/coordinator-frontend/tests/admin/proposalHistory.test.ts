@@ -190,10 +190,18 @@ describe('recordObserved and unchecked custom labels', () => {
     expect(map1['p-empty'].nonce).toBe(0);
     expect(map1['p-empty'].txOutputNoteIds).toEqual([]);
 
-    // Later observation must not overwrite existing [] or 0.
+    // Later observation must not overwrite existing [] or 0 or a differing boundBlockNum.
+    const differentBoundRecipe: AdminRecipe = { ...customRecipe, boundBlockNum: 99 };
     const map2 = recordObserved(
       ACCT,
-      [{ ...customProposal('p-meta'), nonce: 99 }, { ...customProposal('p-empty'), nonce: 5 }],
+      [
+        {
+          ...customProposal('p-meta'),
+          nonce: 99,
+          metadata: { proposalType: 'custom', rawProposalType: encodeRecipeLabel(differentBoundRecipe), requiredSignatures: 2 },
+        } as unknown as Proposal,
+        { ...customProposal('p-empty'), nonce: 5 },
+      ],
       2000,
       new Set(),
       () => ['0xother'],
@@ -203,5 +211,32 @@ describe('recordObserved and unchecked custom labels', () => {
     expect(map2['p-meta'].txOutputNoteIds).toEqual(['0xnote1']);
     expect(map2['p-empty'].nonce).toBe(0);
     expect(map2['p-empty'].txOutputNoteIds).toEqual([]);
+
+    // Legacy entry with nonce, boundBlockNum, and txOutputNoteIds omitted (undefined) backfills via ??.
+    (globalThis as unknown as { window: { localStorage: MemoryStorage } }).window.localStorage.setItem(
+      `proposalHistory:${ACCT.toLowerCase()}`,
+      JSON.stringify({
+        'p-legacy': {
+          id: 'p-legacy',
+          proposalType: 'custom',
+          description: 'Admin proposal (not checked)',
+          requiredSignatures: 2,
+          signatureCount: 0,
+          status: 'pending',
+          createdAt: 500,
+          updatedAt: 500,
+        },
+      }),
+    );
+    const backfilled = recordObserved(
+      ACCT,
+      [{ ...customProposal('p-legacy'), nonce: 11 }],
+      3000,
+      new Set(),
+      () => ['0xbackfill'],
+    );
+    expect(backfilled['p-legacy'].nonce).toBe(11);
+    expect(backfilled['p-legacy'].boundBlockNum).toBe(42);
+    expect(backfilled['p-legacy'].txOutputNoteIds).toEqual(['0xbackfill']);
   });
 });

@@ -37,6 +37,11 @@ describe('useOnChainHistory split state helpers', () => {
     expect(reloadA.txs).toEqual([txA]);
     expect(reloadA.timestamps).toEqual({ 100: 1234 });
 
+    const reloadACaseVariant = beginHistoryLoad(readyA, 'AAA');
+    expect(reloadACaseVariant.txs).toEqual([txA]);
+    expect(failHistoryLoad(readyA, '0XAAA', 'err').status).toBe('error');
+    expect(patchHistoryRaw(readyA, 'AAA', { timestamps: { 101: 42 } })).toMatchObject({ timestamps: { 100: 1234, 101: 42 } });
+
     const switchB = beginHistoryLoad(readyA, '0xbbb');
     expect(switchB.accountId).toBe('0xbbb');
     expect(switchB.txs).toEqual([]);

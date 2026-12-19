@@ -12,9 +12,27 @@ function collectSourceFiles(dir: string): string[] {
     const full = join(dir, entry);
     const st = statSync(full);
     if (st.isDirectory()) out.push(...collectSourceFiles(full));
-    else if (/\.(ts|tsx)$/.test(entry) && !entry.endsWith('.d.ts')) out.push(full);
+    else if (/\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/.test(entry) && !/\.d\.(ts|mts|cts)$/.test(entry)) out.push(full);
   }
   return out;
+}
+
+function scriptKindFor(file: string): ts.ScriptKind {
+  if (file.endsWith('.tsx')) return ts.ScriptKind.TSX;
+  if (file.endsWith('.jsx')) return ts.ScriptKind.JSX;
+  if (/\.(js|mjs|cjs)$/.test(file)) return ts.ScriptKind.JS;
+  return ts.ScriptKind.TS;
+}
+
+function isTypeOnlyNamedBindings(
+  clause: ts.NamedImportBindings | ts.NamedExportBindings | undefined,
+): boolean {
+  return Boolean(
+    clause
+    && (ts.isNamedImports(clause) || ts.isNamedExports(clause))
+    && clause.elements.length > 0
+    && clause.elements.every((el) => el.isTypeOnly),
+  );
 }
 
 function packageName(specifier: string): string | null {
@@ -30,34 +48,21 @@ function packageName(specifier: string): string | null {
 
 function runtimeImportsIn(file: string): string[] {
   const text = readFileSync(file, 'utf8');
-  const kind = file.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
-  const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, kind);
+  const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, scriptKindFor(file));
   const found: string[] = [];
 
   const visit = (node: ts.Node) => {
     if (ts.isImportDeclaration(node)) {
       const clause = node.importClause;
       if (clause?.isTypeOnly) return;
-      const named = clause?.namedBindings;
-      const onlyTypeSpecifiers =
-        !clause?.name &&
-        named &&
-        ts.isNamedImports(named) &&
-        named.elements.length > 0 &&
-        named.elements.every((el) => el.isTypeOnly);
+      const onlyTypeSpecifiers = !clause?.name && isTypeOnlyNamedBindings(clause?.namedBindings);
       if (!onlyTypeSpecifiers && ts.isStringLiteral(node.moduleSpecifier)) {
         found.push(node.moduleSpecifier.text);
       }
       return;
     }
     if (ts.isExportDeclaration(node) && !node.isTypeOnly && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
-      const clause = node.exportClause;
-      const onlyTypeSpecifiers =
-        clause &&
-        ts.isNamedExports(clause) &&
-        clause.elements.length > 0 &&
-        clause.elements.every((el) => el.isTypeOnly);
-      if (!onlyTypeSpecifiers) found.push(node.moduleSpecifier.text);
+      if (!isTypeOnlyNamedBindings(node.exportClause)) found.push(node.moduleSpecifier.text);
       return;
     }
     if (ts.isCallExpression(node) && node.arguments.length === 1 && ts.isStringLiteral(node.arguments[0])) {
