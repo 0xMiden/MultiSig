@@ -38,6 +38,7 @@ export function useAdminTargets(): { state: AdminTargetsState; refresh: () => vo
     syncingState,
     loadingAccount,
     creating,
+    guardianRegistrationRequired,
     registeringOnGuardian,
     chainSyncs,
     accountNonce,
@@ -47,6 +48,7 @@ export function useAdminTargets(): { state: AdminTargetsState; refresh: () => vo
     loadingAccount,
     creating,
     syncingState,
+    guardianRegistrationRequired,
     registeringOnGuardian,
   });
   const allowSyncRef = useRef(allowSync);

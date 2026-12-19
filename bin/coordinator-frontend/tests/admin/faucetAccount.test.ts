@@ -168,6 +168,8 @@ describe('fetchFaucetAccount import dedup and sync policy', () => {
     expect(canSyncContracts({ hasMultisig: true, loadingAccount: false, creating: false, syncingState: true })).toBe(false);
     expect(canSyncContracts({ hasMultisig: true, loadingAccount: false, creating: false, syncingState: false, registeringOnGuardian: true })).toBe(false);
     expect(canSyncContracts({ hasMultisig: true, loadingAccount: false, creating: false, syncingState: false, registeringOnGuardian: false })).toBe(true);
+    expect(canSyncContracts({ hasMultisig: true, loadingAccount: false, creating: false, syncingState: false, registeringOnGuardian: false, guardianRegistrationRequired: true })).toBe(false);
+    expect(canSyncContracts({ hasMultisig: true, loadingAccount: false, creating: false, syncingState: false, registeringOnGuardian: false, guardianRegistrationRequired: false })).toBe(true);
   });
 
   it('observeNonceChange defers nonce advances observed while !allowSync until syncing is allowed', () => {

@@ -68,6 +68,7 @@ export function canSyncContracts(state: {
   creating: boolean;
   syncingState: boolean;
   registeringOnGuardian?: boolean;
+  guardianRegistrationRequired?: boolean;
 }): boolean {
   return (
     state.hasMultisig
@@ -75,6 +76,7 @@ export function canSyncContracts(state: {
     && !state.creating
     && !state.syncingState
     && !state.registeringOnGuardian
+    && !state.guardianRegistrationRequired
   );
 }
 
