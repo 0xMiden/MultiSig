@@ -599,6 +599,17 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
     labelBindingsRef.current = next;
     setLabelBindings(next);
   }, []);
+  const pruneLabelBindings = useCallback(() => {
+    labelCheckGen.current += 1;
+    updateLabelBindings(bindingsToKeepAfterSync(labelBindingsRef.current));
+  }, [updateLabelBindings]);
+  const syncNonceAndLabelChecks = useCallback((ms: Multisig, alwaysPrune = false) => {
+    if (multisigRef.current !== ms) return;
+    const nextNonce = ms.account.nonce().asInt();
+    const changed = accountNonceRef.current === null || nextNonce !== accountNonceRef.current;
+    if (changed) commitAccountNonce(nextNonce);
+    if (changed || alwaysPrune) pruneLabelBindings();
+  }, [commitAccountNonce, pruneLabelBindings]);
   const waitForClient = useCallback(
     () => waitForClientParts(
       () => (clientStartupRef.current.phase === "ready" ? clientPartsRef.current : null),
@@ -1044,6 +1055,8 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
             const refreshed = await refreshAccount(reloadedMs, undefined, { isCurrent: () => multisigRef.current === activeMs });
             if (!refreshed || staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
             commitMultisig(reloadedMs);
+            labelCheckGen.current += 1;
+            updateLabelBindings({});
             toast.success("Account loaded from Guardian");
           } catch (loadErr) {
             const isNotFound =
@@ -1062,6 +1075,8 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
                 await activeMs.preservePreSwitchProposalNotes();
                 if (staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
                 activeMs.setGuardianClient(msClient.guardianClient);
+                labelCheckGen.current += 1;
+                updateLabelBindings({});
                 await activeMs.registerOnGuardian();
                 if (staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
                 await refreshAccount(activeMs);
@@ -1099,7 +1114,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         opLock.current.release(lockId);
       }
     },
-    [midenClient, multisig, multisigClient, guardianUrl, signer, guardianState, buildExternalParams, walletSource, activeScheme, refreshAccount, openGuardianSession],
+    [midenClient, multisig, multisigClient, guardianUrl, signer, guardianState, buildExternalParams, walletSource, activeScheme, refreshAccount, openGuardianSession, updateLabelBindings],
   );
 
   // Initialization. Starting the in-browser Miden client downloads and compiles
@@ -1691,11 +1706,11 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         throw err;
       });
       if (multisigRef.current !== ms) return;
+      syncNonceAndLabelChecks(ms);
       setGuardianRegistrationRequired(false);
       const refreshed = await refreshAccount(ms, state);
       if (refreshed && multisigRef.current === ms) {
-        labelCheckGen.current += 1;
-        updateLabelBindings(bindingsToKeepAfterSync(labelBindingsRef.current));
+        pruneLabelBindings();
         refreshOnChainHistoryRef.current();
       }
       if (chainError) throw chainError;
@@ -1710,7 +1725,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
     } finally {
       setSyncingState(false);
     }
-  }, [midenClient, refreshAccount, handleLocalStateAhead, updateLabelBindings]);
+  }, [midenClient, refreshAccount, handleLocalStateAhead, syncNonceAndLabelChecks, pruneLabelBindings]);
 
   const handleSync = useCallback(async () => {
     const ms = multisigRef.current;
@@ -2296,6 +2311,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         // The user moved to another account meanwhile: record nothing on this one's screen.
         if (!stillCurrent()) return;
         if (decision.kind === "executed") {
+          pruneLabelBindings();
           setProposalHistory(historyEntries(recordExecuted(ms.accountId, proposalId)));
           toast.info(decision.message);
         } else if (decision.kind === "unresolved") {
@@ -2311,6 +2327,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
           if (!stillCurrent()) return;
           setProposals({ accountId: ms.accountId, list: synced });
           await refreshAccount(ms);
+          if (stillCurrent()) pruneLabelBindings();
           if (decision.kind === "executed" && stillCurrent()) refreshOnChainHistoryRef.current();
         } catch {
           /* keep the current view if the refresh fails */
@@ -2323,7 +2340,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         setCancelingProposal(null);
       }
     },
-    [refreshAccount, dismissLocally],
+    [refreshAccount, dismissLocally, pruneLabelBindings],
   );
 
   // Hides an executed proposal's row in this browser: there is nothing to release on Guardian, and
@@ -2666,6 +2683,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         // to execute a proposal made for another state than the one held here.
         await retryIfSessionDied(() => ms.syncState());
         if (multisigRef.current !== ms) return;
+        syncNonceAndLabelChecks(ms);
         // Align local proposal cache with Guardian before executing. After any
         // previous execute, Guardian's proposal state can diverge from the local
         // cache — re-syncing here ensures getDeltaProposal inside executeProposal
@@ -2735,6 +2753,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
           await ms.executeProposal(proposalId);
         }
         executingSends.current.delete(proposalId);
+        syncNonceAndLabelChecks(ms, true);
         // Durable record: Guardian prunes this from `proposals` once it is no
         // longer pending (and never canonicalizes custom proposals at all), so
         // without this the execution would vanish from the Transaction tab.
@@ -2769,7 +2788,10 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
             if (multisigRef.current !== ms) return;
             setChainSyncs((n) => n + 1);
             await refreshAccount(ms);
-            if (multisigRef.current === ms) refreshOnChainHistoryRef.current();
+            if (multisigRef.current === ms) {
+              pruneLabelBindings();
+              refreshOnChainHistoryRef.current();
+            }
           } catch (syncErr) {
             const message =
               syncErr instanceof Error ? syncErr.message : String(syncErr);
@@ -2830,7 +2852,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         opLock.current.release(lockId);
       }
     },
-    [midenClient, inspectAccountLock, releaseLock, refreshAccount, handleLocalStateAhead, checkPrivateNotes],
+    [midenClient, inspectAccountLock, releaseLock, refreshAccount, handleLocalStateAhead, checkPrivateNotes, syncNonceAndLabelChecks, pruneLabelBindings],
   );
 
   /** Lets any signer release a lock that has outlived every live execution. */

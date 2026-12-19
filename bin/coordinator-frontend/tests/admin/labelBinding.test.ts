@@ -228,6 +228,18 @@ describe('bindingsToKeepAfterSync', () => {
     expect(bgEffect).toContain('|| opLock.current.holder !== null');
     expect(bgEffect).toMatch(/if \(action === "retry"\) \{\s*if \(labelBindingsRef\.current\[nextKey\]\?\.status !== "checking"\) return;/);
     expect(bgEffect).toContain('mergeLabelBinding(prev, binding, "background")');
+    // Guardian switches clear label bindings immediately; sync/cancel/execute sync nonce and prune transient entries.
+    expect(ctx).toMatch(/const pruneLabelBindings = useCallback\(\(\) => \{\s*labelCheckGen\.current \+= 1;\s*updateLabelBindings\(bindingsToKeepAfterSync\(labelBindingsRef\.current\)\);\s*\}, \[updateLabelBindings\]\);/);
+    expect(ctx).toMatch(/const syncNonceAndLabelChecks = useCallback\(\(ms: Multisig, alwaysPrune = false\) => \{\s*if \(multisigRef\.current !== ms\) return;\s*const nextNonce = ms\.account\.nonce\(\)\.asInt\(\);\s*const changed = accountNonceRef\.current === null \|\| nextNonce !== accountNonceRef\.current;\s*if \(changed\) commitAccountNonce\(nextNonce\);\s*if \(changed \|\| alwaysPrune\) pruneLabelBindings\(\);\s*\}, \[commitAccountNonce, pruneLabelBindings\]\);/);
+    expect(ctx).toMatch(/commitMultisig\(reloadedMs\);\s*labelCheckGen\.current \+= 1;\s*updateLabelBindings\(\{\}\);/);
+    expect(ctx).toMatch(/activeMs\.setGuardianClient\(msClient\.guardianClient\);\s*labelCheckGen\.current \+= 1;\s*updateLabelBindings\(\{\}\);\s*await activeMs\.registerOnGuardian\(\);/);
+    expect(ctx).toMatch(/if \(multisigRef\.current !== ms\) return;\s*syncNonceAndLabelChecks\(ms\);\s*setGuardianRegistrationRequired\(false\);/);
+    expect(ctx).toMatch(/if \(refreshed && multisigRef\.current === ms\) \{\s*pruneLabelBindings\(\);/);
+    expect(ctx).toMatch(/if \(decision\.kind === "executed"\) \{\s*pruneLabelBindings\(\);/);
+    expect(ctx).toMatch(/await refreshAccount\(ms\);\s*if \(stillCurrent\(\)\) pruneLabelBindings\(\);/);
+    expect(ctx).toMatch(/await retryIfSessionDied\(\(\) => ms\.syncState\(\)\);\s*if \(multisigRef\.current !== ms\) return;\s*syncNonceAndLabelChecks\(ms\);/);
+    expect(ctx).toMatch(/executingSends\.current\.delete\(proposalId\);\s*syncNonceAndLabelChecks\(ms, true\);/);
+    expect(ctx).toMatch(/await refreshAccount\(ms\);\s*if \(multisigRef\.current === ms\) \{\s*pruneLabelBindings\(\);\s*refreshOnChainHistoryRef\.current\(\);\s*\}/);
   });
 });
 
