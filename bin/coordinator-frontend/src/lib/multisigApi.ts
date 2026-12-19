@@ -31,6 +31,7 @@ import type { SignerInfo } from '@/types/psm';
 import type { WalletSource } from '@/wallets/types';
 import { normalizeCommitment } from '@/lib/helpers';
 import { LOCAL_KEYS_ENABLED, PARA_ENABLED, MIDEN_NETWORK, MIDEN_REGISTRATION_CODE, MIDEN_RPC_URL } from '@/config/psm';
+import { DEFAULT_RPC_TIMEOUT_MS, withTimeout } from '@/lib/withTimeout';
 import { base64ToBytes } from './base64';
 import { diagnosticError, diagnosticLog, instrumentMultisig } from './midenDiagnostics';
 import { registerNodeAccount } from './nodeRegistration';
@@ -273,14 +274,62 @@ export type NoteChainChecks = ReturnType<typeof noteChainChecks>;
  * was committed, whether it has been consumed, and its inclusion proof.
  * `free()` releases the connection.
  */
-export function noteChainChecks(rpcUrl: string = MIDEN_RPC_URL) {
+export function noteChainChecks(
+  rpcUrl: string = MIDEN_RPC_URL,
+  opts: {
+    timeoutMs?: number;
+    createClient?: (url: string) => Pick<RpcClient, 'getNotesById' | 'getNullifierCommitHeight' | 'free'>;
+  } = {},
+) {
+  const timeoutMs = opts.timeoutMs ?? DEFAULT_RPC_TIMEOUT_MS;
+  const createClient = opts.createClient ?? ((url: string) => new RpcClient(new Endpoint(url)));
   // Built on the first lookup: most checks have nothing to look up.
-  let client: RpcClient | undefined;
-  const rpc = () => (client ??= new RpcClient(new Endpoint(rpcUrl)));
+  let client: Pick<RpcClient, 'getNotesById' | 'getNullifierCommitHeight' | 'free'> | undefined;
+  let freed = false;
+  let inFlight = 0;
+  const maybeFreeClient = () => {
+    if (freed && inFlight === 0 && client) {
+      client.free();
+      client = undefined;
+    }
+  };
+  const rpc = () => {
+    if (freed) throw new Error('NoteChainChecks is already closed');
+    return (client ??= createClient(rpcUrl));
+  };
+  const track = <T,>(raw: Promise<T>, label: string, onLateResolve?: (value: T) => void): Promise<T> => {
+    inFlight += 1;
+    const onDone = () => {
+      inFlight -= 1;
+      maybeFreeClient();
+    };
+    // Attach to the underlying promise (not the timeout race) so a late rejection
+    // after timeout neither causes an unhandled rejection nor frees WASM early.
+    raw.then(
+      (value) => {
+        if (freed && onLateResolve) onLateResolve(value);
+        onDone();
+      },
+      onDone,
+    );
+    return withTimeout(raw, timeoutMs, `${label} timed out after ${timeoutMs}ms`);
+  };
   const fetchProofById = async (noteId: NoteId): Promise<NoteInclusionProof | undefined> => {
-    const fetched = await rpc().getNotesById([noteId]);
+    const activeClient = rpc();
+    const raw = activeClient.getNotesById([noteId]);
+    const fetched = await track(raw, 'getNotesById', (entries) => {
+      for (const entry of entries) {
+        entry.inclusionProof?.free();
+        entry.free();
+      }
+    });
     try {
-      return fetched[0]?.inclusionProof;
+      const proof = fetched[0]?.inclusionProof;
+      if (freed) {
+        proof?.free();
+        return undefined;
+      }
+      return proof;
     } finally {
       for (const entry of fetched) entry.free();
     }
@@ -289,6 +338,7 @@ export function noteChainChecks(rpcUrl: string = MIDEN_RPC_URL) {
   // out once: sending a note consumes its proof.
   const proofs = new Map<string, NoteInclusionProof>();
   const fetchProof = async (note: Note): Promise<NoteInclusionProof | undefined> => {
+    if (freed) throw new Error('NoteChainChecks is already closed');
     const key = note.id().toString();
     const kept = proofs.get(key);
     if (!kept) return fetchProofById(note.id());
@@ -301,19 +351,24 @@ export function noteChainChecks(rpcUrl: string = MIDEN_RPC_URL) {
     async committedAt(note: Note): Promise<number | undefined> {
       const proof = await fetchProofById(note.id());
       if (!proof) return undefined;
+      if (freed) {
+        proof.free();
+        return undefined;
+      }
       const key = note.id().toString();
       proofs.get(key)?.free();
       proofs.set(key, proof);
       return proof.location().blockNum();
     },
     async isConsumed(note: Note, fromBlock: number): Promise<boolean> {
-      return (await rpc().getNullifierCommitHeight(note.nullifier(), fromBlock)) !== undefined;
+      const activeClient = rpc();
+      return (await track(activeClient.getNullifierCommitHeight(note.nullifier(), fromBlock), 'getNullifierCommitHeight')) !== undefined;
     },
     free: () => {
+      freed = true;
       for (const proof of proofs.values()) proof.free();
       proofs.clear();
-      client?.free();
-      client = undefined;
+      maybeFreeClient();
     },
   };
 }

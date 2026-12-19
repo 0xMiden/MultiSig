@@ -4,7 +4,7 @@ import { Note } from '@miden-sdk/miden-sdk';
 import type { Proposal } from '@openzeppelin/miden-multisig-client';
 import { initSync } from '@/lib/usdcxAdminWasm/usdcx_admin_notes';
 import { __setInitializedForTests, buildAdminNoteBytes } from '@/lib/admin/noteBuilders';
-import { canRetryExecution, consumptionFromNetworkStatus, deriveStateFromProposal, markExecutedCustomProposals, noteRejection, resolveAdminNoteId } from '@/lib/admin/consumption';
+import { canRetryExecution, consumptionFromNetworkStatus, deriveStateFromProposal, getNetworkNoteConsumption, markExecutedCustomProposals, noteRejection, resolveAdminNoteId } from '@/lib/admin/consumption';
 import type { AdminRecipe } from '@/lib/admin/recipe';
 
 // Wraps the real `buildAdminNoteBytes` in a `vi.fn` (delegating to the actual implementation, so
@@ -253,5 +253,21 @@ describe('how a rejected admin note is worded', () => {
   it('shows nothing for a note not rejected', () => {
     expect(noteRejection('USDCx faucet', { state: 'awaiting_consumption' })).toBeNull();
     expect(noteRejection('USDCx faucet', { state: 'applied' })).toBeNull();
+  });
+});
+
+describe('getNetworkNoteConsumption timeout', () => {
+  it('rejects with a timeout error that does not match /not found/i when getNetworkNoteStatus hangs', async () => {
+    const hangingRpc = { getNetworkNoteStatus: () => new Promise<never>(() => {}) };
+    const noteIdHex = '0x' + '1'.repeat(64);
+    await expect(
+      Promise.race([
+        getNetworkNoteConsumption(noteIdHex, { timeoutMs: 20, rpc: hangingRpc }),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('test guard: call hung')), 200)),
+      ]),
+    ).rejects.toSatisfy((err: unknown) => {
+      const msg = err instanceof Error ? err.message : String(err);
+      return /timed out/i.test(msg) && !/not\s*found/i.test(msg);
+    });
   });
 });

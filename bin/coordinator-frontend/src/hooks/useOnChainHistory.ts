@@ -28,6 +28,35 @@ import {
 } from '@/lib/history/annotate';
 import { fetchAccountTransactions, type AccountTransactionsPage } from '@/lib/history/nodeRpc';
 import { createKeyedScan } from '@/lib/history/scanCache';
+import { DEFAULT_RPC_TIMEOUT_MS, withTimeout } from '@/lib/withTimeout';
+
+export async function fetchBlockTimestamp(
+  client: Pick<RpcClient, 'getBlockHeaderByNumber'>,
+  blockNum: number,
+  timeoutMs: number = DEFAULT_RPC_TIMEOUT_MS,
+): Promise<number> {
+  const header = await withTimeout(
+    client.getBlockHeaderByNumber(blockNum, false),
+    timeoutMs,
+    `getBlockHeaderByNumber timed out after ${timeoutMs}ms`,
+  );
+  return header.timestamp();
+}
+
+export async function fetchNoteKind(
+  client: Pick<RpcClient, 'getNotesById'>,
+  noteId: NoteId,
+  kinds: ReadonlyMap<string, string>,
+  timeoutMs: number = DEFAULT_RPC_TIMEOUT_MS,
+): Promise<string | undefined> {
+  const [fetched] = await withTimeout(
+    client.getNotesById([noteId]),
+    timeoutMs,
+    `getNotesById timed out after ${timeoutMs}ms`,
+  );
+  const full = fetched?.asInputNote()?.note();
+  return full ? kinds.get(full.script().root().toHex().toLowerCase()) : undefined;
+}
 
 export interface HistoryNote extends OnChainNote {
   role: NoteRole;
@@ -206,8 +235,7 @@ export function useOnChainHistory(
 
         for (const block of new Set(txs.map((t) => t.blockNum))) {
           try {
-            const header = await client.getBlockHeaderByNumber(block, false);
-            const timestamp = header.timestamp();
+            const timestamp = await fetchBlockTimestamp(client, block);
             patch((tx) => (tx.blockNum === block ? { ...tx, timestamp } : tx));
           } catch {
             // No timestamp for this block; the block number still shows.
@@ -221,9 +249,7 @@ export function useOnChainHistory(
             let kind: string | undefined;
             if (note.committed && note.isPublic) {
               try {
-                const [fetched] = await client.getNotesById([NoteId.fromHex(note.noteIdHex)]);
-                const full = fetched?.asInputNote()?.note();
-                if (full) kind = kinds.get(full.script().root().toHex().toLowerCase());
+                kind = await fetchNoteKind(client, NoteId.fromHex(note.noteIdHex), kinds);
               } catch {
                 // The node no longer serves the note; the role label still applies.
               }

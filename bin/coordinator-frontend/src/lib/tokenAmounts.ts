@@ -1,5 +1,6 @@
 import { AccountId, BasicFungibleFaucetComponent, Endpoint, RpcClient } from '@miden-sdk/miden-sdk';
 import { MIDEN_RPC_URL } from '@/config/psm';
+import { DEFAULT_RPC_TIMEOUT_MS, withTimeout } from '@/lib/withTimeout';
 
 /**
  * Converts a user-entered decimal amount into base units for a token with
@@ -53,17 +54,7 @@ export interface TokenInfo {
 const tokenInfoCache = new Map<string, Promise<TokenInfo>>();
 
 /** Upper bound on the metadata lookup; the SDK's RPC transport has no deadline of its own. */
-export const DECIMALS_LOOKUP_TIMEOUT_MS = 15_000;
-
-function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(message)), ms);
-    promise.then(
-      (value) => { clearTimeout(timer); resolve(value); },
-      (error: unknown) => { clearTimeout(timer); reject(error); },
-    );
-  });
-}
+export const DECIMALS_LOOKUP_TIMEOUT_MS = DEFAULT_RPC_TIMEOUT_MS;
 
 /**
  * Decimals and symbol of a fungible faucet, read from its on-chain metadata

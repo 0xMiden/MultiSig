@@ -9,6 +9,7 @@ import {
 import type { Proposal } from '@openzeppelin/miden-multisig-client';
 
 import { MIDEN_RPC_URL } from '@/config/psm';
+import { DEFAULT_RPC_TIMEOUT_MS, withTimeout } from '@/lib/withTimeout';
 import { buildAdminNoteBytes } from './noteBuilders';
 import type { AdminRecipe } from './recipe';
 
@@ -148,10 +149,20 @@ function networkRpcClient(): RpcClient {
  */
 export async function getNetworkNoteConsumption(
   noteIdHex: string,
+  opts: {
+    timeoutMs?: number;
+    rpc?: Pick<RpcClient, 'getNetworkNoteStatus'>;
+  } = {},
 ): Promise<NetworkNoteConsumption | 'not_found'> {
+  const timeoutMs = opts.timeoutMs ?? DEFAULT_RPC_TIMEOUT_MS;
+  const rpc = opts.rpc ?? networkRpcClient();
   let info: NetworkNoteStatusInfo;
   try {
-    info = await networkRpcClient().getNetworkNoteStatus(NoteId.fromHex(noteIdHex));
+    info = await withTimeout(
+      rpc.getNetworkNoteStatus(NoteId.fromHex(noteIdHex)),
+      timeoutMs,
+      `getNetworkNoteStatus timed out after ${timeoutMs}ms`,
+    );
   } catch (err) {
     if (isNoteNotFound(err)) return 'not_found';
     throw err;
