@@ -1209,7 +1209,6 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
           },
         });
         setMidenClient(client);
-        setMidenClient(client);
       }
 
       // Local keys need no Guardian: set them up first, so a Guardian failure
@@ -1241,7 +1240,6 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       }
 
       const connected = await connectToGuardianRef.current(guardianUrlRef.current, client);
-      setMidenClient(client);
       if (startupRunRef.current === run) {
         if (!connected.ok) setStartupError(connected.error);
         // After connecting, which clears the account error.
@@ -1409,13 +1407,13 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         throw new Error(msg);
       }
       // Wait for start-up rather than failing a click that came in during it.
-      if (opLock.current.holder !== null && opLock.current.holder !== "connect-guardian-startup") {
+      if (creatingRef.current || loadingAccountRef.current || (opLock.current.holder !== null && opLock.current.holder !== "connect-guardian-startup")) {
         const msg = "Another account operation is still running; try again once it finishes.";
-        setError(msg);
         throw new UserFacingError(msg);
       }
       const myStartRun = ++accountStartRun.current;
       const myCreateRun = ++createRun.current;
+      let lockAcquired = false;
       commitCreating(true);
       try {
         let ready;
@@ -1426,6 +1424,8 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
           throw startupErr;
         }
         if (accountStartRun.current !== myStartRun) return false;
+        if (!opLock.current.tryAcquire("create")) throw new UserFacingError("Another account operation is still running; try again once it finishes.");
+        lockAcquired = true;
         const { multisigClient, guardianCommitment, midenClient } = ready;
 
         clearLoadedAccount();
@@ -1538,6 +1538,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         throw err;
       }
       } finally {
+        if (lockAcquired) opLock.current.release("create");
         if (createRun.current === myCreateRun) commitCreating(false);
       }
     },
@@ -1564,13 +1565,13 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         throw new Error(msg);
       }
       // Wait for start-up rather than failing a click that came in during it.
-      if (opLock.current.holder !== null && opLock.current.holder !== "connect-guardian-startup") {
+      if (creatingRef.current || loadingAccountRef.current || (opLock.current.holder !== null && opLock.current.holder !== "connect-guardian-startup")) {
         const msg = "Another account operation is still running; try again once it finishes.";
-        setError(msg);
         throw new UserFacingError(msg);
       }
       const myStartRun = ++accountStartRun.current;
       const myLoadRun = ++loadRun.current;
+      let lockAcquired = false;
       commitLoadingAccount(true);
       try {
         let ready;
@@ -1581,6 +1582,8 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
           throw startupErr;
         }
         if (accountStartRun.current !== myStartRun) return false;
+        if (!opLock.current.tryAcquire("load")) throw new UserFacingError("Another account operation is still running; try again once it finishes.");
+        lockAcquired = true;
         const { multisigClient, midenClient } = ready;
 
         let normalizedId = accountId;
@@ -1668,6 +1671,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         throw err;
       }
       } finally {
+        if (lockAcquired) opLock.current.release("load");
         if (loadRun.current === myLoadRun) commitLoadingAccount(false);
       }
     },
@@ -3048,9 +3052,13 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
   );
 
   const handleDisconnect = useCallback(() => {
+    if (accountOperationBusy || creatingRef.current || loadingAccountRef.current || opLock.current.holder !== null) {
+      toast.error("Finish or cancel the current account operation before disconnecting.");
+      return;
+    }
     if (walletSource === "ledger") disconnectLedger();
     clearLoadedAccount();
-  }, [walletSource, disconnectLedger, clearLoadedAccount]);
+  }, [walletSource, disconnectLedger, accountOperationBusy, clearLoadedAccount]);
 
   const connectMidenWallet = useCallback(async () => {
     try {

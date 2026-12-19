@@ -163,8 +163,14 @@ describe('MultisigContext and login page session guards', () => {
     expect(ctx).toContain('setStartupGuardianConnecting(isStartupConnect);');
     expect(ctx).toContain('setStartupGuardianConnecting(false);');
     expect(ctx).toMatch(/startupGuardianConnecting:\s*boolean;/);
-    expect(ctx).toMatch(/if \(opLock\.current\.holder !== null && opLock\.current\.holder !== "connect-guardian-startup"\) \{[\s\S]{0,160}throw new UserFacingError\(msg\);\s*\}\s*const myStartRun = \+\+accountStartRun\.current;\s*const myCreateRun = \+\+createRun\.current;/);
-    expect(ctx).toMatch(/if \(opLock\.current\.holder !== null && opLock\.current\.holder !== "connect-guardian-startup"\) \{[\s\S]{0,160}throw new UserFacingError\(msg\);\s*\}\s*const myStartRun = \+\+accountStartRun\.current;\s*const myLoadRun = \+\+loadRun\.current;/);
+    expect(ctx).toMatch(/if \(creatingRef\.current \|\| loadingAccountRef\.current \|\| \(opLock\.current\.holder !== null && opLock\.current\.holder !== "connect-guardian-startup"\)\) \{[\s\S]{0,160}throw new UserFacingError\(msg\);\s*\}\s*const myStartRun = \+\+accountStartRun\.current;\s*const myCreateRun = \+\+createRun\.current;/);
+    expect(ctx).toMatch(/if \(creatingRef\.current \|\| loadingAccountRef\.current \|\| \(opLock\.current\.holder !== null && opLock\.current\.holder !== "connect-guardian-startup"\)\) \{[\s\S]{0,160}throw new UserFacingError\(msg\);\s*\}\s*const myStartRun = \+\+accountStartRun\.current;\s*const myLoadRun = \+\+loadRun\.current;/);
+    expect(ctx).toMatch(/if \(!opLock\.current\.tryAcquire\("create"\)\) throw new UserFacingError\("Another account operation is still running; try again once it finishes\."\);\s*lockAcquired = true;\s*const \{ multisigClient, guardianCommitment, midenClient \} = ready;\s*clearLoadedAccount\(\);/);
+    expect(ctx).toMatch(/if \(!opLock\.current\.tryAcquire\("load"\)\) throw new UserFacingError\("Another account operation is still running; try again once it finishes\."\);\s*lockAcquired = true;\s*const \{ multisigClient, midenClient \} = ready;[\s\S]{0,160}clearLoadedAccount\(\);/);
+    expect(ctx.match(/setMidenClient\(client\);/g)?.length).toBe(1);
+    const disconnectFn = ctx.slice(ctx.indexOf('const handleDisconnect = useCallback('), ctx.indexOf('const connectMidenWallet = useCallback('));
+    expect(disconnectFn).toMatch(/if \(accountOperationBusy \|\| creatingRef\.current \|\| loadingAccountRef\.current \|\| opLock\.current\.holder !== null\)/);
+    expect(disconnectFn).toContain('[walletSource, disconnectLedger, accountOperationBusy, clearLoadedAccount]');
     expect(ctx).toMatch(/catch \(err\) \{\s*if \(staleConnect\(\)\) \{\s*restoreConnecting\(\);/);
     expect(createPage).toContain('isCreating ||');
     expect(createPage).toContain('creating ||');
@@ -190,10 +196,10 @@ describe('MultisigContext and login page session guards', () => {
     expect(ctx).toMatch(/refreshAccount\(reloadedMs, undefined, \{ isCurrent: \(\) => multisigRef\.current === activeMs \}\);\s*if \(!refreshed \|\| staleConnect\(\)\) return[^;]*;\s*commitMultisig\(reloadedMs\);/);
     expect(ctx).toContain('withProposalSignLock(');
     // Both handleCreate and handleLoad check accountStartRun inside try/finally so creating/loading never leak true.
-    expect(ctx).toMatch(/const myCreateRun = \+\+createRun\.current;\s*commitCreating\(true\);\s*try \{[\s\S]{0,400}if \(accountStartRun\.current !== myStartRun\) return false;/);
-    expect(ctx).toMatch(/finally \{\s*if \(createRun\.current === myCreateRun\) commitCreating\(false\);\s*\}/);
-    expect(ctx).toMatch(/const myLoadRun = \+\+loadRun\.current;\s*commitLoadingAccount\(true\);\s*try \{[\s\S]{0,400}if \(accountStartRun\.current !== myStartRun\) return false;/);
-    expect(ctx).toMatch(/finally \{\s*if \(loadRun\.current === myLoadRun\) commitLoadingAccount\(false\);\s*\}/);
+    expect(ctx).toMatch(/const myCreateRun = \+\+createRun\.current;\s*let lockAcquired = false;\s*commitCreating\(true\);\s*try \{[\s\S]{0,400}if \(accountStartRun\.current !== myStartRun\) return false;/);
+    expect(ctx).toMatch(/finally \{\s*if \(lockAcquired\) opLock\.current\.release\("create"\);\s*if \(createRun\.current === myCreateRun\) commitCreating\(false\);\s*\}/);
+    expect(ctx).toMatch(/const myLoadRun = \+\+loadRun\.current;\s*let lockAcquired = false;\s*commitLoadingAccount\(true\);\s*try \{[\s\S]{0,400}if \(accountStartRun\.current !== myStartRun\) return false;/);
+    expect(ctx).toMatch(/finally \{\s*if \(lockAcquired\) opLock\.current\.release\("load"\);\s*if \(loadRun\.current === myLoadRun\) commitLoadingAccount\(false\);\s*\}/);
     expect(ctx).toMatch(/if \(staleConnect\(\)\) return \{ ok: false, error: "Account changed while connecting to Guardian\." \};\s*await activeMs\.preservePreSwitchProposalNotes\(\);/);
     expect(ctx).toMatch(/if \(staleConnect\(\)\) return \{ ok: false, error: "Account changed while connecting to Guardian\." \};\s*return fail\(`Failed to register account on new Guardian:/);
     expect(ctx).toMatch(/if \(staleConnect\(\)\) return \{ ok: false, error: "Account changed while connecting to Guardian\." \};\s*return fail\(`Failed to load account from Guardian:/);
