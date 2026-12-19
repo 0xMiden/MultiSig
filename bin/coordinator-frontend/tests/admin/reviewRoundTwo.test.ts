@@ -60,6 +60,10 @@ describe('acceptExecutedMatches (a note seen on chain marks a proposal executed 
     const ok = { ...match('0xgone'), nonce: 5, boundBlockNum: 10, blockNum: 10 };
     expect(acceptExecutedMatches([ok], [], 5n).map((m) => m.proposalId)).toEqual(['0xgone']);
     expect(acceptExecutedMatches([{ ...ok, blockNum: 9 }], [], 5n)).toEqual([]);
+    expect(acceptExecutedMatches([{ ...ok, blockNum: undefined }], [], 5n)).toEqual([]);
+    expect(acceptExecutedMatches([ok], [], 5n, { 'xgone': { status: 'mismatch' } })).toEqual(acceptExecutedMatches([ok], [], 5n));
+    expect(acceptExecutedMatches([ok], [], 5n, { '0XGONE': { status: 'mismatch' } })).toEqual([]);
+    expect(acceptExecutedMatches([ok], [], 5n, { 'gone': { status: 'unreadable' } })).toEqual([]);
     expect(acceptExecutedMatches([ok], [], 5n, { '0xgone': { status: 'mismatch' } })).toEqual([]);
     expect(acceptExecutedMatches([ok], [], 5n, { '0xgone': { status: 'unreadable' } })).toEqual([]);
   });

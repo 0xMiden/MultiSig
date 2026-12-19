@@ -81,6 +81,8 @@ export interface ProposalMatch extends KnownProposal {
  * and agrees with any recorded nonce, anchor block, and committed `txSummary` output notes.
  * Works for erased notes too, since output notes are identified by id regardless of proof.
  */
+const normHex = (value: string) => value.trim().replace(/^0x/i, '').toLowerCase();
+
 export function matchProposals(
   txs: readonly OnChainTx[],
   known: KnownProposalIndex,
@@ -88,19 +90,20 @@ export function matchProposals(
 ): Map<string, ProposalMatch[]> {
   const out = new Map<string, ProposalMatch[]>();
   const accountNonce = opts.accountNonce ?? null;
+  const knownByNorm = new Map<string, KnownProposal>();
+  for (const [key, value] of known) knownByNorm.set(normHex(key), value);
   for (const tx of txs) {
-    const txNoteIds = new Set(tx.outputNotes.map((n) => n.noteIdHex.toLowerCase()));
+    const txNoteIds = new Set(tx.outputNotes.map((n) => normHex(n.noteIdHex)));
     for (const note of tx.outputNotes) {
-      const k = known.get(note.noteIdHex);
+      const noteId = normHex(note.noteIdHex);
+      const k = knownByNorm.get(noteId);
       if (!k) continue;
       if (k.boundBlockNum !== undefined && k.boundBlockNum > 0 && tx.blockNum < k.boundBlockNum) continue;
       if (k.txOutputNoteIds !== undefined) {
-        const noteId = note.noteIdHex.toLowerCase();
-        // Require non-empty list so a corrupt/mismatched txSummary (`[]`) never matches vacuously.
+        // `.some(...)` rejects empty lists (`[]`) too, so corrupt/mismatched txSummaries never match vacuously.
         if (
-          k.txOutputNoteIds.length === 0
-          || !k.txOutputNoteIds.includes(noteId)
-          || !k.txOutputNoteIds.every((id) => txNoteIds.has(id.toLowerCase()))
+          !k.txOutputNoteIds.some((id) => normHex(id) === noteId)
+          || !k.txOutputNoteIds.every((id) => txNoteIds.has(normHex(id)))
         ) {
           continue;
         }
@@ -155,11 +158,11 @@ export function matchesStillPending(
   txs: readonly { proposals: readonly ProposalMatch[] }[],
   entries: readonly Pick<ProposalHistoryEntry, 'id' | 'status'>[],
 ): ProposalMatch[] {
-  const pending = new Set(entries.filter((e) => e.status === 'pending').map((e) => e.id));
+  const pending = new Set(entries.filter((e) => e.status === 'pending').map((e) => normHex(e.id)));
   const result: ProposalMatch[] = [];
   for (const tx of txs) {
     for (const m of tx.proposals) {
-      if (!pending.delete(m.proposalId)) continue;
+      if (!pending.delete(normHex(m.proposalId))) continue;
       result.push(m);
     }
   }
@@ -175,12 +178,12 @@ export function withLiveDescriptions<T extends { proposals: readonly ProposalMat
   txs: readonly T[],
   entries: readonly Pick<ProposalHistoryEntry, 'id' | 'description'>[],
 ): readonly T[] {
-  const live = new Map(entries.map((e) => [e.id, e.description]));
+  const live = new Map(entries.map((e) => [normHex(e.id), e.description]));
   let changed = false;
   const next = txs.map((tx) => {
-    if (!tx.proposals.some((m) => live.has(m.proposalId) && live.get(m.proposalId) !== m.description)) return tx;
+    if (!tx.proposals.some((m) => live.has(normHex(m.proposalId)) && live.get(normHex(m.proposalId)) !== m.description)) return tx;
     changed = true;
-    return { ...tx, proposals: tx.proposals.map((m) => ({ ...m, description: live.get(m.proposalId) ?? m.description })) };
+    return { ...tx, proposals: tx.proposals.map((m) => ({ ...m, description: live.get(normHex(m.proposalId)) ?? m.description })) };
   });
   return changed ? next : txs;
 }
@@ -211,7 +214,9 @@ export function claimNoteIds(
 ): KnownProposalIndex {
   const executed = new Map<string, KnownProposal>();
   const pending = new Map<string, Map<string, KnownProposal>>();
-  for (const [entry, noteIdHex] of pairs) {
+  for (const [entry, rawNoteIdHex] of pairs) {
+    const noteIdHex = `0x${normHex(rawNoteIdHex)}`;
+    const entryKey = normHex(entry.id);
     const claim: KnownProposal = {
       proposalId: entry.id,
       description: entry.description,
@@ -224,7 +229,7 @@ export function claimNoteIds(
       if (!executed.has(noteIdHex)) executed.set(noteIdHex, claim);
     } else if (entry.status === 'pending') {
       const byId = pending.get(noteIdHex) ?? new Map<string, KnownProposal>();
-      if (!byId.has(entry.id)) byId.set(entry.id, claim);
+      if (!byId.has(entryKey)) byId.set(entryKey, claim);
       pending.set(noteIdHex, byId);
     }
   }

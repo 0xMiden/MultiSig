@@ -10,6 +10,7 @@ import type { Proposal } from '@openzeppelin/miden-multisig-client';
 
 import { MIDEN_RPC_URL } from '@/config/psm';
 import { DEFAULT_RPC_TIMEOUT_MS, withTimeout } from '@/lib/withTimeout';
+import { lookupLabelBinding } from './labelBinding';
 import { buildAdminNoteBytes } from './noteBuilders';
 import type { AdminRecipe } from './recipe';
 
@@ -82,7 +83,17 @@ export function deriveStateFromProposal(
  * `__setInitializedForTests()`).
  */
 export function resolveAdminNoteId(recipe: AdminRecipe): string {
-  return Note.deserialize(buildAdminNoteBytes(recipe)).id().toString();
+  const note = Note.deserialize(buildAdminNoteBytes(recipe));
+  try {
+    const noteId = note.id();
+    try {
+      return noteId.toString();
+    } finally {
+      noteId.free();
+    }
+  } finally {
+    note.free();
+  }
 }
 
 /**
@@ -157,17 +168,25 @@ export async function getNetworkNoteConsumption(
   const timeoutMs = opts.timeoutMs ?? DEFAULT_RPC_TIMEOUT_MS;
   const rpc = opts.rpc ?? networkRpcClient();
   let info: NetworkNoteStatusInfo;
+  const noteId = NoteId.fromHex(noteIdHex);
   try {
     info = await withTimeout(
-      rpc.getNetworkNoteStatus(NoteId.fromHex(noteIdHex)),
+      rpc.getNetworkNoteStatus(noteId),
       timeoutMs,
       `getNetworkNoteStatus timed out after ${timeoutMs}ms`,
+      (late) => late?.free(),
     );
   } catch (err) {
     if (isNoteNotFound(err)) return 'not_found';
     throw err;
+  } finally {
+    noteId.free();
   }
-  return consumptionFromNetworkStatus(info);
+  try {
+    return consumptionFromNetworkStatus(info);
+  } finally {
+    info.free();
+  }
 }
 
 /**
@@ -259,9 +278,9 @@ export function acceptExecutedMatches<
 ): M[] {
   if (accountNonce === null) return [];
   return matches.filter((m) => {
-    const labelStatus = labelBindings?.[m.proposalId]?.status;
+    const labelStatus = lookupLabelBinding(labelBindings, m.proposalId)?.status;
     if (labelStatus === 'mismatch' || labelStatus === 'unreadable') return false;
-    if (m.boundBlockNum !== undefined && m.boundBlockNum > 0 && m.blockNum !== undefined && m.blockNum < m.boundBlockNum) {
+    if (m.boundBlockNum !== undefined && m.boundBlockNum > 0 && (m.blockNum === undefined || m.blockNum < m.boundBlockNum)) {
       return false;
     }
     const listed = live.find((p) => sameId(p.id, m.proposalId));

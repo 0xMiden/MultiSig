@@ -7,7 +7,7 @@ import { getAdminConfig } from '@/config/adminConfig';
 import { account_target_tag, admin_note_kinds, note_id_from_header } from '@/lib/usdcxAdminWasm/usdcx_admin_notes';
 import { buildAdminNoteBytes, initAdminWasm } from '@/lib/admin/noteBuilders';
 import { decodeRecipeLabel } from '@/lib/admin/recipe';
-import type { LabelBindingState } from '@/lib/admin/labelBinding';
+import { lookupLabelBinding, type LabelBindingState } from '@/lib/admin/labelBinding';
 import { getNetworkNoteConsumption, type NetworkNoteConsumption } from '@/lib/admin/consumption';
 import type { ProposalHistoryEntry } from '@/lib/proposalHistory';
 import { decodeTransactionRecord, type OnChainNote, type OnChainTx } from '@/lib/history/decode';
@@ -161,11 +161,12 @@ const EMPTY_RAW_DATA = {
 const RAW_IDLE: RawOnChainHistoryState = { status: 'idle', accountId: null };
 const IDLE: OnChainHistoryState = { status: 'idle' };
 
-const sameHex = (a: string, b: string) => a.trim().replace(/^0x/i, '').toLowerCase() === b.trim().replace(/^0x/i, '').toLowerCase();
+const normHex = (value: string) => value.trim().replace(/^0x/i, '').toLowerCase();
+const sameHex = (a: string, b: string) => normHex(a) === normHex(b);
 
 /** Starts a fetch for `accountId`, preserving cached rows only for the same account. */
 export function beginHistoryLoad(prev: RawOnChainHistoryState, accountId: string): Extract<RawOnChainHistoryState, { status: 'loading' }> {
-  if (prev.accountId === accountId && 'txs' in prev) {
+  if (prev.accountId !== null && sameHex(prev.accountId, accountId) && 'txs' in prev) {
     return {
       status: 'loading',
       accountId,
@@ -180,7 +181,7 @@ export function beginHistoryLoad(prev: RawOnChainHistoryState, accountId: string
 
 /** Records a fetch error for `accountId`, ignoring stale completions after an account switch. */
 export function failHistoryLoad(prev: RawOnChainHistoryState, accountId: string, message: string): RawOnChainHistoryState {
-  if (prev.accountId !== accountId) return prev;
+  if (prev.accountId === null || !sameHex(prev.accountId, accountId)) return prev;
   const data = 'txs' in prev
     ? { txs: prev.txs, timestamps: prev.timestamps, kinds: prev.kinds, consumptions: prev.consumptions }
     : EMPTY_RAW_DATA;
@@ -197,7 +198,7 @@ export function patchHistoryRaw(
     consumptions?: Record<string, NetworkNoteConsumption>;
   },
 ): RawOnChainHistoryState {
-  if (prev.accountId !== accountId || !('txs' in prev)) return prev;
+  if (prev.accountId === null || !sameHex(prev.accountId, accountId) || !('txs' in prev)) return prev;
   return {
     ...prev,
     timestamps: patch.timestamps ? { ...prev.timestamps, ...patch.timestamps } : prev.timestamps,
@@ -298,14 +299,25 @@ export function indexKnownProposals(
   const pairs: Array<readonly [ProposalHistoryEntry, string]> = [];
   for (const e of entries) {
     if (e.proposalType !== 'custom' || !e.rawProposalType) continue;
-    const bindingStatus = opts.labelBindings?.[e.id]?.status;
+    const bindingStatus = lookupLabelBinding(opts.labelBindings, e.id)?.status;
     if (bindingStatus === 'mismatch' || bindingStatus === 'unreadable') continue;
     const recipe = decodeRecipeLabel(e.rawProposalType);
     if (!recipe) continue;
     if (opts.accountIdHex && !sameHex(recipe.senderAccountId, opts.accountIdHex)) continue;
     try {
-      const noteIdHex = Note.deserialize(buildAdminNoteBytes(recipe)).id().toString().toLowerCase();
-      if (e.txOutputNoteIds !== undefined && !e.txOutputNoteIds.some((id) => id.toLowerCase() === noteIdHex)) {
+      const note = Note.deserialize(buildAdminNoteBytes(recipe));
+      let noteIdHex: string;
+      try {
+        const noteId = note.id();
+        try {
+          noteIdHex = noteId.toString().toLowerCase();
+        } finally {
+          noteId.free();
+        }
+      } finally {
+        note.free();
+      }
+      if (e.txOutputNoteIds !== undefined && !e.txOutputNoteIds.some((id) => sameHex(id, noteIdHex))) {
         continue;
       }
       pairs.push([e, noteIdHex]);
@@ -361,7 +373,7 @@ export function useOnChainHistory(
     const run = ++latest.current;
     let left = false;
     const stale = () => left || run !== latest.current;
-    const fetchKey = `${accountIdHex}|${tick}`;
+    const fetchKey = `${normHex(accountIdHex)}|${tick}`;
     setRawState((prev) => beginHistoryLoad(prev, accountIdHex));
 
     (async () => {
@@ -448,26 +460,35 @@ export function useOnChainHistory(
   }, [accountIdHex, tick]);
 
   const { labelBindings, accountNonce = null } = opts;
-  // Annotation is pure and reactive: changing entries, feeFaucetId, labelBindings, or accountNonce
-  // recomputes matches/roles without aborting or repeating any RPC scan.
-  // Only build WASM-backed tags/known index once raw transactions exist (WASM initialized),
-  // preserving role/contract/proposals across same-account loading/error refreshes.
-  const state = useMemo<OnChainHistoryState>(() => {
-    if (!('txs' in rawState) || rawState.txs.length === 0) {
-      return deriveHistoryState(rawState, {
-        tags: null,
-        known: new Map(),
-        entries,
-        accountNonce,
-      });
+  // Never project another account's rows for even one frame during an account switch.
+  const matchingRaw: RawOnChainHistoryState =
+    rawState.accountId !== null && accountIdHex !== null && sameHex(rawState.accountId, accountIdHex)
+      ? rawState
+      : RAW_IDLE;
+  // Keep the post-initAdminWasm() readiness gate: rawState only holds txs after WASM initialized.
+  const hasTxs = 'txs' in matchingRaw && matchingRaw.txs.length > 0;
+  const tags = useMemo(() => (hasTxs ? targetTags(feeFaucetId) : null), [hasTxs, feeFaucetId]);
+  // Only rejected label statuses ('mismatch'/'unreadable') exclude entries from indexKnownProposals;
+  // keying on their sorted normalized ids keeps 'checking'/'verified' transitions from rebuilding WASM notes.
+  const rejectedBindingIdsKey = labelBindings
+    ? Object.entries(labelBindings)
+        .filter(([, b]) => b.status === 'mismatch' || b.status === 'unreadable')
+        .map(([id]) => normHex(id))
+        .sort()
+        .join(',')
+    : '';
+  const known = useMemo<KnownProposalIndex>(() => {
+    if (!hasTxs) return new Map();
+    const rejected: Record<string, Pick<LabelBindingState, 'status'>> = {};
+    if (rejectedBindingIdsKey) {
+      for (const id of rejectedBindingIdsKey.split(',')) rejected[id] = { status: 'mismatch' };
     }
-    return deriveHistoryState(rawState, {
-      tags: targetTags(feeFaucetId),
-      known: indexKnownProposals(entries, { accountIdHex, labelBindings }),
-      entries,
-      accountNonce,
-    });
-  }, [rawState, accountIdHex, entries, feeFaucetId, labelBindings, accountNonce]);
+    return indexKnownProposals(entries, { accountIdHex, labelBindings: rejected });
+  }, [hasTxs, accountIdHex, entries, rejectedBindingIdsKey]);
+  const state = useMemo<OnChainHistoryState>(
+    () => deriveHistoryState(matchingRaw, { tags, known, entries, accountNonce }),
+    [matchingRaw, tags, known, entries, accountNonce],
+  );
 
   const executedOnChain = useMemo(
     () => ('txs' in state ? matchesStillPending(state.txs, entries) : []),

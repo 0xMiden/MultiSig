@@ -171,6 +171,11 @@ describe('matchProposals / pendingProposalsExecutedOnChain', () => {
     expect(matchProposals([tx], new Map([[admin.noteIdHex, { ...base, txOutputNoteIds: [admin.noteIdHex, '0xmissing'] }]])).size).toBe(0);
     expect(matchProposals([tx], new Map([[admin.noteIdHex, { ...base, nonce: 10 }]]), { accountNonce: 9n }).size).toBe(0);
     expect(matchProposals([tx], new Map([[admin.noteIdHex, { ...base, nonce: 9, boundBlockNum: tx.blockNum, txOutputNoteIds: [admin.noteIdHex] }]]), { accountNonce: 9n }).get(tx.txIdHex)?.map((m) => m.proposalId)).toEqual(['p1']);
+    // Non-empty list containing only a different note from the same tx must not match.
+    const otherNote = tx.outputNotes.find((n) => n.noteIdHex !== admin.noteIdHex) ?? { noteIdHex: '0x' + 'f'.repeat(64) };
+    expect(matchProposals([tx], new Map([[admin.noteIdHex, { ...base, txOutputNoteIds: [otherNote.noteIdHex] }]])).size).toBe(0);
+    // Uppercase / unprefixed txOutputNoteIds and known key still match.
+    expect(matchProposals([tx], new Map([[admin.noteIdHex.toUpperCase(), { ...base, txOutputNoteIds: [admin.noteIdHex.toUpperCase()] }]])).get(tx.txIdHex)?.map((m) => m.proposalId)).toEqual(['p1']);
   });
 });
 
@@ -207,6 +212,9 @@ describe('indexKnownProposals copycat defenses', () => {
     expect(indexKnownProposals([entry()], { accountIdHex: '0x020202000202021102020202020202' }).size).toBe(0);
     expect(indexKnownProposals([entry()], { labelBindings: { 'p-copycat': { status: 'mismatch' } } }).size).toBe(0);
     expect(indexKnownProposals([entry()], { labelBindings: { 'p-copycat': { status: 'unreadable' } } }).size).toBe(0);
+    // Normalized hex key lookup catches mismatched case / 0x prefix in labelBindings.
+    expect(indexKnownProposals([entry({ id: '0xabc1' })], { labelBindings: { 'ABC1': { status: 'mismatch' } } }).size).toBe(0);
+    expect(indexKnownProposals([entry({ id: '0xabc1' })], { labelBindings: { '0XABC1': { status: 'unreadable' } } }).size).toBe(0);
 
     const ok = indexKnownProposals(
       [entry({ nonce: 5, boundBlockNum: 42, txOutputNoteIds: [noteId] })],
