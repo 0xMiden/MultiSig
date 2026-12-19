@@ -114,7 +114,7 @@ import {
   walletUsesSessions,
   type GuardianSessionState,
 } from "@/lib/guardianSession";
-import { runRegistrationRetry } from "@/lib/registrationRetry";
+import { guardianTargetLabel, runPostRegistrationRecovery, runRegistrationRetry } from "@/lib/registrationRetry";
 import {
   decodeNote,
   deliverCommittedNotes,
@@ -523,7 +523,13 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
   const [startupGuardianConnecting, setStartupGuardianConnecting] = useState(false);
   const startingClientRef = useRef(false);
   const startupRunRef = useRef(0);
-  const [guardianRegistrationRequired, setGuardianRegistrationRequired] = useState(false);
+  const [guardianRegistrationRequired, setGuardianRegistrationRequiredState] = useState(false);
+  const guardianRegistrationRequiredRef = useRef(false);
+  const setGuardianRegistrationRequired = useCallback((required: boolean) => {
+    guardianRegistrationRequiredRef.current = required;
+    setGuardianRegistrationRequiredState(required);
+  }, []);
+  const requestAccountFundingRef = useRef<(targetMultisig?: Multisig, opts?: { waitInBackground?: boolean }) => Promise<boolean>>(async () => false);
   const registrationRetryInProgress = useRef(false);
   const [loadingAccount, setLoadingAccountState] = useState(false);
   const commitLoadingAccount = useCallback((value: boolean) => {
@@ -1126,6 +1132,10 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         };
 
         if (activeMs) {
+          const wasRegistrationRequired = guardianRegistrationRequiredRef.current;
+          const switchingGuardian = url !== previousGuardianUrl;
+          let clientSigner: ReturnType<typeof createSigner> | undefined;
+          const ledgerChanged = () => walletSource === "ledger" && clientSigner !== latestLedgerSigner.current;
           const previousGuardianClient = multisigGuardian(activeMs);
           let committed = false;
           let repointedActiveMs = false;
@@ -1138,7 +1148,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
           };
           setRegisteringOnGuardian(true);
           try {
-            const clientSigner = createSigner(
+            clientSigner = createSigner(
               signer,
               walletSource === "ledger" ? "ecdsa" : signer?.activeScheme ?? activeScheme,
               buildExternalParams(),
@@ -1174,6 +1184,21 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
             if (reloadedMs.accountId) await watchAccountNotes(mc, reloadedMs.accountId);
             if (multisigRef.current !== reloadedMs) return { ok: true };
             setGuardianRegistrationRequired(false);
+            await runPostRegistrationRecovery({
+              wasRegistrationRequired,
+              hasAccountId: Boolean(reloadedMs.accountId),
+              isCurrent: () => multisigRef.current === reloadedMs && !ledgerChanged(),
+              readNonce: async () => (await mc.accounts.get(reloadedMs.accountId))?.nonce().asInt() ?? null,
+              requestFunding: () => {
+                void requestAccountFundingRef.current(reloadedMs, { waitInBackground: true }).catch(() => {});
+              },
+              syncChain: async () => {
+                await mc.sync();
+                if (multisigRef.current === reloadedMs && !ledgerChanged()) setChainSyncs((n) => n + 1);
+              },
+              fetchPrivateNotes: () => fetchPrivateNotes(mc),
+            });
+            if (multisigRef.current !== reloadedMs) return { ok: true };
             toast.success("Account loaded from Guardian");
           } catch (loadErr) {
             const isNotFound =
@@ -1199,7 +1224,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
               } catch (registerErr) {
                 rollbackActiveMs();
                 if (staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
-                return fail(`Failed to register account on new Guardian: ${formatError(registerErr)}`);
+                return fail(`Failed to register account on ${guardianTargetLabel(!switchingGuardian)}: ${formatError(registerErr)}`);
               }
               if (staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
               // Registration succeeded: rollback is no longer valid, so commit the new Guardian now.
@@ -1209,6 +1234,21 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
               if (activeMs.accountId) await watchAccountNotes(mc, activeMs.accountId);
               if (staleConnect()) return { ok: true };
               setGuardianRegistrationRequired(false);
+              await runPostRegistrationRecovery({
+                wasRegistrationRequired,
+                hasAccountId: Boolean(activeMs.accountId),
+                isCurrent: () => !staleConnect() && !ledgerChanged(),
+                readNonce: async () => (await mc.accounts.get(activeMs.accountId))?.nonce().asInt() ?? null,
+                requestFunding: () => {
+                  void requestAccountFundingRef.current(activeMs, { waitInBackground: true }).catch(() => {});
+                },
+                syncChain: async () => {
+                  await mc.sync();
+                  if (!staleConnect() && !ledgerChanged()) setChainSyncs((n) => n + 1);
+                },
+                fetchPrivateNotes: () => fetchPrivateNotes(mc),
+              });
+              if (staleConnect()) return { ok: true };
               try {
                 const refreshedAfterReg = await refreshAccount(activeMs);
                 if (staleConnect()) return { ok: true };
@@ -1224,7 +1264,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
                     if (!Object.hasOwn(kept, key)) checkedLabelsRef.current.delete(key);
                   }
                   updateLabelBindings(kept);
-                  const warning = "Account registered on new Guardian, but failed to refresh account state.";
+                  const warning = `Account registered on ${guardianTargetLabel(!switchingGuardian)}, but failed to refresh account state.`;
                   setError(warning);
                   return { ok: true, warning };
                 }
@@ -1240,7 +1280,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
                 }
                 updateLabelBindings(kept);
                 pruneLabelBindings(refreshedAfterReg.proposals);
-                toast.success("Account registered on new Guardian");
+                toast.success(`Account registered on ${guardianTargetLabel(!switchingGuardian)}`);
               } catch (refreshErr) {
                 if (staleConnect()) return { ok: true };
                 const kept = bindingsToKeepOnGuardianSwitch(
@@ -1254,7 +1294,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
                   if (!Object.hasOwn(kept, key)) checkedLabelsRef.current.delete(key);
                 }
                 updateLabelBindings(kept);
-                const warning = `Account registered on new Guardian, but failed to refresh: ${formatError(refreshErr)}`;
+                const warning = `Account registered on ${guardianTargetLabel(!switchingGuardian)}, but failed to refresh: ${formatError(refreshErr)}`;
                 setError(warning);
                 return { ok: true, warning };
               }
@@ -1491,6 +1531,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
     },
     [midenClient, multisig],
   );
+  requestAccountFundingRef.current = requestAccountFunding;
 
   const retryAccountFunding = useCallback(async () => {
     try {

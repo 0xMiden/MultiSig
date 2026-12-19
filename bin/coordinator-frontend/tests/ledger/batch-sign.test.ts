@@ -316,7 +316,17 @@ describe('MultisigContext and login page session guards', () => {
     expect(ctx).toMatch(/const myLoadRun = \+\+loadRun\.current;\s*let lockAcquired = false;\s*commitLoadingAccount\(true\);\s*try \{[\s\S]{0,400}if \(accountStartRun\.current !== myStartRun\) return false;/);
     expect(ctx).toMatch(/finally \{\s*if \(lockAcquired\) opLock\.current\.release\("load"\);\s*if \(loadRun\.current === myLoadRun\) commitLoadingAccount\(false\);\s*\}/);
     expect(ctx).toMatch(/if \(staleConnect\(\)\) return \{ ok: false, error: "Account changed while connecting to Guardian\." \};\s*await activeMs\.preservePreSwitchProposalNotes\(\);/);
-    expect(ctx).toMatch(/if \(staleConnect\(\)\) return \{ ok: false, error: "Account changed while connecting to Guardian\." \};\s*return fail\(`Failed to register account on new Guardian:/);
+    expect(ctx).toMatch(/if \(staleConnect\(\)\) return \{ ok: false, error: "Account changed while connecting to Guardian\." \};\s*return fail\(`Failed to register account on \$\{guardianTargetLabel\(!switchingGuardian\)\}:/);
+    const fundingRefDecl = ctx.indexOf('const requestAccountFundingRef = useRef<');
+    const connectDecl = ctx.indexOf('const connectToGuardian = useCallback(');
+    const fundingDecl = ctx.indexOf('const requestAccountFunding = useCallback(');
+    const fundingRefAssign = ctx.indexOf('requestAccountFundingRef.current = requestAccountFunding;');
+    expect(fundingRefDecl).toBeGreaterThan(-1);
+    expect(fundingRefDecl).toBeLessThan(connectDecl);
+    expect(fundingDecl).toBeGreaterThan(connectDecl);
+    expect(fundingRefAssign).toBeGreaterThan(fundingDecl);
+    const connectDeps = ctx.slice(connectDecl, ctx.indexOf('const connectToGuardianRef = useRef(connectToGuardian);'));
+    expect(connectDeps).not.toMatch(/,\s*requestAccountFunding\b/);
     expect(ctx).toMatch(/if \(staleConnect\(\)\) return \{ ok: false, error: "Account changed while connecting to Guardian\." \};\s*return fail\(`Failed to load account from Guardian:/);
     expect(ctx).toContain('restoreConnecting();');
     expect(ctx).toContain('if (multisigRef.current !== ms) throw new UserFacingError("Account changed while signing; proposal was not signed.");');
