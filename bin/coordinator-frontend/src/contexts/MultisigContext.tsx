@@ -87,6 +87,7 @@ import { assertInvitationCodeValid, fundsOnRegistration, invitationCodeRequired 
 import {
   assertConfigured,
   deriveStartupState,
+  postCreateSessionChange,
   resetStoreExclusively,
   startHoldingStoreLock,
   storeResetNotice,
@@ -499,9 +500,15 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
   // Action handlers are defined before the delivery code; they reach the guard
   // through this ref (assigned below, next to checkPrivateNotes).
   const ensurePrivateNotesClearRef = useRef<(ms: Multisig) => Promise<void>>(async () => {});
-  const [guardianPublicKey, setGuardianPublicKey] = useState<
+  const [guardianPublicKey, setGuardianPublicKeyState] = useState<
     string | undefined
   >(undefined);
+  const guardianPublicKeyRef = useRef<string | undefined>(undefined);
+  guardianPublicKeyRef.current = guardianPublicKey;
+  const setGuardianPublicKey = useCallback((next: string | undefined) => {
+    guardianPublicKeyRef.current = next;
+    setGuardianPublicKeyState(next);
+  }, []);
   const [guardianState, setGuardianState] = useState<AccountState | null>(null);
 
   const [creating, setCreatingState] = useState(false);
@@ -577,9 +584,9 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
   // Latest client parts and start-up state, for handlers that wait for start-up:
   // a click during start-up must use the clients that exist once it finishes,
   // not the empty values captured when it was clicked.
-  const clientPartsRef = useRef<{ midenClient: MidenClient; multisigClient: MultisigClient; guardianCommitment: string } | null>(null);
+  const clientPartsRef = useRef<{ midenClient: MidenClient; multisigClient: MultisigClient; guardianCommitment: string; guardianPublicKey?: string } | null>(null);
   clientPartsRef.current = midenClient && multisigClient && guardianCommitment
-    ? { midenClient, multisigClient, guardianCommitment }
+    ? { midenClient, multisigClient, guardianCommitment, guardianPublicKey }
     : null;
   const clientStartup = useMemo(
     () => deriveStartupState({
@@ -1488,7 +1495,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         setSigner((prev) =>
           prev ? { ...prev, activeScheme: signatureScheme } : prev,
         );
-        let ackPublicKey = guardianPublicKey;
+        let ackPublicKey = ready.guardianPublicKey ?? guardianPublicKeyRef.current;
         let accountGuardianCommitment = guardianCommitment;
         if (signatureScheme === "ecdsa") {
           const pubkeyResp =
@@ -1525,8 +1532,22 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
           procedureThresholds,
           signatureScheme,
         );
-        if (accountSessionRun.current !== run) return false;
-        if (walletSource === "ledger" && clientSigner !== latestLedgerSigner.current) throw new Error("Ledger session changed; load the account again.");
+        const sessionChanged = accountSessionRun.current !== run;
+        const ledgerChanged = walletSource === "ledger" && clientSigner !== latestLedgerSigner.current;
+        if (sessionChanged || ledgerChanged) {
+          const recovery = postCreateSessionChange({
+            accountId: ms.accountId,
+            hasLoadedAccount: multisigRef.current !== null,
+            ledgerChanged,
+          });
+          if (recovery.shouldPersist && ms.accountId) {
+            localStorage.setItem("currentWalletId", ms.accountId);
+            localStorage.setItem("currentWalletSource", walletSource);
+            localStorage.setItem("currentWalletScheme", signatureScheme);
+            setWalletCookie(ms.accountId);
+          }
+          throw new UserFacingError(recovery.message);
+        }
         commitMultisig(ms);
         if (options?.invitationCode?.trim()) invitationCodes.current.set(ms.accountId, options.invitationCode.trim());
 
@@ -1597,7 +1618,6 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       commitCreating,
       refreshAccount,
       guardianUrl,
-      guardianPublicKey,
       walletSource,
       buildExternalParams,
       requestAccountFunding,

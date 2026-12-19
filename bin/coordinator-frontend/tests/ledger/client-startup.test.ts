@@ -7,6 +7,7 @@ import {
   deleteDatabase,
   deriveStartupState,
   holdStoreLock,
+  postCreateSessionChange,
   resetStoreExclusively,
   startHoldingStoreLock,
   startWithStoreCheck,
@@ -369,6 +370,32 @@ describe('waitForClientParts', () => {
   it('gives up after the timeout with a clear message', async () => {
     await expect(waitForClientParts(() => null, () => ({ phase: 'starting' }), { sleep, timeoutMs: 1_000, pollMs: 200 }))
       .rejects.toThrow('still starting');
+  });
+
+  it('carries optional guardianPublicKey through ClientParts', async () => {
+    const withKey = { ...parts, guardianPublicKey: '0xpubkey' };
+    await expect(waitForClientParts(() => withKey, () => ({ phase: 'starting' }), { sleep })).resolves.toEqual(withKey);
+  });
+});
+
+describe('postCreateSessionChange', () => {
+  it('names the created account id and persists only when no other account is loaded', () => {
+    const orphaned = postCreateSessionChange({
+      accountId: '0xcreated123',
+      hasLoadedAccount: false,
+      ledgerChanged: true,
+    });
+    expect(orphaned.shouldPersist).toBe(true);
+    expect(orphaned.message).toContain('0xcreated123');
+    expect(orphaned.message).toContain('Ledger session changed');
+
+    const switched = postCreateSessionChange({
+      accountId: '0xcreated123',
+      hasLoadedAccount: true,
+      ledgerChanged: false,
+    });
+    expect(switched.shouldPersist).toBe(false);
+    expect(switched.message).toContain('0xcreated123');
   });
 });
 

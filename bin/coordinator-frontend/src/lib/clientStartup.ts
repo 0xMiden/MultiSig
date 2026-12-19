@@ -239,6 +239,28 @@ export interface ClientParts<M, C> {
   midenClient: M;
   multisigClient: C;
   guardianCommitment: string;
+  guardianPublicKey?: string;
+}
+
+/**
+ * Recovery decision when the active account session or Ledger signer changed
+ * after `createMultisigAccount` already created the account on-chain.
+ */
+export function postCreateSessionChange(params: {
+  accountId: string | undefined;
+  hasLoadedAccount: boolean;
+  ledgerChanged: boolean;
+}): { shouldPersist: boolean; message: string } {
+  const shouldPersist = Boolean(params.accountId) && !params.hasLoadedAccount;
+  const reason = params.ledgerChanged ? 'Ledger session changed' : 'Account session changed';
+  const idPart = params.accountId ? ` ${params.accountId}` : '';
+  const recovery = params.accountId
+    ? ` Use "Load Existing Account" with ${params.accountId} after reconnecting.`
+    : ' Reconnect and reload the account.';
+  return {
+    shouldPersist,
+    message: `${reason} after account${idPart} was created on-chain.${recovery}`,
+  };
 }
 
 export type StartupState = { phase: 'starting' } | { phase: 'ready' } | { phase: 'error'; error: string };
