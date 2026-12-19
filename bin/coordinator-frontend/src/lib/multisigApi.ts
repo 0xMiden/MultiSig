@@ -394,6 +394,13 @@ export function noteChainChecks(
     proofs.delete(key);
     return kept;
   };
+  const freeProofSafe = (proof: { free(): void } | undefined) => {
+    try {
+      proof?.free();
+    } catch {
+      // Best-effort WASM cleanup.
+    }
+  };
   return {
     fetchProof,
     fetchProofById,
@@ -401,11 +408,11 @@ export function noteChainChecks(
       const proof = await fetchProofById(note.id());
       if (!proof) return undefined;
       if (freed) {
-        proof.free();
+        freeProofSafe(proof);
         return undefined;
       }
       const key = note.id().toString();
-      proofs.get(key)?.free();
+      freeProofSafe(proofs.get(key));
       proofs.set(key, proof);
       return proof.location().blockNum();
     },
@@ -415,7 +422,7 @@ export function noteChainChecks(
     },
     free: () => {
       freed = true;
-      for (const proof of proofs.values()) proof.free();
+      for (const proof of proofs.values()) freeProofSafe(proof);
       proofs.clear();
       maybeFreeClient();
     },

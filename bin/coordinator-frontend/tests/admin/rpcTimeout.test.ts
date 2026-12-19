@@ -243,4 +243,63 @@ describe('direct RpcClient timeouts', () => {
       process.off('unhandledRejection', onUnhandled);
     }
   });
+
+  it('isolates throwing proof.free() in noteChainChecks.free() and committedAt(), clearing proofs and releasing the client', async () => {
+    const proofAFree = vi.fn(() => { throw new Error('proof A boom'); });
+    const proofBFree = vi.fn();
+    const replacedProofFree = vi.fn(() => { throw new Error('replaced proof boom'); });
+    const freedProofFree = vi.fn(() => { throw new Error('freed proof boom'); });
+    const clientFree = vi.fn();
+    let call = 0;
+    const checks = noteChainChecks('https://rpc.example', {
+      timeoutMs: 500,
+      createClient: (() => ({
+        getNotesById: () => {
+          call += 1;
+          const proof =
+            call === 1
+              ? { location: () => ({ blockNum: () => 1 }), free: proofAFree }
+              : call === 2
+                ? { location: () => ({ blockNum: () => 2 }), free: replacedProofFree }
+                : { location: () => ({ blockNum: () => 3 }), free: proofBFree };
+          return Promise.resolve([{ inclusionProof: proof, free: vi.fn() }]);
+        },
+        getNullifierCommitHeight: () => Promise.resolve(undefined),
+        free: clientFree,
+      })) as never,
+    });
+
+    await expect(checks.committedAt(fakeNote('0x' + '1'.repeat(64)))).resolves.toBe(1);
+    await expect(checks.committedAt(fakeNote('0x' + '1'.repeat(64)))).resolves.toBe(2);
+    expect(proofAFree).toHaveBeenCalledTimes(1);
+    await expect(checks.committedAt(fakeNote('0x' + '2'.repeat(64)))).resolves.toBe(3);
+
+    // Throwing cached proof.free() must not skip later proofs, proofs.clear(), or client.free().
+    expect(() => checks.free()).not.toThrow();
+    expect(replacedProofFree).toHaveBeenCalledTimes(1);
+    expect(proofBFree).toHaveBeenCalledTimes(1);
+    expect(clientFree).toHaveBeenCalledTimes(1);
+
+    // Calling free() a second time must not re-invoke freed proofs (proves proofs.clear()).
+    expect(() => checks.free()).not.toThrow();
+    expect(replacedProofFree).toHaveBeenCalledTimes(1);
+    expect(proofBFree).toHaveBeenCalledTimes(1);
+
+    // committedAt() resuming after free() runs between fetchProofById resolving and committedAt
+    // continuing survives a throwing proof.free() and returns undefined.
+    const lateDef = deferred<Array<{ inclusionProof: NoteInclusionProof; free: () => void }>>();
+    const checks2 = noteChainChecks('https://rpc.example', {
+      timeoutMs: 500,
+      createClient: (() => ({
+        getNotesById: () => lateDef.promise,
+        getNullifierCommitHeight: () => Promise.resolve(undefined),
+        free: vi.fn(),
+      })) as never,
+    });
+    const pending = checks2.committedAt(fakeNote('0x' + '3'.repeat(64)));
+    lateDef.resolve([{ inclusionProof: { location: () => ({ blockNum: () => 9 }), free: freedProofFree } as unknown as NoteInclusionProof, free: vi.fn() }]);
+    void Promise.resolve().then(() => checks2.free());
+    await expect(pending).resolves.toBeUndefined();
+    expect(freedProofFree).toHaveBeenCalledTimes(1);
+  });
 });
