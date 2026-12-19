@@ -6,7 +6,7 @@ import { useMultisig } from "@/contexts/MultisigContext";
 import { toast } from "sonner";
 import { getProposalActionState, openProposals } from "@/lib/proposalActions";
 import { ProposalActionButton } from "@/components/ProposalActionButton";
-import { batchSignDisabled, signEach } from "@/lib/batchSign";
+import { batchSignDisabled, selectSignableIds, signEach } from "@/lib/batchSign";
 
 interface ApproveModalProps {
   open: boolean;
@@ -83,16 +83,29 @@ const ApproveModal = ({ open, onClose }: ApproveModalProps) => {
     [activeCommitment, detectedConfig, pendingProposals, accountNonce],
   );
 
+  const signableIds = useMemo(
+    () => signableProposals.map((proposal) => proposal.id),
+    [signableProposals],
+  );
+
+  const effectiveSelectedIds = useMemo(
+    () => selectSignableIds(selectedIds, signableIds),
+    [selectedIds, signableIds],
+  );
+
   const handleSelectAll = () => {
     setSelectedIds(
-      selectedIds.length === signableProposals.length
+      effectiveSelectedIds.length === signableProposals.length
         ? []
-        : signableProposals.map((proposal) => proposal.id),
+        : signableIds,
     );
   };
 
   const handleToggle = (id: string) => {
-    setSelectedIds(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]);
+    setSelectedIds((prev) => {
+      const current = selectSignableIds(prev, signableIds);
+      return current.includes(id) ? current.filter((x) => x !== id) : [...current, id];
+    });
   };
 
   const handleSignSelected = async () => {
@@ -107,11 +120,15 @@ const ApproveModal = ({ open, onClose }: ApproveModalProps) => {
     setBatchSigning(true);
     setFailures({});
     const { signed, failed } = await signEach(
-      selectedIds,
+      effectiveSelectedIds,
       (id) => handleSignProposalRef.current(id),
       { shouldContinue },
     );
     if (!shouldContinue()) {
+      if (mountedRef.current && accountIdRef.current === startAccountId && signed.length > 0) {
+        const signedIds = new Set(signed);
+        setSelectedIds((prev) => prev.filter((id) => !signedIds.has(id)));
+      }
       if (mountedRef.current && batchRunRef.current === run) setBatchSigning(false);
       return;
     }
@@ -186,7 +203,7 @@ const ApproveModal = ({ open, onClose }: ApproveModalProps) => {
               ) : (
                 pendingProposals.map(proposal => {
                   const action = getProposalActionState(proposal, detectedConfig, activeCommitment, 0, accountNonce);
-                  const isSelected = selectedIds.includes(proposal.id);
+                  const isSelected = effectiveSelectedIds.includes(proposal.id);
                   const selectable = action.action === "sign";
 
                   return (
@@ -266,18 +283,18 @@ const ApproveModal = ({ open, onClose }: ApproveModalProps) => {
                   disabled={signableProposals.length === 0 || busy}
                   className="h-9 px-4 rounded-[8px] border border-[rgba(0,0,0,0.08)] text-[12px] font-[500] text-[rgba(0,0,0,0.6)] hover:bg-gray-50 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  {selectedIds.length === signableProposals.length && signableProposals.length > 0
+                  {effectiveSelectedIds.length === signableProposals.length && signableProposals.length > 0
                     ? "Deselect all"
                     : `Select signable (${signableProposals.length})`}
                 </button>
 
-                {selectedIds.length > 0 && (
+                {effectiveSelectedIds.length > 0 && (
                   <button
                     onClick={handleSignSelected}
                     disabled={busy}
                     className="h-9 px-4 rounded-[8px] bg-[#FF5500] hover:bg-[#E64A00] text-white text-[12px] font-[500] transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
                   >
-                    {batchSigning ? "Signing…" : `Sign selected (${selectedIds.length})`}
+                    {batchSigning ? "Signing…" : `Sign selected (${effectiveSelectedIds.length})`}
                   </button>
                 )}
               </div>

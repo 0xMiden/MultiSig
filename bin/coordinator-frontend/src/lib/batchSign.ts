@@ -38,6 +38,12 @@ export function batchSignDisabled(state: { batchSigning: boolean; accountOperati
   return state.batchSigning || state.accountOperationBusy;
 }
 
+/** Keeps only currently signable proposal IDs in the active batch selection, preserving order. */
+export function selectSignableIds(selectedIds: readonly string[], signableIds: readonly string[]): string[] {
+  const allowed = new Set(signableIds);
+  return selectedIds.filter((id) => allowed.has(id));
+}
+
 /**
  * Acquires the synchronous operation lock for one proposal sign, rejects if another operation
  * holds the lock or the loaded account changed before starting, and always releases the lock.

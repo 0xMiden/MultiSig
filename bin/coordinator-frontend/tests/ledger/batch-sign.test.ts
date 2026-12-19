@@ -1,7 +1,60 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { batchSignDisabled, signEach, withProposalSignLock } from '../../src/lib/batchSign';
+import { batchSignDisabled, selectSignableIds, signEach, withProposalSignLock } from '../../src/lib/batchSign';
 import { createOperationLock } from '../../src/lib/proposalActions';
+
+function findJsxOpeningTag(source: string, needle: string): string {
+  const matchIdx = source.indexOf(needle);
+  expect(matchIdx).toBeGreaterThanOrEqual(0);
+  const start = source.lastIndexOf('<button', matchIdx);
+  expect(start).toBeGreaterThanOrEqual(0);
+  let i = start;
+  let braceDepth = 0;
+  let quote: '"' | "'" | null = null;
+  while (i < source.length) {
+    const ch = source[i];
+    if (quote) {
+      if (ch === '\\') { i += 2; continue; }
+      if (ch === quote) quote = null;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === '{') {
+      braceDepth += 1;
+    } else if (ch === '}') {
+      braceDepth -= 1;
+    } else if (ch === '>' && braceDepth === 0) {
+      return source.slice(start, i + 1);
+    }
+    i += 1;
+  }
+  throw new Error(`Unterminated JSX tag containing ${needle}`);
+}
+
+function hasDisabledJsxProp(openingTag: string): boolean {
+  // Strip quoted strings and brace expressions so className="disabled:opacity-50" does not match.
+  let out = '';
+  let i = 0;
+  let braceDepth = 0;
+  let quote: '"' | "'" | null = null;
+  while (i < openingTag.length) {
+    const ch = openingTag[i];
+    if (quote) {
+      if (ch === '\\') { i += 2; continue; }
+      if (ch === quote) quote = null;
+    } else if (braceDepth > 0) {
+      if (ch === '{') braceDepth += 1;
+      else if (ch === '}') braceDepth -= 1;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === '{') {
+      braceDepth = 1;
+    } else {
+      out += ch;
+    }
+    i += 1;
+  }
+  return /(?:^|\s)disabled(?:\s*=|\s|\/?>)/.test(out);
+}
 
 describe('signEach', () => {
   it('keeps each failure and its reason when later items succeed', async () => {
@@ -103,14 +156,27 @@ describe('MultisigContext and login page session guards', () => {
     const loadPage = readFileSync(new URL('../../src/app/login/loadExistingAccount/page.tsx', import.meta.url), 'utf8');
 
     expect(ctx).not.toContain('const shouldLock = activeMs !== null;');
-    expect(ctx).toContain('const blockedByStart = clientParam === undefined && (creatingRef.current || loadingAccountRef.current);');
-    expect(ctx).toMatch(/const staleConnect = \(\) =>\s*guardianConnectRun\.current !== connectRun\s*\|\| multisigRef\.current !== activeMs\s*\|\| \(clientParam === undefined && \(creatingRef\.current \|\| loadingAccountRef\.current\)\);/);
-    expect(ctx).toContain('const lockId = clientParam === undefined ? "connect-guardian" : "connect-guardian-startup";');
+    expect(ctx).toContain('const isStartupConnect = clientParam !== undefined && activeMs === null;');
+    expect(ctx).toContain('const lockId = isStartupConnect ? "connect-guardian-startup" : "connect-guardian";');
+    expect(ctx).toContain('const blockedByStart = !isStartupConnect && (creatingRef.current || loadingAccountRef.current);');
+    expect(ctx).toMatch(/const staleConnect = \(\) =>\s*guardianConnectRun\.current !== connectRun\s*\|\| multisigRef\.current !== activeMs\s*\|\| \(!isStartupConnect && \(creatingRef\.current \|\| loadingAccountRef\.current\)\);/);
+    expect(ctx).toContain('setStartupGuardianConnecting(isStartupConnect);');
+    expect(ctx).toContain('setStartupGuardianConnecting(false);');
+    expect(ctx).toMatch(/startupGuardianConnecting:\s*boolean;/);
     expect(ctx).toMatch(/if \(opLock\.current\.holder !== null && opLock\.current\.holder !== "connect-guardian-startup"\) \{[\s\S]{0,160}throw new UserFacingError\(msg\);\s*\}\s*const myStartRun = \+\+accountStartRun\.current;\s*const myCreateRun = \+\+createRun\.current;/);
     expect(ctx).toMatch(/if \(opLock\.current\.holder !== null && opLock\.current\.holder !== "connect-guardian-startup"\) \{[\s\S]{0,160}throw new UserFacingError\(msg\);\s*\}\s*const myStartRun = \+\+accountStartRun\.current;\s*const myLoadRun = \+\+loadRun\.current;/);
     expect(ctx).toMatch(/catch \(err\) \{\s*if \(staleConnect\(\)\) \{\s*restoreConnecting\(\);/);
-    expect(createPage).toContain('(accountOperationBusy && clientStartup.phase !== "starting")');
-    expect(loadPage).toContain('disabled={loadingAccount || (accountOperationBusy && clientStartup.phase !== "starting")}');
+    expect(createPage).toContain('isCreating ||');
+    expect(createPage).toContain('creating ||');
+    expect(createPage).toContain('loadingAccount ||');
+    expect(createPage).toContain('(accountOperationBusy && !startupGuardianConnecting)');
+    expect(loadPage).toContain('disabled={loadingAccount || creating || (accountOperationBusy && !startupGuardianConnecting)}');
+    expect(ctx).toMatch(/const startClient = useCallback\(async \(\) => \{\s*if \(startingClientRef\.current\) return;\s*startingClientRef\.current = true;\s*const run = \+\+startupRunRef\.current;/);
+    expect(ctx).toMatch(/finally \{\s*if \(startupRunRef\.current === run\) \{\s*startingClientRef\.current = false;\s*setGeneratingSigner\(false\);\s*setStartupBuilding\(false\);\s*\}\s*\}/);
+    const schemeFn = ctx.slice(ctx.indexOf('const setLocalKeyScheme = useCallback('), ctx.indexOf('const activeCommitment = useMemo('));
+    expect(schemeFn).toMatch(/if \(multisig \|\| multisigRef\.current\)/);
+    expect(schemeFn).toMatch(/if \(accountOperationBusy \|\| creatingRef\.current \|\| loadingAccountRef\.current \|\| opLock\.current\.holder !== null\)/);
+    expect(schemeFn).toMatch(/\},\s*\[multisig,\s*accountOperationBusy\]\);/);
     expect(ctx).toMatch(/refreshAccount\(reloadedMs, undefined, \{ isCurrent: \(\) => multisigRef\.current === activeMs \}\);\s*if \(!refreshed \|\| staleConnect\(\)\) return[^;]*;\s*commitMultisig\(reloadedMs\);/);
     expect(ctx).toContain('withProposalSignLock(');
     // Both handleCreate and handleLoad check accountStartRun inside try/finally so creating/loading never leak true.
@@ -141,7 +207,7 @@ describe('MultisigContext and login page session guards', () => {
     expect(ctx).toContain('const [connectingGuardian, setConnectingGuardian] = useState(false);');
     expect(ctx).toMatch(/const accountOperationBusy = [\s\S]{0,300}\|\| connectingGuardian/);
     expect(ctx).toMatch(/if \(blockedByStart \|\| !opLock\.current\.tryAcquire\(lockId\)\) \{[\s\S]{0,160}\}\s*setConnectingGuardian\(true\);/);
-    expect(ctx).toMatch(/finally \{\s*opLock\.current\.release\(lockId\);\s*setConnectingGuardian\(false\);\s*\}/);
+    expect(ctx).toMatch(/finally \{\s*opLock\.current\.release\(lockId\);\s*setConnectingGuardian\(false\);\s*setStartupGuardianConnecting\(false\);\s*\}/);
 
     // AccountStatusBanner must disable LedgerNotice during busy without turning "Load account" into "Loading…".
     const banner = readFileSync(new URL('../../src/app/dashboard/components/AccountStatusBanner.tsx', import.meta.url), 'utf8');
@@ -156,7 +222,13 @@ describe('MultisigContext and login page session guards', () => {
     expect(header).toContain("setWalletSource('ledger'); setWalletPopoverOpen(false);");
     expect(header).toMatch(/walletSource !== 'ledger' && <button[\s\S]{0,220}disabled=\{accountOperationBusy\}[\s\S]{0,220}Use Ledger/);
     expect(taskbar).toMatch(/if \(ledger\.signer && walletSource !== 'ledger'\) setWalletSource\('ledger'\);\s*else ledger\.show\(\);/);
-    expect(startupNotice).toMatch(/<button[^>]*disabled=\{accountOperationBusy\}[^>]*onClick=\{\(\) => void retryClientStartup\(\)\}/);
+    expect(hasDisabledJsxProp(findJsxOpeningTag(header, "setLocalKeyScheme('falcon')"))).toBe(true);
+    expect(findJsxOpeningTag(header, "setLocalKeyScheme('falcon')")).toContain('accountOperationBusy');
+    expect(hasDisabledJsxProp(findJsxOpeningTag(header, "setLocalKeyScheme('ecdsa')"))).toBe(true);
+    expect(findJsxOpeningTag(header, "setLocalKeyScheme('ecdsa')")).toContain('accountOperationBusy');
+    const retryTag = findJsxOpeningTag(startupNotice, 'retryClientStartup()');
+    expect(hasDisabledJsxProp(retryTag)).toBe(true);
+    expect(retryTag).toContain('accountOperationBusy');
 
     // LedgerPanel must disable switching controls on busy (keeping cancel enabled), and Ledger auto-switch must be edge-triggered.
     const providers = readFileSync(new URL('../../src/components/Providers.tsx', import.meta.url), 'utf8');
@@ -164,9 +236,19 @@ describe('MultisigContext and login page session guards', () => {
     expect(providers).toContain('<LedgerPanel ledger={ledger} busy={accountOperationBusy} />');
     expect(ledgerPanel).toContain('disabled={!ledger.ready || ledger.busy || busy}');
     expect(ledgerPanel.match(/disabled=\{ledger\.busy \|\| busy\}/g)?.length).toBe(3);
-    expect(ledgerPanel).toMatch(/onClick=\{ledger\.cancel\}/);
-    expect(ledgerPanel).not.toMatch(/disabled=[^>]*onClick=\{ledger\.cancel\}/);
+    expect(hasDisabledJsxProp('<button type="button" onClick={ledger.cancel} disabled={busy}>')).toBe(true);
+    expect(hasDisabledJsxProp('<button type="button" onClick={() => ledger.cancel()} className="disabled:opacity-50">')).toBe(false);
+    expect(hasDisabledJsxProp(findJsxOpeningTag(ledgerPanel, 'onClick={ledger.cancel}'))).toBe(false);
     expect(ctx).toMatch(/const previousLedgerSigner = useRef\(ledger\.signer\);\s*useEffect\(\(\) => \{\s*const previous = previousLedgerSigner\.current;\s*previousLedgerSigner\.current = ledger\.signer;\s*if \(ledger\.signer && ledger\.signer !== previous\) setWalletSource\("ledger"\);\s*\}, \[ledger\.signer, setWalletSource\]\);/);
+
+    // ApproveModal must derive active selection from signable proposals and drop signed IDs if closed mid-batch.
+    const approveModal = readFileSync(new URL('../../src/app/dashboard/home/components/ApproveModal.tsx', import.meta.url), 'utf8');
+    expect(approveModal).toContain('selectSignableIds(selectedIds, signableIds)');
+    expect(approveModal).toContain('const current = selectSignableIds(prev, signableIds);');
+    expect(approveModal).toMatch(/await signEach\(\s*effectiveSelectedIds,/);
+    expect(approveModal).toMatch(/effectiveSelectedIds\.length === signableProposals\.length\s*\? \[\]\s*: signableIds/);
+    expect(approveModal).not.toMatch(/selectedIds\.(includes|length)\b/);
+    expect(approveModal).toMatch(/if \(!shouldContinue\(\)\) \{[\s\S]{0,200}const signedIds = new Set\(signed\);[\s\S]{0,160}setSelectedIds\(\(prev\) => prev\.filter\(\(id\) => !signedIds\.has\(id\)\)\);/);
 
     // AccountStatusBanner Check again and Retry delivery buttons must disable on busy.
     expect(banner.match(/disabled=\{busy\}[\s\S]{0,120}onClick=\{\(\) => void retryPrivateDeliveries\(\)\}/g)?.length).toBe(2);
@@ -183,6 +265,14 @@ describe('batchSignDisabled', () => {
   });
 });
 
+describe('selectSignableIds', () => {
+  it('drops proposals that are no longer signable (e.g. signed before closing ApproveModal mid-batch)', () => {
+    expect(selectSignableIds(['a', 'b'], ['b', 'c'])).toEqual(['b']);
+    expect(selectSignableIds(['a', 'b'], [])).toEqual([]);
+    expect(selectSignableIds(['b', 'a'], ['a', 'b'])).toEqual(['b', 'a']);
+  });
+});
+
 describe('ApproveModal close effect', () => {
   it('resets batchSigning to false when open becomes false so reopening never wedges the modal', () => {
     const source = readFileSync(
@@ -192,6 +282,6 @@ describe('ApproveModal close effect', () => {
     const closeEffect = source.match(/useEffect\(\(\)\s*=>\s*\{\s*if\s*\(!open\)[\s\S]*?\},\s*\[open\]\);/);
     expect(closeEffect?.[0]).toMatch(/batchRunRef\.current\s*\+=\s*1;/);
     expect(closeEffect?.[0]).toMatch(/setBatchSigning\(false\);/);
-    expect(source).toMatch(/if\s*\(!shouldContinue\(\)\)\s*\{\s*if\s*\(mountedRef\.current\s*&&\s*batchRunRef\.current\s*===\s*run\)\s*setBatchSigning\(false\);\s*return;/);
+    expect(source).toMatch(/if\s*\(!shouldContinue\(\)\)\s*\{\s*if\s*\(mountedRef\.current\s*&&\s*accountIdRef\.current\s*===\s*startAccountId\s*&&\s*signed\.length\s*>\s*0\)\s*\{\s*const signedIds = new Set\(signed\);\s*setSelectedIds\(\(prev\) => prev\.filter\(\(id\) => !signedIds\.has\(id\)\)\);\s*\}\s*if\s*\(mountedRef\.current\s*&&\s*batchRunRef\.current\s*===\s*run\)\s*setBatchSigning\(false\);\s*return;/);
   });
 });
