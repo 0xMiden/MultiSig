@@ -1,9 +1,12 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { encodeRecipeLabel, type AdminRecipe } from '@/lib/admin/recipe';
 import {
   bindingsToKeepAfterSync,
   labelBindingDue,
   labelCheckScope,
+  lookupLabelBinding,
+  normalizeProposalId,
   resolveBackgroundLabelResult,
   shownDescription,
   verifyAdminLabel,
@@ -155,9 +158,30 @@ describe('bindingsToKeepAfterSync', () => {
       mOld: { status: 'mismatch' as const, message: 'forged-old' },
     };
     const kept = bindingsToKeepAfterSync(bindings);
-    expect(Object.keys(kept).sort()).toEqual(['mDue', 'mOld', 'u', 'v']);
-    expect(kept.mDue).toEqual(bindings.mDue);
-    expect(kept.mOld).toEqual(bindings.mOld);
+    expect(Object.keys(kept).sort()).toEqual(['mdue', 'mold', 'u', 'v']);
+    expect(kept.mdue).toEqual(bindings.mDue);
+    expect(kept.mold).toEqual(bindings.mOld);
+  });
+
+  it('lookupLabelBinding matches trimmed case/0x variants and prefers mismatch over duplicate conflicting keys', () => {
+    expect(normalizeProposalId(' 0XAbC ')).toBe('abc');
+    const mixed = {
+      '0xabc': { status: 'verified' as const },
+      ' ABC ': { status: 'mismatch' as const, message: 'forged' },
+    };
+    expect(lookupLabelBinding(mixed, '0xabc')).toEqual({ status: 'mismatch', message: 'forged' });
+    expect(lookupLabelBinding({ ' 0xAbC ': { status: 'unreadable' as const, message: 'bad' } }, 'abc'))
+      .toEqual({ status: 'unreadable', message: 'bad' });
+    expect(bindingsToKeepAfterSync(mixed)).toEqual({
+      abc: { status: 'mismatch', message: 'forged' },
+    });
+  });
+
+  it('ProposalDetails and useActivity normalize labelBindings and verified-set keys', () => {
+    const details = readFileSync(new URL('../../src/components/ProposalDetails.tsx', import.meta.url), 'utf8');
+    const activity = readFileSync(new URL('../../src/hooks/useActivity.ts', import.meta.url), 'utf8');
+    expect(details).toContain('lookupLabelBinding(labelBindings, proposal.id)');
+    expect(activity).toContain('normalizeProposalId(id)');
   });
 });
 

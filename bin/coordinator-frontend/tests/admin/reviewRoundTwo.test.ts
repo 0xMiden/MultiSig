@@ -22,7 +22,7 @@ describe('a custom proposal\'s title outside the checked lists', () => {
   });
 
   it('is generic in the activity lists unless the label was verified', () => {
-    const activity = buildActivity({ txs: [], proposals: [custom('0xa'), custom('0xb')], dismissed: new Set(), entries: [], verified: new Set(['0xb']) });
+    const activity = buildActivity({ txs: [], proposals: [custom('0xa'), custom('0xb')], dismissed: new Set(), entries: [], verified: new Set([' 0XB ']) });
     expect(activity.proposals.map((p) => p.title)).toEqual(['Admin proposal (not checked)', 'Pause USDCx']);
   });
 });

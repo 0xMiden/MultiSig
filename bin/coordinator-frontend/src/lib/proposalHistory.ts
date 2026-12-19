@@ -1,5 +1,6 @@
 import type { Proposal, ProposalType } from '@openzeppelin/miden-multisig-client';
 import { decodeRecipeLabel } from '@/lib/admin/recipe';
+import { normalizeProposalId } from '@/lib/admin/labelBinding';
 import { describeAdminRecipe } from '@/lib/admin/describe';
 
 /**
@@ -156,9 +157,10 @@ export function recordObserved(
 ): HistoryMap {
   if (!accountId) return {};
   const map: HistoryMap = { ...loadHistory(accountId) };
+  const verifiedNorm = new Set([...verified].map(normalizeProposalId));
   for (const p of proposals) {
     const existing = map[p.id];
-    const labelVerified = verified.has(p.id);
+    const labelVerified = verifiedNorm.has(normalizeProposalId(p.id));
     const description = describeProposal(p, { labelVerified });
     const signatureCount = p.signatures?.length ?? 0;
     const requiredSignatures = p.metadata.requiredSignatures ?? existing?.requiredSignatures ?? 0;

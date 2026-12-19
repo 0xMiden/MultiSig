@@ -33,6 +33,7 @@ import {
   bindingsToKeepAfterSync,
   labelBindingDue,
   labelCheckScope,
+  normalizeProposalId,
   resolveBackgroundLabelResult,
   verifyAdminLabel,
   type LabelBindingState,
@@ -525,7 +526,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
   // Ids of custom proposals whose label was rebuilt into their transaction: only these get a title
   // from their label outside the checked lists.
   const verifiedLabels = useMemo(
-    () => new Set(Object.entries(labelBindings).filter(([, b]) => b.status === "verified").map(([id]) => id)),
+    () => new Set(Object.entries(labelBindings).filter(([, b]) => b.status === "verified").map(([id]) => normalizeProposalId(id))),
     [labelBindings],
   );
   // The chain's fee faucet, for classifying fee notes in the history (wallet mode has no configured one).
@@ -2031,7 +2032,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       const startScope = labelCheckScope(ms.accountId);
       const binding = await verifyAdminLabel(proposal, ms.accountId, (recipe) => deriveAdminCommitment(midenClient, ms.accountId, recipe));
       if (labelCheckScope(multisigRef.current?.accountId) === startScope) {
-        updateLabelBindings({ ...labelBindingsRef.current, [proposal.id]: binding });
+        updateLabelBindings({ ...labelBindingsRef.current, [normalizeProposalId(proposal.id)]: binding });
       }
       if (binding.status !== "verified") throw new UserFacingError(binding.message);
     },
@@ -2064,13 +2065,14 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       return;
     }
     const next = openProposals(proposals, dismissedProposalIds)
-      .find((p) => labelBindingDue(p, accountNonce) && !Object.hasOwn(labelBindingsRef.current, p.id));
+      .find((p) => labelBindingDue(p, accountNonce) && !Object.hasOwn(labelBindingsRef.current, normalizeProposalId(p.id)));
     if (!next) return;
+    const nextKey = normalizeProposalId(next.id);
     const startGen = labelCheckGen.current;
     const startNonce = accountNonceRef.current;
     const startScope = labelCheckScope(multisig.accountId);
     labelCheckRunningGen.current = startGen;
-    updateLabelBindings({ ...labelBindingsRef.current, [next.id]: { status: "checking" } });
+    updateLabelBindings({ ...labelBindingsRef.current, [nextKey]: { status: "checking" } });
     void verifyAdminLabel(next, multisig.accountId, (recipe) => deriveAdminCommitment(midenClient, multisig.accountId, recipe))
       .then((binding) => {
         const action = resolveBackgroundLabelResult({
@@ -2085,11 +2087,11 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         if (action === "drop") return;
         if (action === "retry") {
           const rest = { ...labelBindingsRef.current };
-          delete rest[next.id];
+          delete rest[nextKey];
           updateLabelBindings(rest);
           return;
         }
-        updateLabelBindings({ ...labelBindingsRef.current, [next.id]: binding });
+        updateLabelBindings({ ...labelBindingsRef.current, [nextKey]: binding });
       })
       .finally(() => {
         if (labelCheckRunningGen.current === startGen) labelCheckRunningGen.current = null;

@@ -124,24 +124,38 @@ export function labelCheckScope(accountId: string | null | undefined): string | 
   return accountId.replace(/^0x/i, '').toLowerCase();
 }
 
-/** Looks up a label binding by normalized hex proposal id (handles case and optional `0x` prefix). */
-export function lookupLabelBinding<T>(
+/** Normalizes a proposal id for label-binding and verified-set keys (trim, strip `0x`, lowercase). */
+export const normalizeProposalId = (id: string): string => hex(id);
+
+const BINDING_PRECEDENCE: Readonly<Record<string, number>> = {
+  mismatch: 4,
+  unreadable: 3,
+  unverifiable: 2,
+  checking: 1,
+  verified: 0,
+};
+
+/** Looks up a label binding by normalized hex proposal id, preferring stricter statuses if duplicate keys exist. */
+export function lookupLabelBinding<T extends { status: string }>(
   bindings: Readonly<Record<string, T>> | undefined,
   proposalId: string,
 ): T | undefined {
   if (!bindings) return undefined;
-  if (Object.hasOwn(bindings, proposalId)) return bindings[proposalId];
-  const target = hex(proposalId);
+  const target = normalizeProposalId(proposalId);
+  let best: T | undefined;
   for (const [key, value] of Object.entries(bindings)) {
-    if (hex(key) === target) return value;
+    if (normalizeProposalId(key) !== target) continue;
+    if (!best || (BINDING_PRECEDENCE[value.status] ?? -1) > (BINDING_PRECEDENCE[best.status] ?? -1)) {
+      best = value;
+    }
   }
-  return undefined;
+  return best;
 }
 
 /**
- * Keeps verified, unreadable, and proven mismatch label checks across a sync, dropping only
- * transient unverifiable/checking entries so neither a sync error nor a nonce shift interrupting
- * a re-check can hide a proven forged description as muted history.
+ * Keeps verified, unreadable, and proven mismatch label checks across a sync under normalized keys,
+ * dropping only transient unverifiable/checking entries so neither a sync error nor a nonce shift
+ * interrupting a re-check can hide a proven forged description as muted history.
  */
 export function bindingsToKeepAfterSync(
   bindings: Readonly<Record<string, LabelBindingState>>,
@@ -149,7 +163,11 @@ export function bindingsToKeepAfterSync(
   const kept: Record<string, LabelBindingState> = {};
   for (const [id, binding] of Object.entries(bindings)) {
     if (binding.status === 'verified' || binding.status === 'unreadable' || binding.status === 'mismatch') {
-      kept[id] = binding;
+      const key = normalizeProposalId(id);
+      const prev = kept[key];
+      if (!prev || (BINDING_PRECEDENCE[binding.status] ?? -1) > (BINDING_PRECEDENCE[prev.status] ?? -1)) {
+        kept[key] = binding;
+      }
     }
   }
   return kept;
