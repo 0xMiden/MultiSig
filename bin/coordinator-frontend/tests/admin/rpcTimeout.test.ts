@@ -81,4 +81,134 @@ describe('direct RpcClient timeouts', () => {
     await new Promise((r) => setTimeout(r, 10));
     expect(free).toHaveBeenCalledTimes(1);
   });
+
+  it('frees each entry and proof exactly once when checks.free() runs before a pre-timeout resolution', async () => {
+    const notesDef = deferred<Array<{ inclusionProof: NoteInclusionProof | undefined; free: () => void }>>();
+    const free = vi.fn();
+    const entryFree = vi.fn();
+    const proofFree = vi.fn();
+    const extraEntryFree = vi.fn();
+    const extraProofFree = vi.fn();
+    const createClient = vi.fn(() => ({
+      getNotesById: () => notesDef.promise,
+      getNullifierCommitHeight: () => Promise.resolve(undefined),
+      free,
+    }));
+
+    const checks = noteChainChecks('https://rpc.example', { timeoutMs: 500, createClient: createClient as never });
+    const pending = checks.fetchProofById({} as NoteId);
+    checks.free();
+    expect(free).not.toHaveBeenCalled();
+
+    notesDef.resolve([
+      { inclusionProof: { free: proofFree } as unknown as NoteInclusionProof, free: entryFree },
+      { inclusionProof: { free: extraProofFree } as unknown as NoteInclusionProof, free: extraEntryFree },
+    ]);
+    await expect(pending).resolves.toBeUndefined();
+    expect(entryFree).toHaveBeenCalledTimes(1);
+    expect(proofFree).toHaveBeenCalledTimes(1);
+    expect(extraEntryFree).toHaveBeenCalledTimes(1);
+    expect(extraProofFree).toHaveBeenCalledTimes(1);
+    expect(free).toHaveBeenCalledTimes(1);
+  });
+
+  it('frees late-resolved entries after timeout even while checks is still open, and releases client even if free throws', async () => {
+    const notesDef = deferred<Array<{ inclusionProof: NoteInclusionProof | undefined; free: () => void }>>();
+    const free = vi.fn();
+    const proofFree = vi.fn(() => { throw new Error('proof free boom'); });
+    const entryFree = vi.fn();
+    const entry2ProofFree = vi.fn();
+    const entry2Free = vi.fn();
+    const createClient = vi.fn(() => ({
+      getNotesById: () => notesDef.promise,
+      getNullifierCommitHeight: () => Promise.resolve(undefined),
+      free,
+    }));
+
+    const checks = noteChainChecks('https://rpc.example', { timeoutMs: 20, createClient: createClient as never });
+    await expect(checks.fetchProofById({} as NoteId)).rejects.toThrow(/timed out/i);
+
+    // Still open (free() has NOT been called yet).
+    notesDef.resolve([
+      { inclusionProof: { free: proofFree } as unknown as NoteInclusionProof, free: entryFree },
+      { inclusionProof: { free: entry2ProofFree } as unknown as NoteInclusionProof, free: entry2Free },
+    ]);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(proofFree).toHaveBeenCalledTimes(1);
+    expect(entryFree).toHaveBeenCalledTimes(1);
+    expect(entry2ProofFree).toHaveBeenCalledTimes(1);
+    expect(entry2Free).toHaveBeenCalledTimes(1);
+
+    checks.free();
+    expect(free).toHaveBeenCalledTimes(1);
+  });
+
+  it('frees extra entries and proofs on normal noteChainChecks resolution while returning only the first proof', async () => {
+    const proof0 = { free: vi.fn() } as unknown as NoteInclusionProof;
+    const entry0Free = vi.fn();
+    const proof1Free = vi.fn();
+    const entry1Free = vi.fn();
+    const free = vi.fn();
+    const createClient = vi.fn(() => ({
+      getNotesById: () => Promise.resolve([
+        { inclusionProof: proof0, free: entry0Free },
+        { inclusionProof: { free: proof1Free }, free: entry1Free },
+      ]),
+      getNullifierCommitHeight: () => Promise.resolve(undefined),
+      free,
+    }));
+    const checks = noteChainChecks('https://rpc.example', { timeoutMs: 500, createClient: createClient as never });
+    await expect(checks.fetchProofById({} as NoteId)).resolves.toBe(proof0);
+    expect((proof0 as unknown as { free: ReturnType<typeof vi.fn> }).free).not.toHaveBeenCalled();
+    expect(entry0Free).toHaveBeenCalledTimes(1);
+    expect(proof1Free).toHaveBeenCalledTimes(1);
+    expect(entry1Free).toHaveBeenCalledTimes(1);
+    checks.free();
+    expect(free).toHaveBeenCalledTimes(1);
+  });
+
+  it('frees FetchedNote entries in fetchNoteKind on normal return, error, and late timeout resolution', async () => {
+    const f1 = vi.fn();
+    const f2 = vi.fn();
+    const kinds = new Map([['0xabc', 'mint']]);
+    const okClient = {
+      getNotesById: () => Promise.resolve([
+        { asInputNote: () => ({ note: () => ({ script: () => ({ root: () => ({ toHex: () => '0xabc' }) }) }) }), free: f1 },
+        { asInputNote: () => undefined, free: f2 },
+      ]),
+    };
+    await expect(fetchNoteKind(okClient as never, {} as NoteId, kinds, 500)).resolves.toBe('mint');
+    expect(f1).toHaveBeenCalledTimes(1);
+    expect(f2).toHaveBeenCalledTimes(1);
+
+    const fErr = vi.fn();
+    const errClient = {
+      getNotesById: () => Promise.resolve([
+        { asInputNote: () => { throw new Error('bad note'); }, free: fErr },
+      ]),
+    };
+    await expect(fetchNoteKind(errClient as never, {} as NoteId, kinds, 500)).rejects.toThrow('bad note');
+    expect(fErr).toHaveBeenCalledTimes(1);
+
+    const lateDef = deferred<Array<{ asInputNote: () => undefined; free: () => void }>>();
+    const fLate = vi.fn();
+    await expect(fetchNoteKind({ getNotesById: () => lateDef.promise } as never, {} as NoteId, kinds, 20)).rejects.toThrow(/timed out/i);
+    lateDef.resolve([{ asInputNote: () => undefined, free: fLate }]);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(fLate).toHaveBeenCalledTimes(1);
+  });
+
+  it('frees BlockHeader in fetchBlockTimestamp on normal return and late timeout resolution', async () => {
+    const hFree = vi.fn();
+    const okClient = { getBlockHeaderByNumber: () => Promise.resolve({ timestamp: () => 123, free: hFree }) };
+    await expect(fetchBlockTimestamp(okClient as never, 10, 500)).resolves.toBe(123);
+    expect(hFree).toHaveBeenCalledTimes(1);
+
+    const lateDef = deferred<{ timestamp: () => number; free: () => void }>();
+    const lateFree = vi.fn();
+    await expect(fetchBlockTimestamp({ getBlockHeaderByNumber: () => lateDef.promise } as never, 10, 20)).rejects.toThrow(/timed out/i);
+    lateDef.resolve({ timestamp: () => 456, free: lateFree });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(lateFree).toHaveBeenCalledTimes(1);
+  });
 });

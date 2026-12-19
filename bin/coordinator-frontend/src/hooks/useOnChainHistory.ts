@@ -39,8 +39,15 @@ export async function fetchBlockTimestamp(
     client.getBlockHeaderByNumber(blockNum, false),
     timeoutMs,
     `getBlockHeaderByNumber timed out after ${timeoutMs}ms`,
+    (late) => {
+      late?.free();
+    },
   );
-  return header.timestamp();
+  try {
+    return header.timestamp();
+  } finally {
+    header.free();
+  }
 }
 
 export async function fetchNoteKind(
@@ -49,13 +56,27 @@ export async function fetchNoteKind(
   kinds: ReadonlyMap<string, string>,
   timeoutMs: number = DEFAULT_RPC_TIMEOUT_MS,
 ): Promise<string | undefined> {
-  const [fetched] = await withTimeout(
+  const freeAll = (entries: ReadonlyArray<{ free(): void }>) => {
+    for (const entry of entries) {
+      try {
+        entry.free();
+      } catch {
+        // Continue freeing remaining handles even if one WASM free throws.
+      }
+    }
+  };
+  const fetched = await withTimeout(
     client.getNotesById([noteId]),
     timeoutMs,
     `getNotesById timed out after ${timeoutMs}ms`,
+    freeAll,
   );
-  const full = fetched?.asInputNote()?.note();
-  return full ? kinds.get(full.script().root().toHex().toLowerCase()) : undefined;
+  try {
+    const full = fetched[0]?.asInputNote()?.note();
+    return full ? kinds.get(full.script().root().toHex().toLowerCase()) : undefined;
+  } finally {
+    freeAll(fetched);
+  }
 }
 
 export interface HistoryNote extends OnChainNote {
@@ -388,10 +409,13 @@ export function useOnChainHistory(
             if (role !== 'admin' && role !== 'other') continue;
             let kind: string | undefined;
             if (note.committed && note.isPublic) {
+              const noteId = NoteId.fromHex(note.noteIdHex);
               try {
-                kind = await fetchNoteKind(client, NoteId.fromHex(note.noteIdHex), kinds);
+                kind = await fetchNoteKind(client, noteId, kinds);
               } catch {
                 // The node no longer serves the note; the role label still applies.
+              } finally {
+                noteId.free();
               }
             }
             let consumption: NetworkNoteConsumption | undefined;

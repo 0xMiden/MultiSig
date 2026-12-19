@@ -31,7 +31,7 @@ import type { SignerInfo } from '@/types/psm';
 import type { WalletSource } from '@/wallets/types';
 import { normalizeCommitment } from '@/lib/helpers';
 import { LOCAL_KEYS_ENABLED, PARA_ENABLED, MIDEN_NETWORK, MIDEN_REGISTRATION_CODE, MIDEN_RPC_URL } from '@/config/psm';
-import { DEFAULT_RPC_TIMEOUT_MS, withTimeout } from '@/lib/withTimeout';
+import { DEFAULT_RPC_TIMEOUT_MS } from '@/lib/withTimeout';
 import { base64ToBytes } from './base64';
 import { diagnosticError, diagnosticLog, instrumentMultisig } from './midenDiagnostics';
 import { registerNodeAccount } from './nodeRegistration';
@@ -297,42 +297,84 @@ export function noteChainChecks(
     if (freed) throw new Error('NoteChainChecks is already closed');
     return (client ??= createClient(rpcUrl));
   };
-  const track = <T,>(raw: Promise<T>, label: string, onLateResolve?: (value: T) => void): Promise<T> => {
+  const freeEntries = (
+    entries: ReadonlyArray<{ inclusionProof?: { free(): void }; free(): void }>,
+    keepFirstProof: boolean,
+  ) => {
+    entries.forEach((entry, index) => {
+      try {
+        if (!keepFirstProof || index > 0) entry.inclusionProof?.free();
+      } catch {
+        // Continue freeing remaining handles even if one WASM free throws.
+      } finally {
+        try {
+          entry.free();
+        } catch {
+          // Continue freeing remaining handles even if one WASM free throws.
+        }
+      }
+    });
+  };
+  const runTracked = <T, R>(
+    raw: Promise<T>,
+    label: string,
+    use: (value: T) => R,
+    onLateResolve?: (value: T) => void,
+  ): Promise<R> => {
     inFlight += 1;
     const onDone = () => {
       inFlight -= 1;
       maybeFreeClient();
     };
-    // Attach to the underlying promise (not the timeout race) so a late rejection
-    // after timeout neither causes an unhandled rejection nor frees WASM early.
-    raw.then(
-      (value) => {
-        if (freed && onLateResolve) onLateResolve(value);
-        onDone();
-      },
-      onDone,
-    );
-    return withTimeout(raw, timeoutMs, `${label} timed out after ${timeoutMs}ms`);
+    return new Promise<R>((resolve, reject) => {
+      let timedOut = false;
+      const timer = setTimeout(() => {
+        timedOut = true;
+        reject(new Error(`${label} timed out after ${timeoutMs}ms`));
+      }, timeoutMs);
+      // Gate cleanup on timeout (never on `freed`) so a pre-timeout free() leaves
+      // `use` to release handles once, a post-timeout resolve frees immediately even
+      // while `checks` stays open, and `client.free()` waits until `use` finishes.
+      raw.then(
+        (value) => {
+          clearTimeout(timer);
+          if (timedOut) {
+            try {
+              onLateResolve?.(value);
+            } finally {
+              onDone();
+            }
+            return;
+          }
+          try {
+            resolve(use(value));
+          } catch (err) {
+            reject(err);
+          } finally {
+            onDone();
+          }
+        },
+        (err: unknown) => {
+          clearTimeout(timer);
+          onDone();
+          if (!timedOut) reject(err);
+        },
+      );
+    });
   };
   const fetchProofById = async (noteId: NoteId): Promise<NoteInclusionProof | undefined> => {
     const activeClient = rpc();
-    const raw = activeClient.getNotesById([noteId]);
-    const fetched = await track(raw, 'getNotesById', (entries) => {
-      for (const entry of entries) {
-        entry.inclusionProof?.free();
-        entry.free();
-      }
-    });
-    try {
-      const proof = fetched[0]?.inclusionProof;
-      if (freed) {
-        proof?.free();
-        return undefined;
-      }
-      return proof;
-    } finally {
-      for (const entry of fetched) entry.free();
-    }
+    return runTracked(
+      activeClient.getNotesById([noteId]),
+      'getNotesById',
+      (fetched) => {
+        const keepProof = !freed;
+        const proof = fetched[0]?.inclusionProof;
+        freeEntries(fetched, keepProof);
+        return keepProof ? proof : undefined;
+      },
+      (entries) => freeEntries(entries, false),
+    );
   };
   // The proof committedAt read, kept for the delivery that follows it. Handed
   // out once: sending a note consumes its proof.
@@ -362,7 +404,7 @@ export function noteChainChecks(
     },
     async isConsumed(note: Note, fromBlock: number): Promise<boolean> {
       const activeClient = rpc();
-      return (await track(activeClient.getNullifierCommitHeight(note.nullifier(), fromBlock), 'getNullifierCommitHeight')) !== undefined;
+      return (await runTracked(activeClient.getNullifierCommitHeight(note.nullifier(), fromBlock), 'getNullifierCommitHeight', (h) => h)) !== undefined;
     },
     free: () => {
       freed = true;
