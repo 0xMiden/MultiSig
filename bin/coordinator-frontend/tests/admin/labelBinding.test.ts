@@ -151,16 +151,26 @@ describe('labelCheckScope (when label results are dropped)', () => {
 });
 
 describe('bindingsToKeepAfterSync', () => {
-  it('keeps verified, unreadable, and mismatch while dropping unverifiable and checking', () => {
+  it('keeps verified, unreadable, and mismatch while dropping unverifiable/checking and any mutated rawProposalType', () => {
     const bindings = {
       v: { status: 'verified' as const },
+      vMut: { status: 'verified' as const },
       u: { status: 'unreadable' as const, message: 'bad' },
       e: { status: 'unverifiable' as const, message: 'rpc down' },
       c: { status: 'checking' as const },
       mDue: { status: 'mismatch' as const, message: 'forged' },
       mOld: { status: 'mismatch' as const, message: 'forged-old' },
+      mUndef: { status: 'mismatch' as const, message: 'was-undef' },
     };
-    const kept = bindingsToKeepAfterSync(bindings);
+    const checkedLabels = new Map<string, string | undefined>([
+      ['vmut', 'lbl-old'],
+      ['mundef', undefined],
+    ]);
+    const nextProposals = [
+      { id: 'vMut', metadata: { proposalType: 'custom', rawProposalType: 'lbl-new' } },
+      { id: 'mUndef', metadata: { proposalType: 'custom', rawProposalType: 'lbl-now-set' } },
+    ];
+    const kept = bindingsToKeepAfterSync(bindings, { checkedLabels, nextProposals });
     expect(Object.keys(kept).sort()).toEqual(['mdue', 'mold', 'u', 'v']);
     expect(kept.mdue).toEqual(bindings.mDue);
     expect(kept.mold).toEqual(bindings.mOld);
@@ -220,7 +230,8 @@ describe('bindingsToKeepAfterSync', () => {
     expect(details).toContain('lookupLabelBinding(labelBindings, proposal.id)');
     expect(activity).toContain('verifiedProposalIds(labelBindings)');
     expect(ctx).toContain('() => verifiedProposalIds(labelBindings)');
-    expect(ctx).toMatch(/labelCheckGen\.current \+= 1;\s*updateLabelBindings\(bindingsToKeepAfterSync\(labelBindingsRef\.current\)\);/);
+    expect(ctx).toContain('const checkedLabelsRef = useRef<Map<string, string | undefined>>(new Map());');
+    expect(ctx).toMatch(/labelCheckGen\.current \+= 1;\s*const kept = bindingsToKeepAfterSync\(labelBindingsRef\.current, \{ nextProposals, checkedLabels: checkedLabelsRef\.current \}\);/);
     const assertFn = ctx.match(/const assertLabelVerified = useCallback\([\s\S]*?\[midenClient, updateLabelBindings\],\s*\);/)?.[0] ?? '';
     expect(assertFn).toMatch(/const startGen = labelCheckGen\.current;/);
     expect(assertFn).toMatch(/if \(startGen === labelCheckGen\.current && labelCheckScope\(multisigRef\.current\?\.accountId\) === startScope\)/);
@@ -230,24 +241,28 @@ describe('bindingsToKeepAfterSync', () => {
     expect(bgEffect).toMatch(/if \(action === "retry"\) \{\s*if \(labelBindingsRef\.current\[nextKey\]\?\.status !== "checking"\) return;/);
     expect(bgEffect).toContain('mergeLabelBinding(prev, binding, "background")');
     // Guardian switches clear label bindings immediately; sync/cancel/execute sync nonce and prune transient entries.
-    expect(ctx).toMatch(/const pruneLabelBindings = useCallback\(\(\) => \{\s*labelCheckGen\.current \+= 1;\s*updateLabelBindings\(bindingsToKeepAfterSync\(labelBindingsRef\.current\)\);\s*\}, \[updateLabelBindings\]\);/);
-    expect(ctx).toMatch(/const syncNonceAndLabelChecks = useCallback\(\(ms: Multisig, alwaysPrune = false\) => \{\s*if \(multisigRef\.current !== ms\) return;\s*const nextNonce = ms\.account\.nonce\(\)\.asInt\(\);\s*const changed = accountNonceRef\.current === null \|\| nextNonce !== accountNonceRef\.current;\s*if \(changed\) commitAccountNonce\(nextNonce\);\s*if \(changed \|\| alwaysPrune\) pruneLabelBindings\(\);\s*\}, \[commitAccountNonce, pruneLabelBindings\]\);/);
-    expect(ctx).toMatch(/commitMultisig\(reloadedMs\);\s*labelCheckGen\.current \+= 1;\s*updateLabelBindings\(\s*bindingsToKeepOnGuardianSwitch\(/);
-    expect(ctx).toMatch(/activeMs\.setGuardianClient\(msClient\.guardianClient\);\s*labelCheckGen\.current \+= 1;\s*updateLabelBindings\(\s*bindingsToKeepOnGuardianSwitch\([\s\S]{0,360}await activeMs\.registerOnGuardian\(\);/);
+    expect(ctx).toMatch(/const pruneLabelBindings = useCallback\(\(nextProposals\?: ReadonlyArray<\{ id: string; metadata: \{ proposalType: string; rawProposalType\?: string \} \}>\) => \{\s*labelCheckGen\.current \+= 1;\s*const kept = bindingsToKeepAfterSync\(labelBindingsRef\.current, \{ nextProposals, checkedLabels: checkedLabelsRef\.current \}\);/);
+    expect(ctx).toMatch(/const syncNonceAndLabelChecks = useCallback\(\(ms: Multisig, alwaysPrune = false\) => \{\s*if \(multisigRef\.current !== ms\) return;\s*const nextNonce = ms\.account\.nonce\(\)\.asInt\(\);\s*const changed = accountNonceRef\.current === null \|\| nextNonce !== accountNonceRef\.current;\s*if \(changed\) commitAccountNonce\(nextNonce\);\s*if \(changed \|\| alwaysPrune\) pruneLabelBindings\(ms\.listProposals\(\)\);\s*\}, \[commitAccountNonce, pruneLabelBindings\]\);/);
+    expect(ctx).toMatch(/commitMultisig\(reloadedMs\);\s*labelCheckGen\.current \+= 1;\s*const kept = bindingsToKeepOnGuardianSwitch\(/);
+    expect(ctx).toMatch(/activeMs\.setGuardianClient\(msClient\.guardianClient\);\s*labelCheckGen\.current \+= 1;\s*const kept = bindingsToKeepOnGuardianSwitch\([\s\S]{0,700}await activeMs\.registerOnGuardian\(\);/);
     expect(ctx).not.toContain('commitAccountNonce(ms.account.nonce().asInt());');
     expect(ctx).toMatch(/if \(multisigRef\.current !== ms\) throw new UserFacingError\("Account changed while creating proposal\."\);\s*syncNonceAndLabelChecks\(ms\);/);
     expect(ctx).toMatch(/if \(multisigRef\.current !== ms\) return;\s*syncNonceAndLabelChecks\(ms\);\s*setGuardianRegistrationRequired\(false\);/);
-    expect(ctx).toMatch(/if \(refreshed && multisigRef\.current === ms\) \{\s*pruneLabelBindings\(\);/);
-    expect(ctx).toMatch(/if \(decision\.kind === "executed"\) \{\s*pruneLabelBindings\(\);/);
-    expect(ctx).toMatch(/await refreshAccount\(ms\);\s*if \(stillCurrent\(\)\) pruneLabelBindings\(\);/);
+    expect(ctx).toMatch(/if \(refreshed && multisigRef\.current === ms\) \{\s*pruneLabelBindings\(refreshed\.proposals\);/);
+    expect(ctx).toMatch(/if \(decision\.kind === "executed"\) \{\s*pruneLabelBindings\(ms\.listProposals\(\)\);/);
+    expect(ctx).toMatch(/const refreshed = await refreshAccount\(ms\);\s*if \(stillCurrent\(\)\) pruneLabelBindings\(refreshed\?\.proposals \?\? synced\);/);
     expect(ctx).toMatch(/await retryIfSessionDied\(\(\) => ms\.syncState\(\)\);\s*if \(multisigRef\.current !== ms\) return;\s*syncNonceAndLabelChecks\(ms\);/);
     expect(ctx).toMatch(/executingSends\.current\.delete\(proposalId\);\s*syncNonceAndLabelChecks\(ms, true\);/);
-    expect(ctx).toMatch(/await refreshAccount\(ms\);\s*if \(multisigRef\.current === ms\) \{\s*pruneLabelBindings\(\);\s*refreshOnChainHistoryRef\.current\(\);\s*\}/);
+    expect(ctx).toMatch(/const refreshed = await refreshAccount\(ms\);\s*if \(multisigRef\.current === ms\) \{\s*pruneLabelBindings\(refreshed\?\.proposals \?\? synced\);\s*refreshOnChainHistoryRef\.current\(\);\s*\}/);
+    expect(ctx).toMatch(/setProposals\(\{ accountId: ms\.accountId, list: synced \}\);\s*pruneLabelBindings\(synced\);/);
+    expect(ctx).toMatch(/if \(merged !== prev && \(merged\.status === "verified" \|\| merged\.status === "mismatch" \|\| merged\.status === "unreadable"\)\) \{\s*checkedLabelsRef\.current\.set\(key, proposal\.metadata\.rawProposalType\);/);
+    expect(ctx).toMatch(/if \(merged !== prev && \(merged\.status === "verified" \|\| merged\.status === "mismatch" \|\| merged\.status === "unreadable"\)\) \{\s*checkedLabelsRef\.current\.set\(nextKey, next\.metadata\.proposalType === "custom" \? next\.metadata\.rawProposalType : undefined\);/);
   });
 
-  it('bindingsToKeepOnGuardianSwitch keeps strict verdicts on reconnect/switch unless rawProposalType changed or appeared unseen', () => {
+  it('bindingsToKeepOnGuardianSwitch invalidates mutated labels on sameGuardian and keeps pruned-on-A strict verdicts matching checkedLabels', () => {
     const bindings = {
       v: { status: 'verified' as const },
+      vSameMut: { status: 'verified' as const },
       c: { status: 'checking' as const },
       u: { status: 'unverifiable' as const, message: 'down' },
       '0xAA': { status: 'mismatch' as const, message: 'forged' },
@@ -255,25 +270,34 @@ describe('bindingsToKeepAfterSync', () => {
       '0xCC': { status: 'mismatch' as const, message: 'old-forged' },
       '0xDD': { status: 'mismatch' as const, message: 'unlisted' },
       '0xEE': { status: 'unreadable' as const, message: 'newly-seen' },
+      '0xFF': { status: 'mismatch' as const, message: 'pruned-on-A-same-on-B' },
     };
+    const checkedLabels = new Map<string, string | undefined>([
+      ['vsamemut', 'lbl-v-old'],
+      ['ff', 'lbl-ff'],
+    ]);
     const prev = [
       { id: '0xaa', metadata: { proposalType: 'custom', rawProposalType: 'lbl1' } },
       { id: '0xbb', metadata: { proposalType: 'custom', rawProposalType: 'lbl2' } },
       { id: '0xcc', metadata: { proposalType: 'custom', rawProposalType: 'lbl3' } },
+      { id: 'vSameMut', metadata: { proposalType: 'custom', rawProposalType: 'lbl-v-old' } },
     ];
     const next = [
       { id: '0xAA', metadata: { proposalType: 'custom', rawProposalType: 'lbl1' } },
       { id: '0xBB', metadata: { proposalType: 'custom', rawProposalType: 'lbl2' } },
       { id: '0xCC', metadata: { proposalType: 'custom', rawProposalType: 'lbl-changed' } },
       { id: '0xEE', metadata: { proposalType: 'custom', rawProposalType: 'lbl-new' } },
+      { id: '0xFF', metadata: { proposalType: 'custom', rawProposalType: 'lbl-ff' } },
+      { id: 'vSameMut', metadata: { proposalType: 'custom', rawProposalType: 'lbl-v-mutated' } },
     ];
-    expect(Object.keys(bindingsToKeepOnGuardianSwitch(bindings, prev, next, true)).sort())
-      .toEqual(['aa', 'bb', 'cc', 'dd', 'ee', 'v']);
-    const switched = bindingsToKeepOnGuardianSwitch(bindings, prev, next, false);
-    expect(Object.keys(switched).sort()).toEqual(['aa', 'bb', 'dd']);
+    expect(Object.keys(bindingsToKeepOnGuardianSwitch(bindings, prev, next, true, checkedLabels)).sort())
+      .toEqual(['aa', 'bb', 'dd', 'ee', 'ff', 'v']);
+    const switched = bindingsToKeepOnGuardianSwitch(bindings, prev, next, false, checkedLabels);
+    expect(Object.keys(switched).sort()).toEqual(['aa', 'bb', 'dd', 'ff']);
     expect(switched.aa).toEqual({ status: 'mismatch', message: 'forged' });
     expect(switched.bb).toEqual({ status: 'unreadable', message: 'bad' });
     expect(switched.dd).toEqual({ status: 'mismatch', message: 'unlisted' });
+    expect(switched.ff).toEqual({ status: 'mismatch', message: 'pruned-on-A-same-on-B' });
   });
 });
 

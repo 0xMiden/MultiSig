@@ -527,6 +527,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
   const [dismissedProposalIds, setDismissedProposalIds] = useState<ReadonlySet<string>>(new Set());
   const [labelBindings, setLabelBindings] = useState<Readonly<Record<string, LabelBindingState>>>({});
   const labelBindingsRef = useRef<Readonly<Record<string, LabelBindingState>>>({});
+  const checkedLabelsRef = useRef<Map<string, string | undefined>>(new Map());
   const labelCheckGen = useRef(0);
   // Ids of custom proposals whose label was rebuilt into their transaction: only these get a title
   // from their label outside the checked lists.
@@ -601,16 +602,20 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
     labelBindingsRef.current = next;
     setLabelBindings(next);
   }, []);
-  const pruneLabelBindings = useCallback(() => {
+  const pruneLabelBindings = useCallback((nextProposals?: ReadonlyArray<{ id: string; metadata: { proposalType: string; rawProposalType?: string } }>) => {
     labelCheckGen.current += 1;
-    updateLabelBindings(bindingsToKeepAfterSync(labelBindingsRef.current));
+    const kept = bindingsToKeepAfterSync(labelBindingsRef.current, { nextProposals, checkedLabels: checkedLabelsRef.current });
+    for (const key of [...checkedLabelsRef.current.keys()]) {
+      if (!Object.hasOwn(kept, key)) checkedLabelsRef.current.delete(key);
+    }
+    updateLabelBindings(kept);
   }, [updateLabelBindings]);
   const syncNonceAndLabelChecks = useCallback((ms: Multisig, alwaysPrune = false) => {
     if (multisigRef.current !== ms) return;
     const nextNonce = ms.account.nonce().asInt();
     const changed = accountNonceRef.current === null || nextNonce !== accountNonceRef.current;
     if (changed) commitAccountNonce(nextNonce);
-    if (changed || alwaysPrune) pruneLabelBindings();
+    if (changed || alwaysPrune) pruneLabelBindings(ms.listProposals());
   }, [commitAccountNonce, pruneLabelBindings]);
   const waitForClient = useCallback(
     () => waitForClientParts(
@@ -684,6 +689,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
     setDismissedProposalIds(new Set());
     setConsumableNotes([]);
     setAccountFunding({ phase: "idle" });
+    checkedLabelsRef.current.clear();
     updateLabelBindings({});
     automaticVerificationRetries.current.clear();
     setLockedCandidate(null);
@@ -1065,14 +1071,17 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
             if (!refreshed || staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
             commitMultisig(reloadedMs);
             labelCheckGen.current += 1;
-            updateLabelBindings(
-              bindingsToKeepOnGuardianSwitch(
-                labelBindingsRef.current,
-                activeMs.listProposals(),
-                reloadedMs.listProposals(),
-                url === guardianUrl,
-              ),
+            const kept = bindingsToKeepOnGuardianSwitch(
+              labelBindingsRef.current,
+              activeMs.listProposals(),
+              reloadedMs.listProposals(),
+              url === guardianUrl,
+              checkedLabelsRef.current,
             );
+            for (const key of [...checkedLabelsRef.current.keys()]) {
+              if (!Object.hasOwn(kept, key)) checkedLabelsRef.current.delete(key);
+            }
+            updateLabelBindings(kept);
             toast.success("Account loaded from Guardian");
           } catch (loadErr) {
             const isNotFound =
@@ -1092,18 +1101,22 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
                 if (staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
                 activeMs.setGuardianClient(msClient.guardianClient);
                 labelCheckGen.current += 1;
-                updateLabelBindings(
-                  bindingsToKeepOnGuardianSwitch(
-                    labelBindingsRef.current,
-                    activeMs.listProposals(),
-                    activeMs.listProposals(),
-                    url === guardianUrl,
-                  ),
+                const kept = bindingsToKeepOnGuardianSwitch(
+                  labelBindingsRef.current,
+                  activeMs.listProposals(),
+                  activeMs.listProposals(),
+                  url === guardianUrl,
+                  checkedLabelsRef.current,
                 );
+                for (const key of [...checkedLabelsRef.current.keys()]) {
+                  if (!Object.hasOwn(kept, key)) checkedLabelsRef.current.delete(key);
+                }
+                updateLabelBindings(kept);
                 await activeMs.registerOnGuardian();
                 if (staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
-                await refreshAccount(activeMs);
+                const refreshedAfterReg = await refreshAccount(activeMs);
                 if (staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
+                if (refreshedAfterReg) pruneLabelBindings(refreshedAfterReg.proposals);
                 toast.success("Account registered on new Guardian");
               } catch (registerErr) {
                 if (staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
@@ -1138,7 +1151,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         setConnectingGuardian(false);
       }
     },
-    [midenClient, multisig, multisigClient, guardianUrl, signer, guardianState, buildExternalParams, walletSource, activeScheme, refreshAccount, openGuardianSession, updateLabelBindings],
+    [midenClient, multisig, multisigClient, guardianUrl, signer, guardianState, buildExternalParams, walletSource, activeScheme, refreshAccount, openGuardianSession, updateLabelBindings, pruneLabelBindings],
   );
 
   // Initialization. Starting the in-browser Miden client downloads and compiles
@@ -1744,7 +1757,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       setGuardianRegistrationRequired(false);
       const refreshed = await refreshAccount(ms, state);
       if (refreshed && multisigRef.current === ms) {
-        pruneLabelBindings();
+        pruneLabelBindings(refreshed.proposals);
         refreshOnChainHistoryRef.current();
       }
       if (chainError) throw chainError;
@@ -2106,7 +2119,11 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       const binding = await verifyAdminLabel(proposal, ms.accountId, (recipe) => deriveAdminCommitment(midenClient, ms.accountId, recipe));
       if (startGen === labelCheckGen.current && labelCheckScope(multisigRef.current?.accountId) === startScope) {
         const prev = lookupLabelBinding(labelBindingsRef.current, key);
-        updateLabelBindings({ ...labelBindingsRef.current, [key]: mergeLabelBinding(prev, binding, "foreground") });
+        const merged = mergeLabelBinding(prev, binding, "foreground");
+        if (merged !== prev && (merged.status === "verified" || merged.status === "mismatch" || merged.status === "unreadable")) {
+          checkedLabelsRef.current.set(key, proposal.metadata.rawProposalType);
+        }
+        updateLabelBindings({ ...labelBindingsRef.current, [key]: merged });
       }
       if (binding.status !== "verified") throw new UserFacingError(binding.message);
     },
@@ -2124,6 +2141,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
   const labelScope = labelCheckScope(multisig?.accountId);
   useEffect(() => {
     labelCheckGen.current += 1;
+    checkedLabelsRef.current.clear();
     updateLabelBindings({});
   }, [labelScope, updateLabelBindings]);
   useEffect(() => {
@@ -2164,11 +2182,16 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
           if (labelBindingsRef.current[nextKey]?.status !== "checking") return;
           const rest = { ...labelBindingsRef.current };
           delete rest[nextKey];
+          checkedLabelsRef.current.delete(nextKey);
           updateLabelBindings(rest);
           return;
         }
         const prev = lookupLabelBinding(labelBindingsRef.current, nextKey);
-        updateLabelBindings({ ...labelBindingsRef.current, [nextKey]: mergeLabelBinding(prev, binding, "background") });
+        const merged = mergeLabelBinding(prev, binding, "background");
+        if (merged !== prev && (merged.status === "verified" || merged.status === "mismatch" || merged.status === "unreadable")) {
+          checkedLabelsRef.current.set(nextKey, next.metadata.proposalType === "custom" ? next.metadata.rawProposalType : undefined);
+        }
+        updateLabelBindings({ ...labelBindingsRef.current, [nextKey]: merged });
       })
       .finally(() => {
         if (labelCheckRunningGen.current === startGen) labelCheckRunningGen.current = null;
@@ -2205,7 +2228,10 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
             await ensurePrivateNotesClearRef.current(ms);
             if (multisigRef.current !== ms) throw new UserFacingError("Account changed while signing; proposal was not signed.");
             const synced = await ms.syncProposals();
-            if (current()) setProposals({ accountId: ms.accountId, list: synced });
+            if (current()) {
+              setProposals({ accountId: ms.accountId, list: synced });
+              pruneLabelBindings(synced);
+            }
             else throw new UserFacingError("Account changed while signing; proposal was not signed.");
             const fresh = synced.find((proposal) => proposal.id === proposalId);
             if (!fresh) throw new Error("Proposal no longer exists on Guardian.");
@@ -2233,7 +2259,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         },
       );
     },
-    [activeCommitment, detectedConfig, walletSource, assertLabelVerified],
+    [activeCommitment, detectedConfig, walletSource, assertLabelVerified, pruneLabelBindings],
   );
 
   const loadedAccountId = multisig?.accountId ?? null;
@@ -2345,7 +2371,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         // The user moved to another account meanwhile: record nothing on this one's screen.
         if (!stillCurrent()) return;
         if (decision.kind === "executed") {
-          pruneLabelBindings();
+          pruneLabelBindings(ms.listProposals());
           setProposalHistory(historyEntries(recordExecuted(ms.accountId, proposalId)));
           toast.info(decision.message);
         } else if (decision.kind === "unresolved") {
@@ -2360,8 +2386,8 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
           const synced = await ms.syncProposals();
           if (!stillCurrent()) return;
           setProposals({ accountId: ms.accountId, list: synced });
-          await refreshAccount(ms);
-          if (stillCurrent()) pruneLabelBindings();
+          const refreshed = await refreshAccount(ms);
+          if (stillCurrent()) pruneLabelBindings(refreshed?.proposals ?? synced);
           if (decision.kind === "executed" && stillCurrent()) refreshOnChainHistoryRef.current();
         } catch {
           /* keep the current view if the refresh fails */
@@ -2642,6 +2668,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
               const synced = await ms.syncProposals();
               if (!stillCurrent()) return;
               setProposals({ accountId: ms.accountId, list: synced });
+              pruneLabelBindings(synced);
               proposalSurvived = synced.some((p) => p.id === candidate.proposalId && canExecute(p));
             } catch {
               if (!stillCurrent()) return;
@@ -2695,7 +2722,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         if (stillCurrent()) setReleasingCandidate(false);
       }
     },
-    [syncAccount, checkPrivateNotes],
+    [syncAccount, checkPrivateNotes, pruneLabelBindings],
   );
 
   const handleExecuteProposal = useCallback(
@@ -2725,6 +2752,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         const synced = await ms.syncProposals();
         if (multisigRef.current !== ms) return;
         setProposals({ accountId: ms.accountId, list: synced });
+        pruneLabelBindings(synced);
         const fresh = synced.find((p) => p.id === proposalId);
         if (!fresh) {
           throw new Error(
@@ -2821,9 +2849,9 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
             }
             if (multisigRef.current !== ms) return;
             setChainSyncs((n) => n + 1);
-            await refreshAccount(ms);
+            const refreshed = await refreshAccount(ms);
             if (multisigRef.current === ms) {
-              pruneLabelBindings();
+              pruneLabelBindings(refreshed?.proposals ?? synced);
               refreshOnChainHistoryRef.current();
             }
           } catch (syncErr) {
@@ -2834,6 +2862,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
             setSyncingState(false);
           }
         } else if (multisigRef.current === ms) {
+          pruneLabelBindings(ms.listProposals());
           refreshOnChainHistoryRef.current();
         }
         // Deliver the new private note (if any) and re-check the account,
@@ -2967,6 +2996,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         const proposal = await ms.importProposal(json.trim());
         if (multisigRef.current !== ms) return;
         setProposals({ accountId: ms.accountId, list: ms.listProposals() });
+        pruneLabelBindings(ms.listProposals());
         toast.success(`Proposal imported: ${proposal.id.slice(0, 12)}...`);
       } catch (err) {
         if (multisigRef.current === ms) {
@@ -2977,7 +3007,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         setImportingProposal(false);
       }
     },
-    [],
+    [pruneLabelBindings],
   );
 
   const handleDisconnect = useCallback(() => {
