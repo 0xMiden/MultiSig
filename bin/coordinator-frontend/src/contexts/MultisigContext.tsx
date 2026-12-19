@@ -520,6 +520,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
   const [connectingGuardian, setConnectingGuardian] = useState(false);
   const [walletActionBusy, setWalletActionBusy] = useState(false);
   const [startupGuardianConnecting, setStartupGuardianConnecting] = useState(false);
+  const manualGuardianConnectRef = useRef<Promise<GuardianConnectResult> | null>(null);
   const startingClientRef = useRef(false);
   const startupRunRef = useRef(0);
   const [guardianRegistrationRequired, setGuardianRegistrationRequired] = useState(false);
@@ -1079,8 +1080,9 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       };
       setGuardianStatus("connecting");
       setError(null);
+      const runConnect = async (): Promise<GuardianConnectResult> => {
       try {
-        const mc = clientParam ?? midenClient;
+        const mc = clientParam ?? midenClientRef.current;
         if (!mc) {
           // No MidenClient yet — fetch pubkey directly from Guardian HTTP API
           const { GuardianHttpClient } =
@@ -1111,16 +1113,27 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
           restoreConnecting();
           return { ok: false, error: "Account changed while connecting to Guardian." };
         }
-        setGuardianCommitment(commitment);
-        setGuardianPublicKey(pubkey);
-        setMultisigClient(msClient);
-        setGuardianStatus("connected");
-        // A start-up error from an earlier failed connection no longer applies.
-        setStartupError(null);
-        // The app now talks to this Guardian, whatever happens to the account below.
-        setGuardianUrl(url);
+        const commitGuardianClient = () => {
+          setGuardianCommitment(commitment);
+          setGuardianPublicKey(pubkey);
+          setMultisigClient(msClient);
+          setGuardianStatus("connected");
+          // A start-up error from an earlier failed connection no longer applies.
+          setStartupError(null);
+          setGuardianUrl(url);
+        };
 
         if (activeMs && guardianStateRef.current?.stateDataBase64) {
+          const previousGuardianClient = multisigGuardian(activeMs);
+          let committed = false;
+          let repointedActiveMs = false;
+          let registeredOnNewGuardian = false;
+          const rollbackActiveMs = () => {
+            if (repointedActiveMs && previousGuardianClient && !registeredOnNewGuardian) {
+              activeMs.setGuardianClient(previousGuardianClient);
+              repointedActiveMs = false;
+            }
+          };
           setRegisteringOnGuardian(true);
           try {
             const clientSigner = createSigner(
@@ -1141,6 +1154,8 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
             // Refresh before committing so a 404/nonce-too-low fallback still sees multisigRef.current === activeMs.
             const refreshed = await refreshAccount(reloadedMs, undefined, { isCurrent: () => multisigRef.current === activeMs });
             if (!refreshed || staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
+            commitGuardianClient();
+            committed = true;
             commitMultisig(reloadedMs);
             labelCheckGen.current += 1;
             const kept = bindingsToKeepOnGuardianSwitch(
@@ -1172,6 +1187,14 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
                 await activeMs.preservePreSwitchProposalNotes();
                 if (staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
                 activeMs.setGuardianClient(msClient.guardianClient);
+                repointedActiveMs = true;
+                await activeMs.registerOnGuardian();
+                registeredOnNewGuardian = true;
+                if (staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
+                const refreshedAfterReg = await refreshAccount(activeMs);
+                if (!refreshedAfterReg || staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
+                commitGuardianClient();
+                committed = true;
                 labelCheckGen.current += 1;
                 const kept = bindingsToKeepOnGuardianSwitch(
                   labelBindingsRef.current,
@@ -1184,13 +1207,10 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
                   if (!Object.hasOwn(kept, key)) checkedLabelsRef.current.delete(key);
                 }
                 updateLabelBindings(kept);
-                await activeMs.registerOnGuardian();
-                if (staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
-                const refreshedAfterReg = await refreshAccount(activeMs);
-                if (staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
-                if (refreshedAfterReg) pruneLabelBindings(refreshedAfterReg.proposals);
+                pruneLabelBindings(refreshedAfterReg.proposals);
                 toast.success("Account registered on new Guardian");
               } catch (registerErr) {
+                rollbackActiveMs();
                 if (staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
                 return fail(`Failed to register account on new Guardian: ${formatError(registerErr)}`);
               }
@@ -1199,8 +1219,14 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
               return fail(`Failed to load account from Guardian: ${formatError(loadErr)}`);
             }
           } finally {
+            if (!committed) {
+              rollbackActiveMs();
+              restoreConnecting();
+            }
             if (guardianConnectRun.current === connectRun) setRegisteringOnGuardian(false);
           }
+        } else {
+          commitGuardianClient();
         }
         return { ok: true };
       } catch (err) {
@@ -1223,6 +1249,15 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         setConnectingGuardian(false);
         setStartupGuardianConnecting(false);
       }
+      };
+      const connectPromise = runConnect();
+      if (!isStartupConnect) {
+        manualGuardianConnectRef.current = connectPromise;
+        void connectPromise.finally(() => {
+          if (manualGuardianConnectRef.current === connectPromise) manualGuardianConnectRef.current = null;
+        });
+      }
+      return connectPromise;
     },
     [midenClient, multisig, multisigClient, guardianUrl, signer, guardianState, buildExternalParams, walletSource, activeScheme, refreshAccount, openGuardianSession, updateLabelBindings, pruneLabelBindings],
   );
@@ -1264,6 +1299,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
           },
         });
         setMidenClient(client);
+        midenClientRef.current = client;
       }
 
       // Local keys need no Guardian: set them up first, so a Guardian failure
@@ -1294,6 +1330,10 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         }
       }
 
+      while (opLock.current.holder === "connect-guardian" && manualGuardianConnectRef.current) {
+        await manualGuardianConnectRef.current.catch(() => {});
+        if (startupRunRef.current !== run) return;
+      }
       const connected = await connectToGuardianRef.current(guardianUrlRef.current, client);
       if (startupRunRef.current === run) {
         if (!connected.ok) setStartupError(connected.error);

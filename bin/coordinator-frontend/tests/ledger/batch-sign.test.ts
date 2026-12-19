@@ -305,7 +305,7 @@ describe('MultisigContext and login page session guards', () => {
     expect(schemeFn).toMatch(/if \(multisig \|\| multisigRef\.current\)/);
     expect(schemeFn).toMatch(/if \(accountOperationBusy \|\| creatingRef\.current \|\| loadingAccountRef\.current \|\| opLock\.current\.holder !== null\)/);
     expect(schemeFn).toMatch(/\},\s*\[multisig,\s*accountOperationBusy\]\);/);
-    expect(ctx).toMatch(/refreshAccount\(reloadedMs, undefined, \{ isCurrent: \(\) => multisigRef\.current === activeMs \}\);\s*if \(!refreshed \|\| staleConnect\(\)\) return[^;]*;\s*commitMultisig\(reloadedMs\);/);
+    expect(ctx).toMatch(/refreshAccount\(reloadedMs, undefined, \{ isCurrent: \(\) => multisigRef\.current === activeMs \}\);\s*if \(!refreshed \|\| staleConnect\(\)\) return[^;]*;\s*commitGuardianClient\(\);\s*committed = true;\s*commitMultisig\(reloadedMs\);/);
     expect(ctx).toContain('withProposalSignLock(');
     // Both handleCreate and handleLoad check accountStartRun inside try/finally so creating/loading never leak true.
     expect(ctx).toMatch(/const myCreateRun = \+\+createRun\.current;\s*let lockAcquired = false;\s*commitCreating\(true\);\s*try \{[\s\S]{0,400}if \(accountStartRun\.current !== myStartRun\) return false;/);
