@@ -6,6 +6,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useMultisig } from '@/contexts/MultisigContext';
 import { copyToClipboard, truncateHex, toBech32Address } from '@/lib/helpers';
 import { toast } from 'sonner';
+import { applyGuardianConnectResult } from '@/lib/guardianUrl';
 import { SignerChip } from '@/components/SignerChip';
 
 export function AppHeader() {
@@ -58,12 +59,12 @@ export function AppHeader() {
     setGuardianError(null);
     // The URL is committed by connectToGuardian only once it is actually in use.
     const result = await connectToGuardian(urlInput.trim());
-    if (!result.ok) {
-      setGuardianError(result.error);
-      return;
-    }
-    toast.success('Connected to Guardian');
-    setGuardianPopoverOpen(false);
+    applyGuardianConnectResult(result, {
+      onSuccess: () => toast.success('Connected to Guardian'),
+      onWarning: (warning) => toast.warning(warning),
+      onError: (error) => setGuardianError(error),
+      onClose: () => setGuardianPopoverOpen(false),
+    });
   };
 
   const handleCopy = (text: string, label: string) => {

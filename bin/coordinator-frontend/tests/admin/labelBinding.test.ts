@@ -245,7 +245,7 @@ describe('bindingsToKeepAfterSync', () => {
     expect(ctx).toMatch(/const pruneLabelBindings = useCallback\(\(nextProposals\?: ReadonlyArray<\{ id: string; metadata: \{ proposalType: string; rawProposalType\?: string \} \}>\) => \{\s*labelCheckGen\.current \+= 1;\s*const kept = bindingsToKeepAfterSync\(labelBindingsRef\.current, \{ nextProposals, checkedLabels: checkedLabelsRef\.current \}\);/);
     expect(ctx).toMatch(/const syncNonceAndLabelChecks = useCallback\(\(ms: Multisig, alwaysPrune = false\) => \{\s*if \(multisigRef\.current !== ms\) return;\s*const nextNonce = ms\.account\.nonce\(\)\.asInt\(\);\s*const changed = accountNonceRef\.current === null \|\| nextNonce !== accountNonceRef\.current;\s*if \(changed\) commitAccountNonce\(nextNonce\);\s*if \(changed \|\| alwaysPrune\) pruneLabelBindings\(ms\.listProposals\(\)\);\s*\}, \[commitAccountNonce, pruneLabelBindings\]\);/);
     expect(ctx).toMatch(/commitMultisig\(reloadedMs\);\s*labelCheckGen\.current \+= 1;\s*const kept = bindingsToKeepOnGuardianSwitch\(/);
-    expect(ctx).toMatch(/activeMs\.setGuardianClient\(msClient\.guardianClient\);[\s\S]{0,400}await activeMs\.registerOnGuardian\(\);[\s\S]{0,400}const refreshedAfterReg = await refreshAccount\(activeMs\);[\s\S]{0,300}commitGuardianClient\(\);[\s\S]{0,120}labelCheckGen\.current \+= 1;\s*const kept = bindingsToKeepOnGuardianSwitch\(/);
+    expect(ctx).toMatch(/activeMs\.setGuardianClient\(msClient\.guardianClient\);[\s\S]{0,400}await activeMs\.registerOnGuardian\(\);[\s\S]{0,800}commitGuardianClient\(\);[\s\S]{0,120}labelCheckGen\.current \+= 1;[\s\S]{0,400}const refreshedAfterReg = await refreshAccount\(activeMs\);[\s\S]{0,1200}bindingsToKeepOnGuardianSwitch\(/);
     expect(ctx).not.toContain('commitAccountNonce(ms.account.nonce().asInt());');
     expect(ctx).toMatch(/if \(multisigRef\.current !== ms\) throw new UserFacingError\("Account changed while creating proposal\."\);\s*syncNonceAndLabelChecks\(ms\);/);
     expect(ctx).toMatch(/if \(multisigRef\.current !== ms\) return;\s*syncNonceAndLabelChecks\(ms\);\s*setGuardianRegistrationRequired\(false\);/);
@@ -316,6 +316,19 @@ describe('bindingsToKeepAfterSync', () => {
     expect(switched.bb).toEqual({ status: 'unreadable', message: 'bad' });
     expect(switched.dd).toEqual({ status: 'mismatch', message: 'unlisted' });
     expect(switched.ff).toEqual({ status: 'mismatch', message: 'pruned-on-A-same-on-B' });
+
+    // Empty post-refresh fallback pruning drops non-strict bindings while preserving all strict verdicts.
+    const emptyAfterSwitch = bindingsToKeepOnGuardianSwitch(bindings, prev, [], false, checkedLabels);
+    expect(Object.keys(emptyAfterSwitch).sort()).toEqual(['aa', 'bb', 'cc', 'dd', 'ee', 'ff']);
+    // Distinct preSwitch vs postRefresh lists invalidate mutated labels instead of masking them.
+    const mutatedAfterSwitch = bindingsToKeepOnGuardianSwitch(
+      { vSameMut: { status: 'verified' } },
+      [{ id: 'vSameMut', metadata: { proposalType: 'custom', rawProposalType: 'lbl-old' } }],
+      [{ id: 'vSameMut', metadata: { proposalType: 'custom', rawProposalType: 'lbl-new' } }],
+      true,
+      new Map([['vsamemut', 'lbl-old']]),
+    );
+    expect(mutatedAfterSwitch).toEqual({});
   });
 });
 

@@ -6,6 +6,7 @@ import { useMultisig } from "@/contexts/MultisigContext";
 import { truncateHex, copyToClipboard, toBech32Address } from "@/lib/helpers";
 import { SignerChip } from "@/components/SignerChip";
 import { toast } from "sonner";
+import { applyGuardianConnectResult } from "@/lib/guardianUrl";
 import { TaskBarProps } from "@/types";
 
 const TaskBar: React.FC<TaskBarProps> = () => {
@@ -86,13 +87,15 @@ const TaskBar: React.FC<TaskBarProps> = () => {
     // The URL is committed by connectToGuardian only once it is actually in use.
     const result = await connectToGuardian(guardianUrlDraft.trim());
     setGuardianConnecting(false);
-    if (!result.ok) {
-      setGuardianEditorError(result.error);
-      toast.error("Guardian not changed");
-      return;
-    }
-    setShowGuardianEditor(false);
-    toast.success("Reconnected to Guardian");
+    applyGuardianConnectResult(result, {
+      onSuccess: () => toast.success("Reconnected to Guardian"),
+      onWarning: (warning) => toast.warning(warning),
+      onError: (error) => {
+        setGuardianEditorError(error);
+        toast.error("Guardian not changed");
+      },
+      onClose: () => setShowGuardianEditor(false),
+    });
   };
 
   return (

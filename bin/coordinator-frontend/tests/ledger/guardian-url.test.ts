@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { guardianUrlProblem, normalizeGuardianUrl } from '../../src/lib/guardianUrl';
+import { applyGuardianConnectResult, guardianUrlProblem, normalizeGuardianUrl } from '../../src/lib/guardianUrl';
 
 const policy = {
   guardians: ['https://guardian.example.org/api', 'https://guardian-devnet.example.org'],
@@ -57,5 +57,30 @@ describe('switchGuardianProblem', () => {
     expect(switchGuardianProblem(proposal())).toMatch(/does not name the new Guardian/);
     expect(switchGuardianProblem({ metadata: { proposalType: 'p2id' } })).toBeNull();
     vi.unstubAllEnvs();
+  });
+});
+
+describe('applyGuardianConnectResult', () => {
+  it('routes warning, success, and error results without reporting committed warnings as unchanged', () => {
+    const warn = { onSuccess: vi.fn(), onWarning: vi.fn(), onError: vi.fn(), onClose: vi.fn() };
+    applyGuardianConnectResult({ ok: true, warning: 'Account registered on new Guardian, but failed to refresh: boom' }, warn);
+    expect(warn.onWarning).toHaveBeenCalledWith('Account registered on new Guardian, but failed to refresh: boom');
+    expect(warn.onClose).toHaveBeenCalledTimes(1);
+    expect(warn.onSuccess).not.toHaveBeenCalled();
+    expect(warn.onError).not.toHaveBeenCalled();
+
+    const ok = { onSuccess: vi.fn(), onWarning: vi.fn(), onError: vi.fn(), onClose: vi.fn() };
+    applyGuardianConnectResult({ ok: true }, ok);
+    expect(ok.onSuccess).toHaveBeenCalledTimes(1);
+    expect(ok.onClose).toHaveBeenCalledTimes(1);
+    expect(ok.onWarning).not.toHaveBeenCalled();
+    expect(ok.onError).not.toHaveBeenCalled();
+
+    const err = { onSuccess: vi.fn(), onWarning: vi.fn(), onError: vi.fn(), onClose: vi.fn() };
+    applyGuardianConnectResult({ ok: false, error: 'refused' }, err);
+    expect(err.onError).toHaveBeenCalledWith('refused');
+    expect(err.onClose).not.toHaveBeenCalled();
+    expect(err.onSuccess).not.toHaveBeenCalled();
+    expect(err.onWarning).not.toHaveBeenCalled();
   });
 });

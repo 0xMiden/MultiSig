@@ -225,7 +225,7 @@ const NOT_REGISTERED = "This account is not registered on the network yet, so it
 const CODE_NEEDED = "This account is not registered on the network yet. Enter its invitation code to register it.";
 const IDLE_PRIVATE_SEND: PrivateSendProgress = { step: "idle", totalNotes: 0, relayedNotes: 0 };
 
-export type GuardianConnectResult = { ok: true } | { ok: false; error: string };
+export type GuardianConnectResult = { ok: true; warning?: string } | { ok: false; error: string };
 
 export interface MultisigContextValue {
   // Core state
@@ -1179,6 +1179,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
               loadErr.message.includes("too low");
 
             if (isNotFound || isNonceTooLow) {
+              const preSwitchProposals = activeMs.listProposals();
               try {
                 // The account is not (or not currently) on the new Guardian:
                 // keep the old Guardian's pending note data, repoint, and
@@ -1190,16 +1191,39 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
                 repointedActiveMs = true;
                 await activeMs.registerOnGuardian();
                 registeredOnNewGuardian = true;
+              } catch (registerErr) {
+                rollbackActiveMs();
                 if (staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
+                return fail(`Failed to register account on new Guardian: ${formatError(registerErr)}`);
+              }
+              if (staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
+              // Registration succeeded: rollback is no longer valid, so commit the new Guardian now.
+              commitGuardianClient();
+              committed = true;
+              labelCheckGen.current += 1;
+              try {
                 const refreshedAfterReg = await refreshAccount(activeMs);
-                if (!refreshedAfterReg || staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
-                commitGuardianClient();
-                committed = true;
-                labelCheckGen.current += 1;
+                if (staleConnect()) return { ok: true };
+                if (!refreshedAfterReg) {
+                  const kept = bindingsToKeepOnGuardianSwitch(
+                    labelBindingsRef.current,
+                    preSwitchProposals,
+                    [],
+                    false,
+                    checkedLabelsRef.current,
+                  );
+                  for (const key of [...checkedLabelsRef.current.keys()]) {
+                    if (!Object.hasOwn(kept, key)) checkedLabelsRef.current.delete(key);
+                  }
+                  updateLabelBindings(kept);
+                  const warning = "Account registered on new Guardian, but failed to refresh account state.";
+                  setError(warning);
+                  return { ok: true, warning };
+                }
                 const kept = bindingsToKeepOnGuardianSwitch(
                   labelBindingsRef.current,
-                  activeMs.listProposals(),
-                  activeMs.listProposals(),
+                  preSwitchProposals,
+                  refreshedAfterReg.proposals,
                   url === previousGuardianUrl,
                   checkedLabelsRef.current,
                 );
@@ -1209,10 +1233,22 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
                 updateLabelBindings(kept);
                 pruneLabelBindings(refreshedAfterReg.proposals);
                 toast.success("Account registered on new Guardian");
-              } catch (registerErr) {
-                rollbackActiveMs();
-                if (staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
-                return fail(`Failed to register account on new Guardian: ${formatError(registerErr)}`);
+              } catch (refreshErr) {
+                if (staleConnect()) return { ok: true };
+                const kept = bindingsToKeepOnGuardianSwitch(
+                  labelBindingsRef.current,
+                  preSwitchProposals,
+                  [],
+                  false,
+                  checkedLabelsRef.current,
+                );
+                for (const key of [...checkedLabelsRef.current.keys()]) {
+                  if (!Object.hasOwn(kept, key)) checkedLabelsRef.current.delete(key);
+                }
+                updateLabelBindings(kept);
+                const warning = `Account registered on new Guardian, but failed to refresh: ${formatError(refreshErr)}`;
+                setError(warning);
+                return { ok: true, warning };
               }
             } else {
               if (staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
