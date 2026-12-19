@@ -109,6 +109,7 @@ describe('MultisigContext and login page session guards', () => {
     // Both handleCreate and handleLoad check accountStartRun inside try/finally so creating/loading never leak true.
     expect(ctx).toMatch(/const myCreateRun = \+\+createRun\.current;\s*commitCreating\(true\);\s*try \{[\s\S]{0,400}if \(accountStartRun\.current !== myStartRun\) return false;/);
     expect(ctx).toMatch(/const myLoadRun = \+\+loadRun\.current;\s*commitLoadingAccount\(true\);\s*try \{[\s\S]{0,400}if \(accountStartRun\.current !== myStartRun\) return false;/);
+    expect(ctx).toMatch(/if \(staleConnect\(\)\) return \{ ok: false, error: "Account changed while connecting to Guardian\." \};\s*await activeMs\.preservePreSwitchProposalNotes\(\);/);
     expect(ctx).toMatch(/if \(staleConnect\(\)\) return \{ ok: false, error: "Account changed while connecting to Guardian\." \};\s*return fail\(`Failed to register account on new Guardian:/);
     expect(ctx).toMatch(/if \(staleConnect\(\)\) return \{ ok: false, error: "Account changed while connecting to Guardian\." \};\s*return fail\(`Failed to load account from Guardian:/);
     expect(ctx).toContain('restoreConnecting();');
@@ -119,6 +120,17 @@ describe('MultisigContext and login page session guards', () => {
     expect(createPage).toContain('if (!created) return;');
     expect(loadPage).toContain('const loaded = await handleLoad(');
     expect(loadPage).toContain('if (!loaded) return;');
+
+    // autoLoad must skip and latch on any loaded account or active operation, return before latching when switching walletSource, re-check in timeout, and clearTimeout on cleanup.
+    const autoLoadEffect = ctx.match(/const autoLoadAttemptedRef = useRef\(false\);\s*useEffect\(\(\) => \{[\s\S]*?\}, \[[\s\S]*?\]\);/)?.[0] ?? '';
+    expect(autoLoadEffect).toMatch(/if \(!savedId\) return;[\s\S]{0,220}if \(\s*multisigRef\.current !== null\s*\|\|\s*creatingRef\.current\s*\|\|\s*loadingAccountRef\.current\s*\|\|\s*opLock\.current\.holder !== null\s*\)\s*\{\s*autoLoadAttemptedRef\.current = true;\s*return;\s*\}\s*const savedSource/);
+    expect(autoLoadEffect).toMatch(/if \(savedSource === "miden-wallet" && !midenWalletSession\.connected\) return;\s*if \(savedSource && savedSource !== walletSource\) \{\s*setWalletSource\(savedSource\);\s*return;\s*\}/);
+    expect(autoLoadEffect).toMatch(/const timer = setTimeout\(\(\) => \{\s*if \([\s\S]*?autoLoadAttemptedRef\.current[\s\S]*?multisigRef\.current !== null[\s\S]*?creatingRef\.current[\s\S]*?loadingAccountRef\.current[\s\S]*?opLock\.current\.holder !== null[\s\S]*?\)\s*\{\s*autoLoadAttemptedRef\.current = true;\s*return;\s*\}\s*autoLoadAttemptedRef\.current = true;\s*handleLoad\(/);
+    expect(autoLoadEffect).toContain('return () => clearTimeout(timer);');
+
+    // AppHeader Ledger Disconnect button must be disabled while accountOperationBusy is true.
+    const header = readFileSync(new URL('../../src/components/AppHeader.tsx', import.meta.url), 'utf8');
+    expect(header).toMatch(/<button[^>]*onClick=\{ledger\.disconnect\}[^>]*disabled=\{accountOperationBusy\}|<button[^>]*disabled=\{accountOperationBusy\}[^>]*onClick=\{ledger\.disconnect\}/);
   });
 });
 

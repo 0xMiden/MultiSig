@@ -1055,6 +1055,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
                 // The account is not (or not currently) on the new Guardian:
                 // keep the old Guardian's pending note data, repoint, and
                 // register the account there, as a switch execute would have.
+                if (staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
                 await activeMs.preservePreSwitchProposalNotes();
                 if (staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
                 activeMs.setGuardianClient(msClient.guardianClient);
@@ -1596,9 +1597,14 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
 
     const savedId = localStorage.getItem("currentWalletId");
     if (!savedId) return;
-    // Just created or loaded in this session: reloading would replace the
-    // account (and cancel work bound to it, such as the funding wait).
-    if (multisigRef.current?.accountId.toLowerCase() === savedId.toLowerCase()) {
+    // Just created or loaded in this session, or an account operation is already running:
+    // reloading would replace the account (and cancel work bound to it, such as the funding wait).
+    if (
+      multisigRef.current !== null
+      || creatingRef.current
+      || loadingAccountRef.current
+      || opLock.current.holder !== null
+    ) {
       autoLoadAttemptedRef.current = true;
       return;
     }
@@ -1614,15 +1620,27 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
     if ((savedSource ?? walletSource) === "local" && (!LOCAL_KEYS_ENABLED || !signer)) return;
     if (savedSource === "para" && !paraSession.connected) return;
     if (savedSource === "miden-wallet" && !midenWalletSession.connected) return;
-    autoLoadAttemptedRef.current = true;
 
     if (savedSource && savedSource !== walletSource) {
       setWalletSource(savedSource);
+      return;
     }
 
-    setTimeout(() => {
+    const timer = setTimeout(() => {
+      if (
+        autoLoadAttemptedRef.current
+        || multisigRef.current !== null
+        || creatingRef.current
+        || loadingAccountRef.current
+        || opLock.current.holder !== null
+      ) {
+        autoLoadAttemptedRef.current = true;
+        return;
+      }
+      autoLoadAttemptedRef.current = true;
       handleLoad(savedId, savedScheme ?? "falcon");
     }, 100);
+    return () => clearTimeout(timer);
   }, [
     setWalletSource,
     multisigClient,
