@@ -226,8 +226,8 @@ const TaskBar: React.FC<TaskBarProps> = () => {
                 Local
               </button>
             )}
-            {/* Opens the Ledger panel to connect a device or change its address; the
-                source switches to Ledger once an address is confirmed there. */}
+            {/* Switches directly to Ledger when a signer is already connected under another
+                source; otherwise opens the Ledger panel to connect or change address. */}
             <button
               onClick={() => {
                 if (ledger.signer && walletSource !== 'ledger') setWalletSource('ledger');

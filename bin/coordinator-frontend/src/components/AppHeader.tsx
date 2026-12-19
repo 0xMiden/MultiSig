@@ -233,7 +233,7 @@ export function AppHeader() {
                       <button
                         type="button"
                         onClick={() => setLocalKeyScheme('falcon')}
-                        disabled={walletSource !== 'local' || activeScheme === 'falcon'}
+                        disabled={walletSource !== 'local' || activeScheme === 'falcon' || accountOperationBusy}
                         title={activeScheme === 'falcon' ? undefined : 'Sign with this key'}
                         className={`px-2 py-0.5 text-[10px] rounded-sm ${
                           activeScheme === 'falcon' && walletSource === 'local' ? 'bg-[#FF5500] text-white' : 'bg-gray-100 text-gray-600 enabled:hover:bg-gray-200'
@@ -258,7 +258,7 @@ export function AppHeader() {
                       <button
                         type="button"
                         onClick={() => setLocalKeyScheme('ecdsa')}
-                        disabled={walletSource !== 'local' || activeScheme === 'ecdsa'}
+                        disabled={walletSource !== 'local' || activeScheme === 'ecdsa' || accountOperationBusy}
                         title={activeScheme === 'ecdsa' ? undefined : 'Sign with this key'}
                         className={`px-2 py-0.5 text-[10px] rounded-sm ${
                           activeScheme === 'ecdsa' && walletSource === 'local' ? 'bg-[#FF5500] text-white' : 'bg-gray-100 text-gray-600 enabled:hover:bg-gray-200'

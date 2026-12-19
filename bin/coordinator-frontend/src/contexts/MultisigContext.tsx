@@ -394,6 +394,8 @@ export interface MultisigContextValue {
   retryClientStartup: () => Promise<void>;
   /** True while any account operation runs; wallet and Guardian changes wait for it. */
   accountOperationBusy: boolean;
+  /** True only while startup's internal Guardian connection holds the startup lock (no account loaded). */
+  startupGuardianConnecting: boolean;
   setGuardianUrl: (url: string) => void;
   /** Resolves (never rejects) with whether the app is now using this Guardian. */
   connectToGuardian: (url: string) => Promise<GuardianConnectResult>;
@@ -502,6 +504,9 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
   }, []);
   const [registeringOnGuardian, setRegisteringOnGuardian] = useState(false);
   const [connectingGuardian, setConnectingGuardian] = useState(false);
+  const [startupGuardianConnecting, setStartupGuardianConnecting] = useState(false);
+  const startingClientRef = useRef(false);
+  const startupRunRef = useRef(0);
   const [guardianRegistrationRequired, setGuardianRegistrationRequired] = useState(false);
   const registrationRetryInProgress = useRef(false);
   const [loadingAccount, setLoadingAccountState] = useState(false);
@@ -796,13 +801,17 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
   // Chooses which local key signs. An account binds its signer when it is
   // created or loaded, so the choice is open only while none is loaded.
   const setLocalKeyScheme = useCallback((scheme: SignatureScheme) => {
-    if (multisig) {
+    if (multisig || multisigRef.current) {
       toast.error("Log out of this account to change the key type.");
+      return;
+    }
+    if (accountOperationBusy || creatingRef.current || loadingAccountRef.current || opLock.current.holder !== null) {
+      toast.error("Finish or cancel the current account operation before changing the key type.");
       return;
     }
     try { localStorage.setItem(LOCAL_KEY_SCHEME_KEY, scheme); } catch { /* the choice then lasts for this visit */ }
     setSigner((current) => (current ? { ...current, activeScheme: scheme } : current));
-  }, [multisig]);
+  }, [multisig, accountOperationBusy]);
 
   const activeCommitment = useMemo(() => {
     if (walletSource === "ledger") return ledger.signer?.commitment ?? null;
@@ -988,20 +997,22 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       if (blocked) return fail(blocked, !multisigClient);
       url = normalizeGuardianUrl(url) ?? url;
       const activeMs = multisigRef.current;
-      const lockId = clientParam === undefined ? "connect-guardian" : "connect-guardian-startup";
+      const isStartupConnect = clientParam !== undefined && activeMs === null;
+      const lockId = isStartupConnect ? "connect-guardian-startup" : "connect-guardian";
       // Always lock even when activeMs === null; exempt only startClient()'s internal call
-      // (the sole caller passing clientParam) from creatingRef/loadingAccountRef while Create/Load await waitForClient().
-      const blockedByStart = clientParam === undefined && (creatingRef.current || loadingAccountRef.current);
+      // with no active account from creatingRef/loadingAccountRef while Create/Load await waitForClient().
+      const blockedByStart = !isStartupConnect && (creatingRef.current || loadingAccountRef.current);
       if (blockedByStart || !opLock.current.tryAcquire(lockId)) {
         return { ok: false, error: "Another account operation is still running; try connecting again once it finishes." };
       }
       setConnectingGuardian(true);
+      setStartupGuardianConnecting(isStartupConnect);
       const connectRun = ++guardianConnectRun.current;
       const prevStatus = guardianStatusRef.current;
       const staleConnect = () =>
         guardianConnectRun.current !== connectRun
         || multisigRef.current !== activeMs
-        || (clientParam === undefined && (creatingRef.current || loadingAccountRef.current));
+        || (!isStartupConnect && (creatingRef.current || loadingAccountRef.current));
       const restoreConnecting = () => {
         if (guardianConnectRun.current === connectRun) setGuardianStatus(prevStatus);
       };
@@ -1161,6 +1172,9 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
   const connectToGuardianRef = useRef(connectToGuardian);
   connectToGuardianRef.current = connectToGuardian;
   const startClient = useCallback(async () => {
+    if (startingClientRef.current) return;
+    startingClientRef.current = true;
+    const run = ++startupRunRef.current;
     setStartupBuilding(true);
     setStartupError(null);
     try {
@@ -1220,16 +1234,23 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       }
 
       const connected = await connectToGuardianRef.current(guardianUrl, client);
-      if (!connected.ok) setStartupError(connected.error);
-      // After connecting, which clears the account error.
-      else if (keyProblem) setError(keyProblem);
+      if (startupRunRef.current === run) {
+        if (!connected.ok) setStartupError(connected.error);
+        // After connecting, which clears the account error.
+        else if (keyProblem) setError(keyProblem);
+      }
     } catch (err) {
-      const message = formatError(err, "Initialization failed");
-      setStartupError(message);
-      setError(message);
+      if (startupRunRef.current === run) {
+        const message = formatError(err, "Initialization failed");
+        setStartupError(message);
+        setError(message);
+      }
     } finally {
-      setGeneratingSigner(false);
-      setStartupBuilding(false);
+      if (startupRunRef.current === run) {
+        startingClientRef.current = false;
+        setGeneratingSigner(false);
+        setStartupBuilding(false);
+      }
     }
   }, [guardianUrl]);
 
@@ -3150,6 +3171,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       retryPrivateDeliveries,
       privateNoteGuard,
       accountOperationBusy,
+      startupGuardianConnecting,
       setGuardianUrl,
       connectToGuardian,
       dismissWarning: () => setPendingCandidateWarning(null),
@@ -3171,6 +3193,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       storeResetNoticeText,
       dismissStoreResetNotice,
       accountOperationBusy,
+      startupGuardianConnecting,
       ledger,
       setWalletSource,
       setLocalKeyScheme,
