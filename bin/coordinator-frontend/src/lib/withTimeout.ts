@@ -21,7 +21,11 @@ export function withTimeout<T>(
       (value) => {
         clearTimeout(timer);
         if (timedOut) {
-          onLateResolve?.(value);
+          try {
+            onLateResolve?.(value);
+          } catch {
+            // Detached post-timeout cleanup must not surface an unhandled rejection.
+          }
           return;
         }
         resolve(value);

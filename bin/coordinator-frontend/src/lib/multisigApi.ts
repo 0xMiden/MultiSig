@@ -289,8 +289,13 @@ export function noteChainChecks(
   let inFlight = 0;
   const maybeFreeClient = () => {
     if (freed && inFlight === 0 && client) {
-      client.free();
+      const toFree = client;
       client = undefined;
+      try {
+        toFree.free();
+      } catch {
+        // Best-effort WASM cleanup.
+      }
     }
   };
   const rpc = () => {
@@ -341,6 +346,8 @@ export function noteChainChecks(
           if (timedOut) {
             try {
               onLateResolve?.(value);
+            } catch {
+              // Detached post-timeout cleanup must not surface an unhandled rejection.
             } finally {
               onDone();
             }

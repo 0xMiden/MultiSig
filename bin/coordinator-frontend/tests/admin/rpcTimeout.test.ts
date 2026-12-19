@@ -211,4 +211,36 @@ describe('direct RpcClient timeouts', () => {
     await new Promise((r) => setTimeout(r, 10));
     expect(lateFree).toHaveBeenCalledTimes(1);
   });
+
+  it('catches errors thrown by late WASM cleanup in withTimeout and maybeFreeClient without unhandled rejections', async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      const lateDef = deferred<{ timestamp: () => number; free: () => void }>();
+      const lateFree = vi.fn(() => { throw new Error('late header free boom'); });
+      await expect(
+        fetchBlockTimestamp({ getBlockHeaderByNumber: () => lateDef.promise } as never, 10, 20),
+      ).rejects.toThrow(/timed out/i);
+      lateDef.resolve({ timestamp: () => 456, free: lateFree });
+      await new Promise((r) => setTimeout(r, 20));
+      expect(lateFree).toHaveBeenCalledTimes(1);
+      expect(unhandled).toEqual([]);
+
+      const free = vi.fn(() => { throw new Error('client free boom'); });
+      const checks = noteChainChecks('https://rpc.example', {
+        timeoutMs: 500,
+        createClient: (() => ({
+          getNotesById: () => Promise.resolve([]),
+          getNullifierCommitHeight: () => Promise.resolve(undefined),
+          free,
+        })) as never,
+      });
+      await checks.fetchProofById({} as NoteId);
+      expect(() => checks.free()).not.toThrow();
+      expect(free).toHaveBeenCalledTimes(1);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
 });
