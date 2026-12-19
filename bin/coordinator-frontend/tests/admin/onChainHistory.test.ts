@@ -210,13 +210,18 @@ describe('useOnChainHistory split state helpers', () => {
       fetchedAt: 999,
     };
     const next = { txs: [txA], chainTip: 111, fetchedAt: 1000 };
-    const kept = mergeHistoryPage(prev, '0xaaa', next, true);
+    const loadingSame = beginHistoryLoad(prev, '0xaaa');
+    const kept = mergeHistoryPage(loadingSame, '0xaaa', next, true);
     expect(kept.timestamps).toEqual({ 100: 1234 });
     expect(kept.kinds).toEqual({ '0xnote1': 'Pause' });
     expect(kept.consumptions).toEqual({ '0xnote1': { state: 'applied' } });
-    const fresh = mergeHistoryPage(prev, '0xaaa', next, false);
+    const fresh = mergeHistoryPage(loadingSame, '0xaaa', next, false);
     expect(fresh.timestamps).toEqual({});
     expect(fresh.kinds).toEqual({});
     expect(fresh.consumptions).toEqual({});
+    const switched = mergeHistoryPage(beginHistoryLoad(prev, '0xbbb'), '0xbbb', next, true);
+    expect(switched.timestamps).toEqual({});
+    expect(switched.kinds).toEqual({});
+    expect(switched.consumptions).toEqual({});
   });
 });

@@ -406,7 +406,7 @@ export function mergeHistoryPage(
 ): Extract<RawOnChainHistoryState, { status: 'ready' }> {
   const keep =
     preserveEnrichment
-    && prev.status === 'ready'
+    && 'txs' in prev
     && prev.accountId !== null
     && sameHex(prev.accountId, accountIdHex);
   return {
