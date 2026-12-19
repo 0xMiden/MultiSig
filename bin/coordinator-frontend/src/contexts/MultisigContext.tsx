@@ -1149,6 +1149,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       } finally {
         opLock.current.release(lockId);
         setConnectingGuardian(false);
+        setStartupGuardianConnecting(false);
       }
     },
     [midenClient, multisig, multisigClient, guardianUrl, signer, guardianState, buildExternalParams, walletSource, activeScheme, refreshAccount, openGuardianSession, updateLabelBindings, pruneLabelBindings],
@@ -1942,7 +1943,10 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         if (multisigRef.current !== ms) throw new UserFacingError("Account changed while creating proposal.");
         syncNonceAndLabelChecks(ms);
         const created = await create(ms);
-        if (multisigRef.current === ms) setProposals({ accountId: ms.accountId, list: ms.listProposals() });
+        if (multisigRef.current === ms) {
+          setProposals({ accountId: ms.accountId, list: ms.listProposals() });
+          pruneLabelBindings(ms.listProposals());
+        }
         toast.success(`${label} proposal created`);
         return created;
       } catch (err) {
@@ -1959,7 +1963,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         setCreatingProposal(false);
       }
     },
-    [midenClient, inspectAccountLock, syncNonceAndLabelChecks],
+    [midenClient, inspectAccountLock, syncNonceAndLabelChecks, pruneLabelBindings],
   );
 
   const handleCreateAddSignerProposal = useCallback(
@@ -2244,7 +2248,10 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
             await assertLabelVerified(ms, fresh);
             if (multisigRef.current !== ms) throw new UserFacingError("Account changed while signing; proposal was not signed.");
             await ms.signProposal(proposalId);
-            if (current()) setProposals({ accountId: ms.accountId, list: ms.listProposals() });
+            if (current()) {
+              setProposals({ accountId: ms.accountId, list: ms.listProposals() });
+              pruneLabelBindings(ms.listProposals());
+            }
           } catch (err) {
             const message = operationErrorMessage(err, (e) =>
               walletSource !== "local"
@@ -2386,6 +2393,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
           const synced = await ms.syncProposals();
           if (!stillCurrent()) return;
           setProposals({ accountId: ms.accountId, list: synced });
+          pruneLabelBindings(synced);
           const refreshed = await refreshAccount(ms);
           if (stillCurrent()) pruneLabelBindings(refreshed?.proposals ?? synced);
           if (decision.kind === "executed" && stillCurrent()) refreshOnChainHistoryRef.current();
@@ -2836,6 +2844,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
           return;
         }
         setProposals({ accountId: ms.accountId, list: ms.listProposals() });
+        pruneLabelBindings(ms.listProposals());
 
         // Sync after execution
         if (midenClient) {
@@ -2970,6 +2979,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         if (multisigRef.current !== ms) return;
         navigator.clipboard.writeText(json);
         setProposals({ accountId: ms.accountId, list: ms.listProposals() });
+        pruneLabelBindings(ms.listProposals());
         toast.success("Signed! Updated proposal JSON copied to clipboard");
       } catch (err) {
         if (multisigRef.current === ms) {
@@ -2980,7 +2990,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         setSigningProposal((now) => (now === proposalId ? null : now));
       }
     },
-    [assertLabelVerified],
+    [assertLabelVerified, pruneLabelBindings],
   );
 
   const handleImportProposal = useCallback(
