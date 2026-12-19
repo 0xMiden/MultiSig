@@ -261,6 +261,103 @@ describe('recordObserved and unchecked custom labels', () => {
     expect(merged['0xAB'].rawProposalType).toBe(goodLabel);
     expect(merged['0xAB'].boundBlockNum).toBe(42);
 
+    // Clearing stale unverified boundBlockNum when adopted verified dup omits boundBlockNum.
+    (globalThis as unknown as { window: { localStorage: MemoryStorage } }).window.localStorage.setItem(
+      `proposalHistory:${ACCT.toLowerCase()}`,
+      JSON.stringify({
+        '0xCD': {
+          id: '0xCD',
+          proposalType: 'custom',
+          rawProposalType: badLabel,
+          boundBlockNum: 999999,
+          description: 'Admin proposal (not checked)',
+          requiredSignatures: 2,
+          signatureCount: 1,
+          status: 'executed',
+          createdAt: 1,
+          updatedAt: 2,
+        },
+        cd: {
+          id: 'cd',
+          proposalType: 'custom',
+          rawProposalType: goodLabel,
+          description: 'Pause USDCx',
+          requiredSignatures: 2,
+          signatureCount: 1,
+          status: 'pending',
+          createdAt: 1,
+          updatedAt: 3,
+        },
+      }),
+    );
+    const clearedDup = recordObserved(ACCT, [{ ...customProposal('0xcd'), metadata: { proposalType: 'custom', rawProposalType: badLabel, requiredSignatures: 2 } } as unknown as Proposal], 7000, new Set());
+    expect(clearedDup['0xCD'].description).toBe('Pause USDCx');
+    expect(clearedDup['0xCD'].rawProposalType).toBe(goodLabel);
+    expect(clearedDup['0xCD'].boundBlockNum).toBeUndefined();
+
+    // Verified entry with omitted rawProposalType ignores unverified badLabel/boundBlockNum and clears stale boundBlockNum when verified with undefined rawProposalType.
+    (globalThis as unknown as { window: { localStorage: MemoryStorage } }).window.localStorage.setItem(
+      `proposalHistory:${ACCT.toLowerCase()}`,
+      JSON.stringify({
+        'p-undef': {
+          id: 'p-undef',
+          proposalType: 'custom',
+          description: 'Pause USDCx',
+          requiredSignatures: 2,
+          signatureCount: 1,
+          status: 'pending',
+          createdAt: 1,
+          updatedAt: 2,
+        },
+      }),
+    );
+    const ignoredUnverified = recordObserved(ACCT, [{ ...customProposal('p-undef'), metadata: { proposalType: 'custom', rawProposalType: badLabel, requiredSignatures: 2 } } as unknown as Proposal], 8000, new Set());
+    expect(ignoredUnverified['p-undef'].rawProposalType).toBeUndefined();
+    expect(ignoredUnverified['p-undef'].boundBlockNum).toBeUndefined();
+    // recordObserved transitioning unverified -> labelVerified=true with undefined rawProposalType clears boundBlockNum & rawProposalType.
+    (globalThis as unknown as { window: { localStorage: MemoryStorage } }).window.localStorage.setItem(
+      `proposalHistory:${ACCT.toLowerCase()}`,
+      JSON.stringify({
+        'p-clear': {
+          id: 'p-clear',
+          proposalType: 'custom',
+          rawProposalType: badLabel,
+          boundBlockNum: 999999,
+          description: 'Admin proposal (not checked)',
+          requiredSignatures: 2,
+          signatureCount: 1,
+          status: 'pending',
+          createdAt: 1,
+          updatedAt: 2,
+        },
+      }),
+    );
+    const clearedVerified = recordObserved(ACCT, [{ ...customProposal('p-clear'), metadata: { proposalType: 'custom', rawProposalType: undefined, requiredSignatures: 2 } } as unknown as Proposal], 9000, new Set(['p-clear']));
+    expect(clearedVerified['p-clear'].rawProposalType).toBeUndefined();
+    expect(clearedVerified['p-clear'].boundBlockNum).toBeUndefined();
+    // Non-custom transition clears custom rawProposalType/boundBlockNum and updates proposalType.
+    (globalThis as unknown as { window: { localStorage: MemoryStorage } }).window.localStorage.setItem(
+      `proposalHistory:${ACCT.toLowerCase()}`,
+      JSON.stringify({
+        'p-noncustom': {
+          id: 'p-noncustom',
+          proposalType: 'custom',
+          rawProposalType: badLabel,
+          boundBlockNum: 999999,
+          description: 'Admin proposal (not checked)',
+          requiredSignatures: 2,
+          signatureCount: 1,
+          status: 'pending',
+          createdAt: 1,
+          updatedAt: 2,
+        },
+      }),
+    );
+    const nonCustom = recordObserved(ACCT, [proposal({ id: 'p-noncustom' })], 10000, new Set());
+    expect(nonCustom['p-noncustom'].proposalType).toBe('p2id');
+    expect(nonCustom['p-noncustom'].rawProposalType).toBeUndefined();
+    expect(nonCustom['p-noncustom'].boundBlockNum).toBeUndefined();
+
     // Legacy entry with nonce, boundBlockNum, and txOutputNoteIds omitted (undefined) backfills via ??.
     (globalThis as unknown as { window: { localStorage: MemoryStorage } }).window.localStorage.setItem(
       `proposalHistory:${ACCT.toLowerCase()}`,
@@ -347,10 +444,10 @@ describe('recordObserved and unchecked custom labels', () => {
       txId: '0xfinal',
       description: 'Set max supply',
       nonce: 5,
-      boundBlockNum: 42,
       txOutputNoteIds: ['0xnote'],
       createdAt: 100,
     });
+    expect(collapsed['0xDEAD'].boundBlockNum).toBeUndefined();
     const persisted = loadHistory(ACCT);
     expect(Object.keys(persisted)).toEqual(['0xDEAD']);
     expect(persisted['0xDEAD']).toMatchObject({
@@ -358,9 +455,9 @@ describe('recordObserved and unchecked custom labels', () => {
       txId: '0xfinal',
       description: 'Set max supply',
       nonce: 5,
-      boundBlockNum: 42,
       txOutputNoteIds: ['0xnote'],
       createdAt: 100,
     });
+    expect(persisted['0xDEAD'].boundBlockNum).toBeUndefined();
   });
 });

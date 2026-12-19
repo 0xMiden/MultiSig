@@ -98,7 +98,7 @@ export function describeProposal(proposal: Proposal, { labelVerified = false }: 
       return 'Switch Guardian';
     case 'custom': {
       if (!labelVerified) return UNCHECKED_ADMIN_TITLE;
-      const recipe = decodeRecipeLabel(md.rawProposalType);
+      const recipe = typeof md.rawProposalType === 'string' ? decodeRecipeLabel(md.rawProposalType) : null;
       if (!recipe) return 'Admin action';
       try {
         return describeAdminRecipe(recipe).title;
@@ -169,23 +169,29 @@ function findAndMergeMatching(
     const nonce = merged.nonce ?? dup.nonce;
     const txOutputNoteIds = merged.txOutputNoteIds ?? dup.txOutputNoteIds;
     const adoptDupLabel = merged.description === UNCHECKED_ADMIN_TITLE && dup.description !== UNCHECKED_ADMIN_TITLE;
-    const nextRawProposalType = adoptDupLabel
-      ? dup.rawProposalType ?? merged.rawProposalType
-      : merged.rawProposalType ?? dup.rawProposalType;
-    const nextBoundBlockNum = adoptDupLabel
-      ? dup.boundBlockNum
-      : merged.rawProposalType !== undefined
-        ? (merged.boundBlockNum ?? (dup.rawProposalType === merged.rawProposalType ? dup.boundBlockNum : undefined))
-        : dup.boundBlockNum ?? merged.boundBlockNum;
+    const { boundBlockNum: _oldMergedBound, rawProposalType: _oldMergedRaw, ...mergedBase } = merged;
+    void _oldMergedBound;
+    void _oldMergedRaw;
+    let nextDescription = merged.description;
+    let nextRawProposalType = merged.rawProposalType;
+    let nextBoundBlockNum = merged.boundBlockNum;
+    if (adoptDupLabel) {
+      nextDescription = dup.description;
+      nextRawProposalType = dup.rawProposalType;
+      nextBoundBlockNum = dup.boundBlockNum;
+    } else if (merged.description === UNCHECKED_ADMIN_TITLE && merged.rawProposalType === undefined && dup.rawProposalType !== undefined) {
+      nextRawProposalType = dup.rawProposalType;
+      nextBoundBlockNum = dup.boundBlockNum;
+    }
     merged = {
-      ...merged,
+      ...mergedBase,
       txId: merged.txId ?? dup.txId,
-      rawProposalType: nextRawProposalType,
-      description: adoptDupLabel ? dup.description : merged.description,
+      description: nextDescription,
       signatureCount:
         merged.status === 'pending' ? Math.max(merged.signatureCount, dup.signatureCount) : merged.signatureCount,
       createdAt: Math.min(merged.createdAt, dup.createdAt),
       updatedAt: Math.max(merged.updatedAt, dup.updatedAt),
+      ...(nextRawProposalType !== undefined ? { rawProposalType: nextRawProposalType } : {}),
       ...(nonce !== undefined ? { nonce } : {}),
       ...(nextBoundBlockNum !== undefined ? { boundBlockNum: nextBoundBlockNum } : {}),
       ...(txOutputNoteIds !== undefined ? { txOutputNoteIds } : {}),
@@ -239,29 +245,39 @@ export function recordObserved(
       continue;
     }
     const nextNonce = existing.nonce ?? nonce;
+    const { boundBlockNum: _oldExistingBound, rawProposalType: _oldExistingRaw, ...existingBase } = existing;
+    void _oldExistingBound;
+    void _oldExistingRaw;
     const isCustom = p.metadata.proposalType === 'custom';
-    const nextDescription = isCustom && !labelVerified ? existing.description : description;
-    const nextRawProposalType = isCustom
-      ? (labelVerified ? (rawProposalType ?? existing.rawProposalType) : (existing.rawProposalType ?? rawProposalType))
-      : (rawProposalType ?? existing.rawProposalType);
-    const nextBoundBlockNum = isCustom
-      ? (labelVerified
-        ? boundBlockNum
-        : (existing.boundBlockNum ?? (existing.rawProposalType === undefined || existing.rawProposalType === rawProposalType ? boundBlockNum : undefined)))
-      : (existing.boundBlockNum ?? boundBlockNum);
+    let nextDescription = existing.description;
+    let nextRawProposalType = existing.rawProposalType;
+    let nextBoundBlockNum = existing.boundBlockNum;
+    if (!isCustom) {
+      nextDescription = description;
+      nextRawProposalType = undefined;
+      nextBoundBlockNum = undefined;
+    } else if (labelVerified) {
+      nextDescription = description;
+      nextRawProposalType = rawProposalType;
+      nextBoundBlockNum = boundBlockNum;
+    } else if (existing.description === UNCHECKED_ADMIN_TITLE && existing.rawProposalType === undefined && rawProposalType !== undefined) {
+      nextRawProposalType = rawProposalType;
+      nextBoundBlockNum = boundBlockNum;
+    }
     const nextTxOutputNoteIds = existing.txOutputNoteIds ?? extractTxOutputNoteIds?.(p);
     // Keep a recorded terminal status; only refresh live fields while pending.
     const nextStatus: HistoryStatus =
       existing.status === 'pending' && p.status === 'finalized' ? 'executed' : existing.status;
     map[targetKey] = {
-      ...existing,
-      // Keep label-derived (description, rawProposalType, boundBlockNum) together under labelVerified.
+      ...existingBase,
+      proposalType: p.metadata.proposalType,
+      // Keep label-derived (description, rawProposalType, boundBlockNum) as one atomic triple.
       description: nextDescription,
-      rawProposalType: nextRawProposalType,
       requiredSignatures,
       signatureCount: existing.status === 'pending' ? signatureCount : existing.signatureCount,
       status: nextStatus,
       updatedAt: now,
+      ...(nextRawProposalType !== undefined ? { rawProposalType: nextRawProposalType } : {}),
       ...(nextNonce !== undefined ? { nonce: nextNonce } : {}),
       ...(nextBoundBlockNum !== undefined ? { boundBlockNum: nextBoundBlockNum } : {}),
       ...(nextTxOutputNoteIds !== undefined ? { txOutputNoteIds: nextTxOutputNoteIds } : {}),
