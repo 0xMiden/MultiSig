@@ -118,16 +118,26 @@ export function loadHistory(accountId: string | null | undefined): HistoryMap {
     const raw = window.localStorage.getItem(storageKey(accountId));
     if (!raw) return {};
     const parsed = JSON.parse(raw) as unknown;
-    if (!parsed || typeof parsed !== 'object') return {};
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
     const out: HistoryMap = {};
     for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
-      if (!v || typeof v !== 'object') continue;
+      if (!v || typeof v !== 'object' || Array.isArray(v)) continue;
       const entry = { ...(v as Record<string, unknown>) };
+      if (typeof entry.id !== 'string' || !entry.id) continue;
       if (typeof entry.rawProposalType !== 'string' || !entry.rawProposalType) {
         delete entry.rawProposalType;
         delete entry.boundBlockNum;
       } else if ('boundBlockNum' in entry && (!Number.isSafeInteger(entry.boundBlockNum) || (entry.boundBlockNum as number) < 0)) {
         delete entry.boundBlockNum;
+      }
+      if ('nonce' in entry && (!Number.isSafeInteger(entry.nonce) || (entry.nonce as number) < 0)) {
+        delete entry.nonce;
+      }
+      if (
+        'txOutputNoteIds' in entry
+        && (!Array.isArray(entry.txOutputNoteIds) || !entry.txOutputNoteIds.every((id) => typeof id === 'string'))
+      ) {
+        delete entry.txOutputNoteIds;
       }
       out[k] = entry as unknown as ProposalHistoryEntry;
     }

@@ -534,6 +534,41 @@ describe('recordObserved and unchecked custom labels', () => {
     expect(loaded.stringBound.boundBlockNum).toBeUndefined();
     expect(loaded.negBound.boundBlockNum).toBeUndefined();
     expect(loaded.valid.boundBlockNum).toBe(42);
+
+    const ls = (globalThis as unknown as { window: { localStorage: MemoryStorage } }).window.localStorage;
+    ls.setItem(`proposalHistory:${ACCT.toLowerCase()}`, JSON.stringify([{ ...base, id: 'arr' }]));
+    expect(loadHistory(ACCT)).toEqual({});
+
+    ls.setItem(
+      `proposalHistory:${ACCT.toLowerCase()}`,
+      JSON.stringify({
+        arrEntry: ['bad'],
+        missingId: { ...base },
+        emptyId: { ...base, id: '' },
+        badNonceNull: { ...base, id: 'badNonceNull', nonce: null },
+        badNonceStr: { ...base, id: 'badNonceStr', nonce: '3' },
+        badNonceNeg: { ...base, id: 'badNonceNeg', nonce: -1 },
+        badNonceFloat: { ...base, id: 'badNonceFloat', nonce: 1.5 },
+        badNotesObj: { ...base, id: 'badNotesObj', txOutputNoteIds: { a: 1 } },
+        badNotesElem: { ...base, id: 'badNotesElem', txOutputNoteIds: ['0xok', 42] },
+        emptyNotes: { ...base, id: 'emptyNotes', nonce: 0, txOutputNoteIds: [] },
+        validNotes: { ...base, id: 'validNotes', nonce: 7, txOutputNoteIds: ['0xnote'] },
+      }),
+    );
+    const sanitized = loadHistory(ACCT);
+    expect(Object.keys(sanitized).sort()).toEqual([
+      'badNonceFloat', 'badNonceNeg', 'badNonceNull', 'badNonceStr', 'badNotesElem', 'badNotesObj', 'emptyNotes', 'validNotes',
+    ]);
+    expect(sanitized.badNonceNull.nonce).toBeUndefined();
+    expect(sanitized.badNonceStr.nonce).toBeUndefined();
+    expect(sanitized.badNonceNeg.nonce).toBeUndefined();
+    expect(sanitized.badNonceFloat.nonce).toBeUndefined();
+    expect(sanitized.badNotesObj.txOutputNoteIds).toBeUndefined();
+    expect(sanitized.badNotesElem.txOutputNoteIds).toBeUndefined();
+    expect(sanitized.emptyNotes.nonce).toBe(0);
+    expect(sanitized.emptyNotes.txOutputNoteIds).toEqual([]);
+    expect(sanitized.validNotes.nonce).toBe(7);
+    expect(sanitized.validNotes.txOutputNoteIds).toEqual(['0xnote']);
   });
 
   it('preserves terminal entry metadata in recordObserved while still backfilling nonce and txOutputNoteIds', () => {
