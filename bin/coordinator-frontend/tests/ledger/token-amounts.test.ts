@@ -74,6 +74,59 @@ describe('getFaucetDecimals timeout (review finding 22)', () => {
       process.off('unhandledRejection', onUnhandled);
     }
   });
+
+  it('evicts a hung in-flight lookup after TOKEN_INFO_INFLIGHT_MAX_MS and ignores its late rejection', async () => {
+    vi.resetModules();
+    let calls = 0;
+    let now = 1_000_000;
+    const nowSpy = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    let rejectFirst!: (err: Error) => void;
+    let resolveSecond!: (value: { account: () => object }) => void;
+    const unhandled: unknown[] = [];
+    const onUnhandled = (err: unknown) => { unhandled.push(err); };
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      vi.doMock('@miden-sdk/miden-sdk', () => ({
+        AccountId: { fromHex: (hex: string) => hex },
+        BasicFungibleFaucetComponent: { fromAccount: () => ({ decimals: () => 6, symbol: () => ({ toString: () => 'USDCX' }) }) },
+        Endpoint: class {},
+        RpcClient: class {
+          getAccountDetails() {
+            calls += 1;
+            if (calls === 1) return new Promise((_, reject) => { rejectFirst = reject; });
+            if (calls === 2) return new Promise((resolve) => { resolveSecond = resolve; });
+            return Promise.reject(new Error('unexpected third call'));
+          }
+          free() {}
+        },
+      }));
+      const { getTokenInfo, TOKEN_INFO_INFLIGHT_MAX_MS } = await import('../../src/lib/tokenAmounts');
+      const faucet = '0x7cf0a4456218bfb111c55a10d5435a';
+      await expect(getTokenInfo(faucet, 15)).rejects.toThrow('did not respond in time');
+      now += TOKEN_INFO_INFLIGHT_MAX_MS - 1;
+      await expect(getTokenInfo(faucet, 15)).rejects.toThrow('did not respond in time');
+      expect(calls).toBe(1);
+
+      now += 1;
+      const retryPromise = getTokenInfo(faucet, 200);
+      expect(calls).toBe(2);
+
+      // Late failure from the evicted first call must not clear the second in-flight entry.
+      rejectFirst(new Error('hung rpc eventually failed'));
+      await new Promise((r) => setTimeout(r, 15));
+      const dedupedPromise = getTokenInfo(faucet, 200);
+      expect(calls).toBe(2);
+
+      resolveSecond({ account: () => ({}) });
+      await expect(retryPromise).resolves.toEqual({ decimals: 6, symbol: 'USDCX' });
+      await expect(dedupedPromise).resolves.toEqual({ decimals: 6, symbol: 'USDCX' });
+      expect(unhandled).toEqual([]);
+      vi.doUnmock('@miden-sdk/miden-sdk');
+    } finally {
+      nowSpy.mockRestore();
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
 });
 
 describe('getTokenInfo (review finding 3)', () => {

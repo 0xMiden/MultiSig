@@ -520,7 +520,6 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
   const [connectingGuardian, setConnectingGuardian] = useState(false);
   const [walletActionBusy, setWalletActionBusy] = useState(false);
   const [startupGuardianConnecting, setStartupGuardianConnecting] = useState(false);
-  const manualGuardianConnectRef = useRef<Promise<GuardianConnectResult> | null>(null);
   const startingClientRef = useRef(false);
   const startupRunRef = useRef(0);
   const [guardianRegistrationRequired, setGuardianRegistrationRequired] = useState(false);
@@ -1080,7 +1079,6 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       };
       setGuardianStatus("connecting");
       setError(null);
-      const runConnect = async (): Promise<GuardianConnectResult> => {
       try {
         const mc = clientParam ?? midenClientRef.current;
         if (!mc) {
@@ -1123,7 +1121,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
           setGuardianUrl(url);
         };
 
-        if (activeMs && guardianStateRef.current?.stateDataBase64) {
+        if (activeMs) {
           const previousGuardianClient = multisigGuardian(activeMs);
           let committed = false;
           let repointedActiveMs = false;
@@ -1169,6 +1167,9 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
               if (!Object.hasOwn(kept, key)) checkedLabelsRef.current.delete(key);
             }
             updateLabelBindings(kept);
+            if (reloadedMs.accountId) await watchAccountNotes(mc, reloadedMs.accountId);
+            if (multisigRef.current !== reloadedMs) return { ok: true };
+            setGuardianRegistrationRequired(false);
             toast.success("Account loaded from Guardian");
           } catch (loadErr) {
             const isNotFound =
@@ -1201,6 +1202,9 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
               commitGuardianClient();
               committed = true;
               labelCheckGen.current += 1;
+              if (activeMs.accountId) await watchAccountNotes(mc, activeMs.accountId);
+              if (staleConnect()) return { ok: true };
+              setGuardianRegistrationRequired(false);
               try {
                 const refreshedAfterReg = await refreshAccount(activeMs);
                 if (staleConnect()) return { ok: true };
@@ -1285,17 +1289,8 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         setConnectingGuardian(false);
         setStartupGuardianConnecting(false);
       }
-      };
-      const connectPromise = runConnect();
-      if (!isStartupConnect) {
-        manualGuardianConnectRef.current = connectPromise;
-        void connectPromise.finally(() => {
-          if (manualGuardianConnectRef.current === connectPromise) manualGuardianConnectRef.current = null;
-        });
-      }
-      return connectPromise;
     },
-    [midenClient, multisig, multisigClient, guardianUrl, signer, guardianState, buildExternalParams, walletSource, activeScheme, refreshAccount, openGuardianSession, updateLabelBindings, pruneLabelBindings],
+    [midenClient, multisig, multisigClient, guardianUrl, signer, buildExternalParams, walletSource, activeScheme, refreshAccount, openGuardianSession, updateLabelBindings, pruneLabelBindings],
   );
 
   // Initialization. Starting the in-browser Miden client downloads and compiles
@@ -1366,8 +1361,8 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         }
       }
 
-      while (opLock.current.holder === "connect-guardian" && manualGuardianConnectRef.current) {
-        await manualGuardianConnectRef.current.catch(() => {});
+      while (opLock.current.holder !== null) {
+        await opLock.current.waitUntilFree();
         if (startupRunRef.current !== run) return;
       }
       const connected = await connectToGuardianRef.current(guardianUrlRef.current, client);

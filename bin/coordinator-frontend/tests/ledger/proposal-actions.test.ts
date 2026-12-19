@@ -77,6 +77,36 @@ describe('signing is one operation at a time (Ledger, WASM and Guardian calls mu
     expect(lock.holder).toBeNull();
     expect(lock.tryAcquire('0xb')).toBe(true);
   });
+  it('resolves waitUntilFree immediately when free and wakes all waiters only when the holder releases', async () => {
+    const lock = createOperationLock();
+    await expect(lock.waitUntilFree()).resolves.toBeUndefined();
+
+    expect(lock.tryAcquire('connect-wallet')).toBe(true);
+    let woken = 0;
+    const w1 = lock.waitUntilFree().then(() => { woken += 1; });
+    const w2 = lock.waitUntilFree().then(() => { woken += 1; });
+
+    lock.release('wrong-holder');
+    await Promise.resolve();
+    expect(woken).toBe(0);
+
+    lock.release('connect-wallet');
+    await Promise.all([w1, w2]);
+    expect(woken).toBe(2);
+
+    // Loop handles sequential non-startup holders acquiring before the waiter resumes.
+    expect(lock.tryAcquire('connect-guardian')).toBe(true);
+    const loop = (async () => {
+      let waits = 0;
+      while (lock.holder !== null) {
+        waits += 1;
+        await lock.waitUntilFree();
+      }
+      return waits;
+    })();
+    lock.release('connect-guardian');
+    await expect(loop).resolves.toBe(1);
+  });
 
   const idle = { signingProposal: null, executingProposal: null, releasingCandidate: false, accountOperationBusy: false, retrySyncing: false };
   it('disables every proposal\'s button while any proposal signs, labelling only the one signing', () => {

@@ -216,10 +216,13 @@ export interface OperationLock {
   tryAcquire(id: string): boolean;
   /** Releases the lock if `id` holds it. */
   release(id: string): void;
+  /** Resolves once the lock is currently free (or after the active holder releases it). */
+  waitUntilFree(): Promise<void>;
 }
 
 export function createOperationLock(): OperationLock {
   let holder: string | null = null;
+  let waiters: Array<() => void> = [];
   return {
     get holder() {
       return holder;
@@ -230,7 +233,17 @@ export function createOperationLock(): OperationLock {
       return true;
     },
     release(id) {
-      if (holder === id) holder = null;
+      if (holder !== id) return;
+      holder = null;
+      const pending = waiters;
+      waiters = [];
+      for (const wake of pending) wake();
+    },
+    waitUntilFree() {
+      if (holder === null) return Promise.resolve();
+      return new Promise<void>((resolve) => {
+        waiters.push(resolve);
+      });
     },
   };
 }

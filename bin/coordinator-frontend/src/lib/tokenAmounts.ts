@@ -52,7 +52,10 @@ export interface TokenInfo {
 }
 
 const tokenInfoCache = new Map<string, TokenInfo>();
-const tokenInfoInFlight = new Map<string, Promise<TokenInfo>>();
+const tokenInfoInFlight = new Map<string, { promise: Promise<TokenInfo>; expiresAt: number }>();
+
+/** Max lifetime for reusing a hung in-flight metadata lookup across retries. */
+export const TOKEN_INFO_INFLIGHT_MAX_MS = 60_000;
 
 function freeSafe(handle: unknown): void {
   try {
@@ -81,11 +84,14 @@ export function getTokenInfo(
   const key = faucetId.trim().toLowerCase();
   const cached = tokenInfoCache.get(key);
   if (cached) return Promise.resolve(cached);
-  let raw = tokenInfoInFlight.get(key);
-  if (!raw) {
-    raw = fetchTokenInfo(key);
-    tokenInfoInFlight.set(key, raw);
-    // Do not cache failures: only resolved values persist; in-flight entry clears on settle.
+  let entry = tokenInfoInFlight.get(key);
+  if (!entry || Date.now() >= entry.expiresAt) {
+    const raw = fetchTokenInfo(key);
+    const next = { promise: raw, expiresAt: Date.now() + TOKEN_INFO_INFLIGHT_MAX_MS };
+    tokenInfoInFlight.set(key, next);
+    entry = next;
+    // Do not cache failures: only resolved values persist; in-flight entry clears on settle
+    // only if it is still the active entry (so a late evicted RPC cannot delete a newer retry).
     raw
       .then(
         (info) => {
@@ -94,11 +100,11 @@ export function getTokenInfo(
         () => {},
       )
       .finally(() => {
-        tokenInfoInFlight.delete(key);
+        if (tokenInfoInFlight.get(key) === next) tokenInfoInFlight.delete(key);
       });
   }
   return withTimeout(
-    raw,
+    entry.promise,
     timeoutMs,
     `Could not read token details for ${key}: the Miden node did not respond in time.`,
   );
