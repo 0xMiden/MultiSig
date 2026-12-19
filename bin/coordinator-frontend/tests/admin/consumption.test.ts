@@ -213,6 +213,7 @@ describe('markExecutedCustomProposals', () => {
 
   it('compares ids whatever their hex spelling', () => {
     expect(markExecutedCustomProposals([custom('0xAB')], [entry('ab', 'executed')], 9n)[0].status).toBe('finalized');
+    expect(markExecutedCustomProposals([custom(' 0xAB ')], [entry('ab', 'executed')], 9n)[0].status).toBe('finalized');
   });
 });
 

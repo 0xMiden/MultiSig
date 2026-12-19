@@ -224,7 +224,7 @@ export function noteRejection(
   return null;
 }
 
-const sameId = (a: string, b: string) => a.replace(/^0x/i, '').toLowerCase() === b.replace(/^0x/i, '').toLowerCase();
+const sameId = (a: string, b: string) => a.trim().replace(/^0x/i, '').toLowerCase() === b.trim().replace(/^0x/i, '').toLowerCase();
 
 /**
  * Guardian never canonicalizes a custom proposal: after it executes, Guardian still lists it as

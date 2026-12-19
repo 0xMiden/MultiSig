@@ -108,7 +108,9 @@ describe('MultisigContext and login page session guards', () => {
     expect(ctx).toContain('withProposalSignLock(');
     // Both handleCreate and handleLoad check accountStartRun inside try/finally so creating/loading never leak true.
     expect(ctx).toMatch(/const myCreateRun = \+\+createRun\.current;\s*commitCreating\(true\);\s*try \{[\s\S]{0,400}if \(accountStartRun\.current !== myStartRun\) return false;/);
+    expect(ctx).toMatch(/finally \{\s*if \(createRun\.current === myCreateRun\) commitCreating\(false\);\s*\}/);
     expect(ctx).toMatch(/const myLoadRun = \+\+loadRun\.current;\s*commitLoadingAccount\(true\);\s*try \{[\s\S]{0,400}if \(accountStartRun\.current !== myStartRun\) return false;/);
+    expect(ctx).toMatch(/finally \{\s*if \(loadRun\.current === myLoadRun\) commitLoadingAccount\(false\);\s*\}/);
     expect(ctx).toMatch(/if \(staleConnect\(\)\) return \{ ok: false, error: "Account changed while connecting to Guardian\." \};\s*await activeMs\.preservePreSwitchProposalNotes\(\);/);
     expect(ctx).toMatch(/if \(staleConnect\(\)\) return \{ ok: false, error: "Account changed while connecting to Guardian\." \};\s*return fail\(`Failed to register account on new Guardian:/);
     expect(ctx).toMatch(/if \(staleConnect\(\)\) return \{ ok: false, error: "Account changed while connecting to Guardian\." \};\s*return fail\(`Failed to load account from Guardian:/);

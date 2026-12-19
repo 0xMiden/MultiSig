@@ -146,6 +146,49 @@ function saveHistory(accountId: string, map: HistoryMap): void {
  *
  * Returns the merged map without mutating the input.
  */
+const STATUS_RANK: Readonly<Record<HistoryStatus, number>> = {
+  pending: 0,
+  discarded: 1,
+  executed: 2,
+};
+
+function findAndMergeMatching(
+  map: HistoryMap,
+  proposalId: string,
+): { key: string; entry: ProposalHistoryEntry; duplicates: string[] } | undefined {
+  const norm = normalizeProposalId(proposalId);
+  const matches = Object.entries(map).filter(([k]) => normalizeProposalId(k) === norm);
+  if (matches.length === 0) return undefined;
+  matches.sort(([, a], [, b]) => STATUS_RANK[b.status] - STATUS_RANK[a.status]);
+  const [key, primary] = matches[0];
+  let merged: ProposalHistoryEntry = { ...primary };
+  const duplicates: string[] = [];
+  for (let i = 1; i < matches.length; i += 1) {
+    const [dupKey, dup] = matches[i];
+    duplicates.push(dupKey);
+    const nonce = merged.nonce ?? dup.nonce;
+    const boundBlockNum = merged.boundBlockNum ?? dup.boundBlockNum;
+    const txOutputNoteIds = merged.txOutputNoteIds ?? dup.txOutputNoteIds;
+    merged = {
+      ...merged,
+      txId: merged.txId ?? dup.txId,
+      rawProposalType: merged.rawProposalType ?? dup.rawProposalType,
+      description:
+        merged.description === UNCHECKED_ADMIN_TITLE && dup.description !== UNCHECKED_ADMIN_TITLE
+          ? dup.description
+          : merged.description,
+      signatureCount:
+        merged.status === 'pending' ? Math.max(merged.signatureCount, dup.signatureCount) : merged.signatureCount,
+      createdAt: Math.min(merged.createdAt, dup.createdAt),
+      updatedAt: Math.max(merged.updatedAt, dup.updatedAt),
+      ...(nonce !== undefined ? { nonce } : {}),
+      ...(boundBlockNum !== undefined ? { boundBlockNum } : {}),
+      ...(txOutputNoteIds !== undefined ? { txOutputNoteIds } : {}),
+    };
+  }
+  return { key, entry: merged, duplicates };
+}
+
 export function recordObserved(
   accountId: string | null | undefined,
   proposals: readonly Proposal[],
@@ -159,7 +202,12 @@ export function recordObserved(
   const map: HistoryMap = { ...loadHistory(accountId) };
   const verifiedNorm = new Set([...verified].map(normalizeProposalId));
   for (const p of proposals) {
-    const existing = map[p.id];
+    const matched = findAndMergeMatching(map, p.id);
+    if (matched) {
+      for (const dupKey of matched.duplicates) delete map[dupKey];
+    }
+    const existing = matched?.entry;
+    const targetKey = matched?.key ?? p.id;
     const labelVerified = verifiedNorm.has(normalizeProposalId(p.id));
     const description = describeProposal(p, { labelVerified });
     const signatureCount = p.signatures?.length ?? 0;
@@ -169,7 +217,7 @@ export function recordObserved(
     const boundBlockNum = rawProposalType ? decodeRecipeLabel(rawProposalType)?.boundBlockNum : undefined;
     if (!existing) {
       const txOutputNoteIds = extractTxOutputNoteIds?.(p);
-      map[p.id] = {
+      map[targetKey] = {
         id: p.id,
         proposalType: p.metadata.proposalType,
         rawProposalType,
@@ -191,7 +239,7 @@ export function recordObserved(
     // Keep a recorded terminal status; only refresh live fields while pending.
     const nextStatus: HistoryStatus =
       existing.status === 'pending' && p.status === 'finalized' ? 'executed' : existing.status;
-    map[p.id] = {
+    map[targetKey] = {
       ...existing,
       // A checked title is kept; an unchecked custom one never replaces it.
       description: p.metadata.proposalType === 'custom' && !labelVerified ? existing.description : description,
@@ -236,10 +284,16 @@ function patchEntry(
 ): HistoryMap {
   if (!accountId) return {};
   const map: HistoryMap = { ...loadHistory(accountId) };
-  const existing = map[proposalId];
+  const matched = findAndMergeMatching(map, proposalId);
+  if (!matched) return map;
+  for (const dupKey of matched.duplicates) delete map[dupKey];
+  const existing = matched.entry;
   // An execution is final: a later discard of the same proposal does not undo it.
-  if (existing && !(existing.status === 'executed' && patch.status === 'discarded')) {
-    map[proposalId] = { ...existing, ...patch, updatedAt: now };
+  if (!(existing.status === 'executed' && patch.status === 'discarded')) {
+    map[matched.key] = { ...existing, ...patch, updatedAt: now };
+    saveHistory(accountId, map);
+  } else if (matched.duplicates.length > 0) {
+    map[matched.key] = existing;
     saveHistory(accountId, map);
   }
   return map;

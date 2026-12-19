@@ -239,4 +239,63 @@ describe('recordObserved and unchecked custom labels', () => {
     expect(backfilled['p-legacy'].boundBlockNum).toBe(42);
     expect(backfilled['p-legacy'].txOutputNoteIds).toEqual(['0xbackfill']);
   });
+
+  it('matches variant spellings (case, whitespace, 0x) and collapses duplicate keys without losing executed finality', () => {
+    const first = recordObserved(ACCT, [proposal({ id: '0xAbCd' })], 1000);
+    expect(first['0xAbCd'].status).toBe('pending');
+    const updated = recordObserved(ACCT, [proposal({ id: ' abcd ', signatures: [{} as never] })], 2000);
+    expect(Object.keys(updated)).toEqual(['0xAbCd']);
+    expect(updated['0xAbCd'].signatureCount).toBe(1);
+
+    const exec = recordExecuted(ACCT, ' ABCD ', '0xtx1', 3000);
+    expect(Object.keys(exec)).toEqual(['0xAbCd']);
+    expect(exec['0xAbCd'].status).toBe('executed');
+    expect(exec['0xAbCd'].txId).toBe('0xtx1');
+
+    // Discarding under another spelling must keep the executed record intact.
+    const afterDiscard = recordDiscarded(ACCT, 'abcd', 4000);
+    expect(afterDiscard['0xAbCd'].status).toBe('executed');
+
+    // Pre-existing duplicate keys collapse preferring executed > discarded > pending and preserving metadata.
+    (globalThis as unknown as { window: { localStorage: MemoryStorage } }).window.localStorage.setItem(
+      `proposalHistory:${ACCT.toLowerCase()}`,
+      JSON.stringify({
+        dead: {
+          id: 'dead',
+          proposalType: 'custom',
+          description: 'Admin proposal (not checked)',
+          requiredSignatures: 2,
+          signatureCount: 1,
+          status: 'pending',
+          nonce: 5,
+          boundBlockNum: 42,
+          txOutputNoteIds: ['0xnote'],
+          createdAt: 100,
+          updatedAt: 100,
+        },
+        '0xDEAD': {
+          id: '0xDEAD',
+          proposalType: 'custom',
+          description: 'Set max supply',
+          requiredSignatures: 2,
+          signatureCount: 2,
+          status: 'executed',
+          txId: '0xfinal',
+          createdAt: 200,
+          updatedAt: 300,
+        },
+      }),
+    );
+    const collapsed = recordDiscarded(ACCT, ' dead ', 5000);
+    expect(Object.keys(collapsed)).toEqual(['0xDEAD']);
+    expect(collapsed['0xDEAD']).toMatchObject({
+      status: 'executed',
+      txId: '0xfinal',
+      description: 'Set max supply',
+      nonce: 5,
+      boundBlockNum: 42,
+      txOutputNoteIds: ['0xnote'],
+      createdAt: 100,
+    });
+  });
 });

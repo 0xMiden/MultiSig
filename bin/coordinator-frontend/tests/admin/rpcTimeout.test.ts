@@ -302,4 +302,35 @@ describe('direct RpcClient timeouts', () => {
     await expect(pending).resolves.toBeUndefined();
     expect(freedProofFree).toHaveBeenCalledTimes(1);
   });
+
+  it('catches errors thrown directly by onLateResolve without unhandledRejection and still runs deferred client.free()', async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (err: unknown) => { unhandled.push(err); };
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      const notesDef = deferred<Array<{ inclusionProof: NoteInclusionProof; free: () => void }>>();
+      const clientFree = vi.fn();
+      const checks = noteChainChecks('https://rpc.example', {
+        timeoutMs: 20,
+        createClient: (() => ({
+          getNotesById: () => notesDef.promise,
+          getNullifierCommitHeight: () => Promise.resolve(undefined),
+          free: clientFree,
+        })) as never,
+      });
+      await expect(checks.fetchProofById({} as NoteId)).rejects.toThrow(/timed out/i);
+      checks.free();
+      expect(clientFree).not.toHaveBeenCalled();
+
+      // Make freeEntries itself throw (not an inner entry.free) to exercise runTracked's outer catch.
+      notesDef.resolve({
+        forEach: () => { throw new Error('freeEntries boom'); },
+      } as unknown as Array<{ inclusionProof: NoteInclusionProof; free: () => void }>);
+      await new Promise((r) => setTimeout(r, 15));
+      expect(unhandled).toEqual([]);
+      expect(clientFree).toHaveBeenCalledTimes(1);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
 });
