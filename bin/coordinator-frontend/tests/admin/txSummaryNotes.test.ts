@@ -1,9 +1,10 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
-import { extractProposalOutputNoteIds } from '@/lib/admin/txSummaryNotes';
+import { extractProposalOutputNoteIds, proposalCommitsOutputNote } from '@/lib/admin/txSummaryNotes';
 
 describe('extractProposalOutputNoteIds', () => {
-  it('returns undefined for empty txSummary (legacy/unpopulated entries)', () => {
-    expect(extractProposalOutputNoteIds({ id: '0xabc', txSummary: '' })).toBeUndefined();
+  it('returns [] for empty txSummary so live proposals without a summary fail closed', () => {
+    expect(extractProposalOutputNoteIds({ id: '0xabc', txSummary: '' })).toEqual([]);
   });
 
   it('returns [] for corrupt base64/bytes so non-empty invalid summaries never match a claimed note', () => {
@@ -45,5 +46,29 @@ describe('extractProposalOutputNoteIds', () => {
     expect(noteFree).toHaveBeenCalledTimes(1);
     expect(outputNotesFree).toHaveBeenCalledTimes(1);
     expect(summaryFree).toHaveBeenCalledTimes(2);
+  });
+
+  it('proposalCommitsOutputNote checks normalized membership and rejects empty or mismatched summaries', () => {
+    const makeSummary = (commitmentHex: string, noteIds: string[]) => ({
+      toCommitment: () => ({ toHex: () => commitmentHex, free: vi.fn() }),
+      outputNotes: () => ({
+        notes: () => noteIds.map((id) => ({ id: () => ({ toString: () => id, free: vi.fn() }), free: vi.fn() })),
+        free: vi.fn(),
+      }),
+      free: vi.fn(),
+    });
+    expect(proposalCommitsOutputNote({ id: '0xabc', txSummary: '' }, '0x01')).toBe(false);
+    expect(proposalCommitsOutputNote({ id: '0xabc', txSummary: 'AAAA' }, '0x02', () => makeSummary('0xabc', ['0x01']) as never)).toBe(false);
+    expect(proposalCommitsOutputNote({ id: '0xabc', txSummary: 'AAAA' }, '01', () => makeSummary('0xabc', ['0x01']) as never)).toBe(true);
+    expect(proposalCommitsOutputNote({ id: '0xabc', txSummary: 'AAAA' }, '0x01', () => makeSummary('0xdef', ['0x01']) as never)).toBe(false);
+  });
+
+  it('AdminProposalList and useAdminNoteConsumption gate polling on binding status and committed note id', () => {
+    const rowSource = readFileSync(new URL('../../src/app/dashboard/admin/components/AdminProposalList.tsx', import.meta.url), 'utf8');
+    const hookSource = readFileSync(new URL('../../src/hooks/useAdminNoteConsumption.ts', import.meta.url), 'utf8');
+    expect(rowSource).toMatch(/useAdminNoteConsumption\(proposal,\s*consumptionRecipe,\s*binding\?\.status\)/);
+    expect(hookSource).toMatch(/await initAdminWasm\(\);\s*if \(cancelled\) return;/);
+    expect(hookSource).toContain('proposalCommitsOutputNote(proposal, noteIdHex)');
+    expect(hookSource).toContain('[baseState, recipe, midenClient, proposal.id, proposal.txSummary, bindingStatus]');
   });
 });

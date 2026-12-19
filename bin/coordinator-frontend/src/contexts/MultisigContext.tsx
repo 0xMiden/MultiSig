@@ -1623,10 +1623,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       setGuardianRegistrationRequired(false);
       const refreshed = await refreshAccount(ms, state);
       if (refreshed && multisigRef.current === ms) {
-        const stillDueIds = new Set(
-          refreshed.proposals.filter((p) => labelBindingDue(p, refreshed.nonce)).map((p) => p.id),
-        );
-        updateLabelBindings(bindingsToKeepAfterSync(labelBindingsRef.current, stillDueIds));
+        updateLabelBindings(bindingsToKeepAfterSync(labelBindingsRef.current));
         refreshOnChainHistoryRef.current();
       }
       if (chainError) throw chainError;

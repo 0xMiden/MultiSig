@@ -8,16 +8,15 @@ const hex = (value: string) => value.trim().replace(/^0x/i, '').toLowerCase();
  * Extracts the output note IDs committed to by a proposal's `txSummary`.
  *
  * Returns:
- * - `undefined` when `txSummary` is empty (legacy entry or test fixture without a summary);
- * - `[]` when `txSummary` is non-empty but fails to deserialize or its commitment does not
- *   equal `proposal.id` (proving the summary cannot back any claimed admin note);
+ * - `[]` when `txSummary` is empty, fails to deserialize, or its commitment does not
+ *   equal `proposal.id` (failing closed so no live proposal can bypass output-note checks);
  * - lowercase note ID strings otherwise.
  */
 export function extractProposalOutputNoteIds(
   proposal: Pick<Proposal, 'id' | 'txSummary'>,
   deserialize: (bytes: Uint8Array) => TransactionSummary = TransactionSummary.deserialize,
-): string[] | undefined {
-  if (!proposal.txSummary) return undefined;
+): string[] {
+  if (!proposal.txSummary) return [];
   let summary: TransactionSummary | undefined;
   try {
     summary = deserialize(base64ToBytes(proposal.txSummary));
@@ -49,4 +48,14 @@ export function extractProposalOutputNoteIds(
   } finally {
     summary?.free();
   }
+}
+
+/** True iff `proposal.txSummary` commits to `noteIdHex` (case- and `0x`-prefix-insensitive). */
+export function proposalCommitsOutputNote(
+  proposal: Pick<Proposal, 'id' | 'txSummary'>,
+  noteIdHex: string,
+  deserialize: (bytes: Uint8Array) => TransactionSummary = TransactionSummary.deserialize,
+): boolean {
+  const target = hex(noteIdHex);
+  return extractProposalOutputNoteIds(proposal, deserialize).some((id) => hex(id) === target);
 }

@@ -124,20 +124,31 @@ export function labelCheckScope(accountId: string | null | undefined): string | 
   return accountId.replace(/^0x/i, '').toLowerCase();
 }
 
+/** Looks up a label binding by normalized hex proposal id (handles case and optional `0x` prefix). */
+export function lookupLabelBinding<T>(
+  bindings: Readonly<Record<string, T>> | undefined,
+  proposalId: string,
+): T | undefined {
+  if (!bindings) return undefined;
+  if (Object.hasOwn(bindings, proposalId)) return bindings[proposalId];
+  const target = hex(proposalId);
+  for (const [key, value] of Object.entries(bindings)) {
+    if (hex(key) === target) return value;
+  }
+  return undefined;
+}
+
 /**
- * Keeps verified/unreadable label checks across a sync, drops transient unverifiable/checking
- * entries so they retry, and drops a mismatch only while the proposal is still due (never
- * hiding a proven forged description as muted history once it leaves the signable set).
+ * Keeps verified, unreadable, and proven mismatch label checks across a sync, dropping only
+ * transient unverifiable/checking entries so neither a sync error nor a nonce shift interrupting
+ * a re-check can hide a proven forged description as muted history.
  */
 export function bindingsToKeepAfterSync(
   bindings: Readonly<Record<string, LabelBindingState>>,
-  stillDueIds: ReadonlySet<string>,
 ): Record<string, LabelBindingState> {
   const kept: Record<string, LabelBindingState> = {};
   for (const [id, binding] of Object.entries(bindings)) {
-    if (binding.status === 'verified' || binding.status === 'unreadable') {
-      kept[id] = binding;
-    } else if (binding.status === 'mismatch' && !stillDueIds.has(id)) {
+    if (binding.status === 'verified' || binding.status === 'unreadable' || binding.status === 'mismatch') {
       kept[id] = binding;
     }
   }
@@ -147,7 +158,7 @@ export function bindingsToKeepAfterSync(
 /**
  * Decides what to do with a background `verifyAdminLabel` result when it completes:
  * - `'drop'` if the account or generation changed meanwhile;
- * - `'retry'` if a non-verified result raced with a nonce advance (avoid sticky false mismatches);
+ * - `'retry'` if a nonce-dependent non-verified result raced with a nonce advance (static `'unreadable'` always stores);
  * - `'store'` otherwise.
  */
 export function resolveBackgroundLabelResult(args: {
@@ -160,6 +171,6 @@ export function resolveBackgroundLabelResult(args: {
   status: LabelBinding['status'];
 }): 'drop' | 'retry' | 'store' {
   if (args.startGen !== args.currentGen || args.startScope !== args.currentScope) return 'drop';
-  if (args.status !== 'verified' && args.startNonce !== args.currentNonce) return 'retry';
+  if (args.status !== 'verified' && args.status !== 'unreadable' && args.startNonce !== args.currentNonce) return 'retry';
   return 'store';
 }

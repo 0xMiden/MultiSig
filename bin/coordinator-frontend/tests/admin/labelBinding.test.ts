@@ -145,7 +145,7 @@ describe('labelCheckScope (when label results are dropped)', () => {
 });
 
 describe('bindingsToKeepAfterSync', () => {
-  it('keeps verified and unreadable, drops unverifiable and checking, and drops mismatch only when still due', () => {
+  it('keeps verified, unreadable, and mismatch while dropping unverifiable and checking', () => {
     const bindings = {
       v: { status: 'verified' as const },
       u: { status: 'unreadable' as const, message: 'bad' },
@@ -154,14 +154,15 @@ describe('bindingsToKeepAfterSync', () => {
       mDue: { status: 'mismatch' as const, message: 'forged' },
       mOld: { status: 'mismatch' as const, message: 'forged-old' },
     };
-    const kept = bindingsToKeepAfterSync(bindings, new Set(['mDue']));
-    expect(Object.keys(kept).sort()).toEqual(['mOld', 'u', 'v']);
+    const kept = bindingsToKeepAfterSync(bindings);
+    expect(Object.keys(kept).sort()).toEqual(['mDue', 'mOld', 'u', 'v']);
+    expect(kept.mDue).toEqual(bindings.mDue);
     expect(kept.mOld).toEqual(bindings.mOld);
   });
 });
 
 describe('resolveBackgroundLabelResult', () => {
-  it('drops stale gen/scope, retries non-verified results after a nonce shift, and stores otherwise', () => {
+  it('drops stale gen/scope, retries transient results after a nonce shift, and stores static unreadable', () => {
     expect(resolveBackgroundLabelResult({
       startGen: 1, currentGen: 2, startScope: '0xa', currentScope: '0xa', startNonce: 5n, currentNonce: 5n, status: 'verified',
     })).toBe('drop');
@@ -171,6 +172,9 @@ describe('resolveBackgroundLabelResult', () => {
     expect(resolveBackgroundLabelResult({
       startGen: 1, currentGen: 1, startScope: '0xa', currentScope: '0xa', startNonce: 5n, currentNonce: 6n, status: 'mismatch',
     })).toBe('retry');
+    expect(resolveBackgroundLabelResult({
+      startGen: 1, currentGen: 1, startScope: '0xa', currentScope: '0xa', startNonce: 5n, currentNonce: 6n, status: 'unreadable',
+    })).toBe('store');
     expect(resolveBackgroundLabelResult({
       startGen: 1, currentGen: 1, startScope: '0xa', currentScope: '0xa', startNonce: 5n, currentNonce: 6n, status: 'verified',
     })).toBe('store');

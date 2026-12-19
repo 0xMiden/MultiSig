@@ -10,7 +10,7 @@ import { useAdminNoteConsumption } from '@/hooks/useAdminNoteConsumption';
 import { useMultisig } from '@/contexts/MultisigContext';
 import { useAdminTarget } from '@/contexts/AdminTargetContext';
 import { adminRowAction, canRetryExecution, noteRejection, type ConsumptionState } from '@/lib/admin/consumption';
-import { labelBindingDue, shownDescription } from '@/lib/admin/labelBinding';
+import { labelBindingDue, lookupLabelBinding, shownDescription } from '@/lib/admin/labelBinding';
 
 const STATE_LABELS: Record<ConsumptionState, string> = {
   created: 'Created',
@@ -46,13 +46,15 @@ function AdminProposalRow({ proposal, contractNoun }: { proposal: Proposal; cont
   // not `proposal.id`, which eslint correctly flags as redundant: each row is one component
   // instance per id via the list's `key`, so `proposal.id` never changes within it).
   const recipe = useMemo(() => (rawProposalType ? decodeRecipeLabel(rawProposalType) : null), [rawProposalType]);
-  const consumption = useAdminNoteConsumption(proposal, recipe);
-  const { state } = consumption;
   const { handleCancelProposal, handleHideProposal, cancelingProposal, handleExecuteProposal, executingProposal, labelBindings, accountNonce, accountOperationBusy } = useMultisig();
+  const binding = lookupLabelBinding(labelBindings, proposal.id);
+  const consumptionRecipe = binding?.status === 'mismatch' || binding?.status === 'unreadable' ? null : recipe;
+  const consumption = useAdminNoteConsumption(proposal, consumptionRecipe, binding?.status);
+  const { state } = consumption;
   const rowAction = adminRowAction(state);
   const rejection = noteRejection(contractNoun, consumption);
   // The label is the proposer's word until it was rebuilt into this proposal's transaction.
-  const display = shownDescription(labelBindings[proposal.id], labelBindingDue(proposal, accountNonce));
+  const display = shownDescription(binding, labelBindingDue(proposal, accountNonce));
   const { configured } = useAdminTarget();
   const unknownContract = recipe !== null && recipeContractStatus(recipe, configured) === 'unknown_contract';
 

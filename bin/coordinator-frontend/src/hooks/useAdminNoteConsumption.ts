@@ -4,7 +4,9 @@ import { useEffect, useState } from 'react';
 import type { Proposal } from '@openzeppelin/miden-multisig-client';
 import { useMultisig } from '@/contexts/MultisigContext';
 import { initAdminWasm } from '@/lib/admin/noteBuilders';
+import type { LabelBindingState } from '@/lib/admin/labelBinding';
 import type { AdminRecipe } from '@/lib/admin/recipe';
+import { proposalCommitsOutputNote } from '@/lib/admin/txSummaryNotes';
 import {
   deriveStateFromProposal,
   getNetworkNoteConsumption,
@@ -66,13 +68,14 @@ export type { AdminNoteConsumption };
 export function useAdminNoteConsumption(
   proposal: Proposal,
   recipe: AdminRecipe | null,
+  bindingStatus?: LabelBindingState['status'],
 ): AdminNoteConsumption {
   const { midenClient, accountNonce } = useMultisig();
   const baseState = deriveStateFromProposal(proposal, undefined, accountNonce);
   const [result, setResult] = useState<AdminNoteConsumption>({ state: baseState });
 
   useEffect(() => {
-    if (baseState !== 'executed' || !recipe || !midenClient) {
+    if (baseState !== 'executed' || !recipe || !midenClient || bindingStatus === 'mismatch' || bindingStatus === 'unreadable') {
       setResult({ state: baseState });
       return;
     }
@@ -86,7 +89,14 @@ export function useAdminNoteConsumption(
       let noteIdHex: string;
       try {
         await initAdminWasm();
+        if (cancelled) return;
         noteIdHex = resolveAdminNoteId(recipe);
+        if (!proposalCommitsOutputNote(proposal, noteIdHex)) {
+          if (!cancelled) {
+            setResult({ state: 'executed', checkError: 'The proposal summary does not commit to this admin note.' });
+          }
+          return;
+        }
       } catch (err) {
         // The note's id could not be worked out: its state is unknown, not failed.
         if (!cancelled) setResult({ state: 'executed', checkError: err instanceof Error ? err.message : String(err) });
@@ -108,7 +118,8 @@ export function useAdminNoteConsumption(
       cancelled = true;
       cancelPoll?.();
     };
-  }, [baseState, recipe, midenClient]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [baseState, recipe, midenClient, proposal.id, proposal.txSummary, bindingStatus]);
 
   return result;
 }
