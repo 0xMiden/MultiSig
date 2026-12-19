@@ -1296,6 +1296,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
             void requestAccountFunding(ms, { waitInBackground: true }).catch(() => {});
             try {
               await midenClient.sync();
+              setChainSyncs((n) => n + 1);
             } catch {
               /* non-fatal */
             }
@@ -1411,6 +1412,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
           await watchAccountNotes(midenClient, ms.accountId);
           try {
             await midenClient.sync();
+            setChainSyncs((n) => n + 1);
           } catch {
             /* non-fatal */
           }

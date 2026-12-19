@@ -6,7 +6,7 @@ import { getAdminTargets } from '@/config/adminConfig';
 import { initAdminWasm } from '@/lib/admin/noteBuilders';
 import { accountIdHexFromBech32 } from '@/lib/admin/directAction';
 import { evaluateRoles } from '@/lib/admin/roles';
-import { fetchFaucetBytes, observeAppSync, type AppSyncTracker } from '@/lib/admin/faucetAccount';
+import { canSyncContracts, fetchFaucetBytes, observeAppSync, type AppSyncTracker } from '@/lib/admin/faucetAccount';
 import type { TargetEvaluation } from '@/lib/admin/targetSelection';
 
 /** The per-target contract bytes, as the forms and guardrails consume them. */
@@ -30,7 +30,25 @@ export type AdminTargetsState =
 const QUIET_REREAD_MS = 30_000;
 
 export function useAdminTargets(): { state: AdminTargetsState; refresh: () => void } {
-  const { midenClient, multisig, walletSource, midenWalletSession, syncingState, chainSyncs, accountNonce } = useMultisig();
+  const {
+    midenClient,
+    multisig,
+    walletSource,
+    midenWalletSession,
+    syncingState,
+    loadingAccount,
+    creating,
+    chainSyncs,
+    accountNonce,
+  } = useMultisig();
+  const allowSync = canSyncContracts({
+    hasMultisig: Boolean(multisig),
+    loadingAccount,
+    creating,
+    syncingState,
+  });
+  const allowSyncRef = useRef(allowSync);
+  allowSyncRef.current = allowSync;
   const [state, setState] = useState<AdminTargetsState>({ status: 'idle' });
   const [tick, setTick] = useState(0);
   const refresh = useCallback(() => setTick((t) => t + 1), []);
@@ -60,12 +78,12 @@ export function useAdminTargets(): { state: AdminTargetsState; refresh: () => vo
   }, [syncingState, chainSyncs, reread]);
   const lastNonce = useRef(accountNonce);
   useEffect(() => {
-    if (lastNonce.current !== null && accountNonce !== null && accountNonce !== lastNonce.current) reread();
+    if (allowSync && lastNonce.current !== null && accountNonce !== null && accountNonce !== lastNonce.current) reread();
     lastNonce.current = accountNonce;
-  }, [accountNonce, reread]);
+  }, [accountNonce, allowSync, reread]);
   useEffect(() => {
     const timer = setInterval(() => {
-      if (document.visibilityState === 'visible') reread();
+      if (allowSyncRef.current && document.visibilityState === 'visible') reread();
     }, QUIET_REREAD_MS);
     return () => clearInterval(timer);
   }, [reread]);
@@ -86,11 +104,12 @@ export function useAdminTargets(): { state: AdminTargetsState; refresh: () => vo
     if (!silent) setState({ status: 'loading' });
     (async () => {
       await initAdminWasm();
+      if (cancelled) return;
       const breadAccountId = breadAddress ? accountIdHexFromBech32(breadAddress) : null;
       const evaluations = await Promise.all(
         getAdminTargets().map(async (target): Promise<TargetEvaluation> => {
           try {
-            const bytes = await fetchFaucetBytes(midenClient, target.contractId, { synced });
+            const bytes = await fetchFaucetBytes(midenClient, target.contractId, { synced, allowSync });
             return {
               target,
               status: 'ready',
@@ -118,7 +137,7 @@ export function useAdminTargets(): { state: AdminTargetsState; refresh: () => vo
     return () => {
       cancelled = true;
     };
-  }, [midenClient, multisig, breadAddress, tick, quietTick]);
+  }, [midenClient, multisig, breadAddress, allowSync, tick, quietTick]);
 
   return { state, refresh };
 }

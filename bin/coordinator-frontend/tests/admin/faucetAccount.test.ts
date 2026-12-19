@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Account } from '@miden-sdk/miden-sdk';
-import { fetchFaucetAccount, observeAppSync, type FaucetAccountClient } from '@/lib/admin/faucetAccount';
+import { canSyncContracts, fetchFaucetAccount, observeAppSync, type FaucetAccountClient } from '@/lib/admin/faucetAccount';
 
 const FAUCET = '0x4cbdcaffe75f0a317482224dae6436';
 
@@ -110,5 +110,61 @@ describe('observeAppSync', () => {
   it('reports a finished sync but no fresh store when the chain sync failed', () => {
     const started = observeAppSync(idle, true, 4).tracker;
     expect(observeAppSync(started, false, 4)).toMatchObject({ finished: true, justSynced: false });
+  });
+});
+
+describe('fetchFaucetAccount import dedup and sync policy', () => {
+  it('shares one in-flight import per (client, faucetId) and retries after failure', async () => {
+    let resolveFirst!: (a: Account) => void;
+    let calls = 0;
+    const { client, accounts } = fakeClient({
+      import: vi.fn(async () => {
+        calls += 1;
+        if (calls === 1) return new Promise<Account>((res) => { resolveFirst = res; });
+        return fakeAccount('retry-ok');
+      }),
+    });
+
+    const p1 = fetchFaucetAccount(client, FAUCET.toUpperCase());
+    const p2 = fetchFaucetAccount(client, FAUCET.toLowerCase());
+    await Promise.resolve();
+    await Promise.resolve();
+    resolveFirst(fakeAccount('first'));
+    await expect(Promise.all([p1, p2])).resolves.toEqual([fakeAccount('first'), fakeAccount('first')]);
+    expect(accounts.import).toHaveBeenCalledTimes(1);
+
+    // Failed import must not stay cached.
+    let failCalls = 0;
+    let rejectFail!: (err: Error) => void;
+    const client2 = fakeClient({
+      import: vi.fn(async () => {
+        failCalls += 1;
+        if (failCalls === 1) {
+          return new Promise<Account>((_res, rej) => { rejectFail = rej; });
+        }
+        return fakeAccount('after-fail');
+      }),
+    });
+    const f1 = fetchFaucetAccount(client2.client, FAUCET);
+    await Promise.resolve();
+    await Promise.resolve();
+    rejectFail(new Error('boom'));
+    await expect(f1).rejects.toThrow('boom');
+    await expect(fetchFaucetAccount(client2.client, FAUCET)).resolves.toEqual(fakeAccount('after-fail'));
+    expect(client2.accounts.import).toHaveBeenCalledTimes(2);
+  });
+
+  it('skips client.sync() when allowSync is false', async () => {
+    const { client, sync } = fakeClient({ get: vi.fn(async () => fakeAccount('local')) });
+    await expect(fetchFaucetAccount(client, FAUCET, { allowSync: false })).resolves.toEqual(fakeAccount('local'));
+    expect(sync).not.toHaveBeenCalled();
+  });
+
+  it('canSyncContracts permits syncing only when a multisig is loaded and idle', () => {
+    expect(canSyncContracts({ hasMultisig: false, loadingAccount: false, creating: false, syncingState: false })).toBe(false);
+    expect(canSyncContracts({ hasMultisig: true, loadingAccount: true, creating: false, syncingState: false })).toBe(false);
+    expect(canSyncContracts({ hasMultisig: true, loadingAccount: false, creating: true, syncingState: false })).toBe(false);
+    expect(canSyncContracts({ hasMultisig: true, loadingAccount: false, creating: false, syncingState: true })).toBe(false);
+    expect(canSyncContracts({ hasMultisig: true, loadingAccount: false, creating: false, syncingState: false })).toBe(true);
   });
 });
