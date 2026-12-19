@@ -559,7 +559,7 @@ describe('recordObserved and unchecked custom labels', () => {
       );
       const afterNonCustom = recordObserved(
         ACCT,
-        [{ ...proposal({ id: 'term', metadata: { proposalType: 'p2id', requiredSignatures: 3 } }), nonce: 7 } as unknown as Proposal],
+        [{ ...proposal({ id: 'term', metadata: { proposalType: 'p2id', requiredSignatures: 3 } as unknown as Proposal['metadata'] }), nonce: 7 } as unknown as Proposal],
         5000,
         new Set(),
         () => ['0xnote-backfill'],
