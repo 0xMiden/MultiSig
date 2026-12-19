@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   AccountId,
   FungibleAsset,
@@ -187,7 +187,16 @@ describe('latestCanonicalPrivateNotes', () => {
   it('never reports clear on fewer notes than Guardian lists, or without a summary', async () => {
     const listed = multisig([entry([{ noteType: 'private' }, { noteType: 'private' }])]);
     const { guardian } = guardianWith({ txSummary: { data: 'c3VtbWFyeQ==' } });
-    await expect(latestCanonicalPrivateNotes(listed, guardian, () => [privateNote()])).rejects.toThrow(/lists 2 private note\(s\).*only 1 could be read/);
+    const idFree = vi.fn();
+    const noteFree = vi.fn();
+    const fakeNote = {
+      id: () => ({ toString: () => '0x01', free: idFree }),
+      recipient: () => ({ script: () => ({ root: () => ({ toHex: () => '0x00', free: vi.fn() }), free: vi.fn() }), free: vi.fn() }),
+      free: noteFree,
+    } as unknown as Note;
+    await expect(latestCanonicalPrivateNotes(listed, guardian, () => [fakeNote])).rejects.toThrow(/lists 2 private note\(s\).*only 1 could be read/);
+    expect(idFree).toHaveBeenCalledTimes(1);
+    expect(noteFree).toHaveBeenCalledTimes(1);
     const { guardian: noSummary } = guardianWith({});
     await expect(latestCanonicalPrivateNotes(listed, noSummary)).rejects.toThrow(/no transaction summary/);
   });

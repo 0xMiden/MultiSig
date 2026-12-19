@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { Proposal } from '@openzeppelin/miden-multisig-client';
 import { encodeRecipeLabel, type AdminRecipe } from '@/lib/admin/recipe';
@@ -22,7 +23,7 @@ describe('a custom proposal\'s title outside the checked lists', () => {
   });
 
   it('is generic in the activity lists unless the label was verified', () => {
-    const activity = buildActivity({ txs: [], proposals: [custom('0xa'), custom('0xb')], dismissed: new Set(), entries: [], verified: new Set(['0xb']) });
+    const activity = buildActivity({ txs: [], proposals: [custom('0xa'), custom('0xb')], dismissed: new Set(), entries: [], verified: new Set([' 0XB ']) });
     expect(activity.proposals.map((p) => p.title)).toEqual(['Admin proposal (not checked)', 'Pause USDCx']);
   });
 });
@@ -52,6 +53,20 @@ describe('acceptExecutedMatches (a note seen on chain marks a proposal executed 
   // unlisted only because nothing was fetched, and a copied label would mark it executed.
   it('accepts nothing at all while the account nonce is unknown, listed or not', () => {
     expect(acceptExecutedMatches([match('0xgone')], [], null)).toEqual([]);
+  });
+
+  it('rejects an unlisted match with future nonce, mismatched/unreadable label, or block before boundBlockNum', () => {
+    const future = { ...match('0xgone'), nonce: 6 };
+    expect(acceptExecutedMatches([future], [], 5n)).toEqual([]);
+    const ok = { ...match('0xgone'), nonce: 5, boundBlockNum: 10, blockNum: 10 };
+    expect(acceptExecutedMatches([ok], [], 5n).map((m) => m.proposalId)).toEqual(['0xgone']);
+    expect(acceptExecutedMatches([{ ...ok, blockNum: 9 }], [], 5n)).toEqual([]);
+    expect(acceptExecutedMatches([{ ...ok, blockNum: undefined }], [], 5n)).toEqual([]);
+    expect(acceptExecutedMatches([ok], [], 5n, { 'xgone': { status: 'mismatch' } })).toEqual(acceptExecutedMatches([ok], [], 5n));
+    expect(acceptExecutedMatches([ok], [], 5n, { '0XGONE': { status: 'mismatch' } })).toEqual([]);
+    expect(acceptExecutedMatches([ok], [], 5n, { 'gone': { status: 'unreadable' } })).toEqual([]);
+    expect(acceptExecutedMatches([ok], [], 5n, { '0xgone': { status: 'mismatch' } })).toEqual([]);
+    expect(acceptExecutedMatches([ok], [], 5n, { '0xgone': { status: 'unreadable' } })).toEqual([]);
   });
 });
 
@@ -156,5 +171,41 @@ describe('openProposals (what lists and background work consider)', () => {
   it('leaves out finished proposals and the ones this browser discarded', () => {
     const list = [custom('0xa'), custom('0xb', { status: 'ready' }), custom('0xc', { status: 'finalized' }), custom('0xd')];
     expect(openProposals(list, new Set(['0xd'])).map((p) => p.id)).toEqual(['0xa', '0xb']);
+  });
+});
+
+describe('executedMatchesToRecord live txSummary guard', () => {
+  it('fails closed on missing noteIdHex/txNoteIds, empty/unreadable summary, or partial multi-note match, and accepts full match', () => {
+    const live = [
+      custom('0xcopied', { nonce: 6, txSummary: 'summary-other' }),
+      custom('0xunreadable', { nonce: 6, txSummary: 'summary-bad' }),
+      custom('0xempty', { nonce: 6, txSummary: 'summary-empty' }),
+      custom('0xpartial', { nonce: 6, txSummary: 'summary-two' }),
+      custom('0xreal', { nonce: 6, txSummary: 'summary-real' }),
+    ];
+    const matches = [
+      { proposalId: '0xcopied', noteIdHex: '0xAbCd', txNoteIds: ['0xAbCd'], nonce: 6 },
+      { proposalId: '0xunreadable', noteIdHex: '0xAbCd', txNoteIds: ['0xAbCd'], nonce: 6 },
+      { proposalId: '0xempty', noteIdHex: '0xAbCd', txNoteIds: ['0xAbCd'], nonce: 6 },
+      { proposalId: '0xpartial', noteIdHex: '0xAbCd', txNoteIds: ['0xAbCd'], nonce: 6 },
+      { proposalId: '0xreal', txNoteIds: ['0xAbCd'], nonce: 6 },
+      { proposalId: '0xreal', noteIdHex: '0xAbCd', nonce: 6 },
+      { proposalId: '0xreal', noteIdHex: '0xAbCd', txNoteIds: [' 0xABCD ', '0x9999'], nonce: 6 },
+    ];
+    const extract = (p: Proposal) => {
+      if (p.txSummary === 'summary-other') return ['0x9999'];
+      if (p.txSummary === 'summary-bad') return undefined;
+      if (p.txSummary === 'summary-empty') return [];
+      if (p.txSummary === 'summary-two') return ['0xabcd', '0xdef0'];
+      return [' 0xabcd '];
+    };
+    const recorded = executedMatchesToRecord(
+      matches,
+      { loadedAccountId: '0xms', proposalsAccountId: '0xms', proposals: live, accountNonce: 6n },
+      extract,
+    );
+    expect(recorded).toEqual([{ proposalId: '0xreal', noteIdHex: '0xAbCd', txNoteIds: [' 0xABCD ', '0x9999'], nonce: 6 }]);
+    const ctx = readFileSync(new URL('../../src/contexts/MultisigContext.tsx', import.meta.url), 'utf8');
+    expect(ctx).toContain('executedMatchesToRecord(executedOnChain, view, extractProposalOutputNoteIds)');
   });
 });

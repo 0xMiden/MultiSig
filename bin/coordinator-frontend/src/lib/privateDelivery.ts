@@ -98,7 +98,16 @@ export async function deliverCommittedNotes(
     let inclusionProof: NoteInclusionProof | undefined;
     for (let waited = 0; ; waited += pollMs) {
       if (!stillPending()) return 'dropped';
-      inclusionProof = await fetchProof(note.id());
+      const noteId = note.id();
+      try {
+        inclusionProof = await fetchProof(noteId);
+      } finally {
+        try {
+          (noteId as { free?: () => void } | undefined)?.free?.();
+        } catch {
+          // Best-effort WASM cleanup.
+        }
+      }
       if (inclusionProof) break;
       if (waited >= timeoutMs) throw new NoteNotOnChainError();
       await sleep(pollMs);

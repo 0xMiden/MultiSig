@@ -64,11 +64,14 @@ describe('an admin transaction whose proposal description was not checked', () =
   });
 
   // The history fetch captures descriptions once; a check that finishes later must still show.
-  it('takes its description from the live history, not from the fetch', () => {
+  it('takes its description from the live history, not from the fetch (including hex-normalized ids)', () => {
     const fetched = [tx({ txIdHex: '0xa', blockNum: 1, proposals: [unchecked] })];
     const live = [{ ...entry('p', 'executed'), proposalType: 'custom' as const, description: 'Pause USDCx' }];
     expect(withLiveDescriptions(fetched, live)[0].proposals[0].description).toBe('Pause USDCx');
     expect(withLiveDescriptions(fetched, [])[0].proposals[0].description).toBe(UNCHECKED_ADMIN_TITLE);
+    const mixedFetched = [tx({ txIdHex: '0xa', blockNum: 1, proposals: [{ ...unchecked, proposalId: ' abcd ' }] })];
+    const mixedLive = [{ ...entry('0xAbCd', 'executed'), proposalType: 'custom' as const, description: 'Pause USDCx' }];
+    expect(withLiveDescriptions(mixedFetched, mixedLive)[0].proposals[0].description).toBe('Pause USDCx');
   });
   it('returns the same list when no description changed', () => {
     const fetched = [tx({ txIdHex: '0xa', blockNum: 1, proposals: [unchecked] })];

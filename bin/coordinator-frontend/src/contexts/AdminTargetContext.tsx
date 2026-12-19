@@ -74,6 +74,10 @@ export function AdminTargetProvider({ children }: { children: ReactNode }) {
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 
+export function useOptionalAdminTarget(): AdminTargetContextValue | null {
+  return useContext(Ctx);
+}
+
 export function useAdminTarget(): AdminTargetContextValue {
   const v = useContext(Ctx);
   if (!v) throw new Error('useAdminTarget must be used inside AdminTargetProvider (admin mode only)');

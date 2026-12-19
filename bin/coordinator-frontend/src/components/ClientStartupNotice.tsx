@@ -9,7 +9,7 @@ import { useMultisig } from "@/contexts/MultisigContext";
  * so. If start-up fails, it shows the real reason and a Retry.
  */
 export function ClientStartupNotice() {
-  const { clientStartup, retryClientStartup } = useMultisig();
+  const { clientStartup, retryClientStartup, accountOperationBusy } = useMultisig();
   // Only mention start-up if it is noticeable, so fast (cached) starts don't flash a banner.
   const [slow, setSlow] = useState(false);
   useEffect(() => {
@@ -27,8 +27,9 @@ export function ClientStartupNotice() {
         </div>
         <button
           type="button"
+          disabled={accountOperationBusy}
           onClick={() => void retryClientStartup()}
-          className="min-h-8 shrink-0 rounded-[6px] bg-red-600 px-3 text-[12px] font-[500] text-white hover:bg-red-700"
+          className="min-h-8 shrink-0 rounded-[6px] bg-red-600 px-3 text-[12px] font-[500] text-white hover:bg-red-700 disabled:opacity-50 disabled:cursor-not-allowed"
         >
           Retry
         </button>

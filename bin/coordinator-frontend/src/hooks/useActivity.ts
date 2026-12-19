@@ -2,6 +2,7 @@
 
 import { useMemo } from 'react';
 import { useMultisig } from '@/contexts/MultisigContext';
+import { verifiedProposalIds } from '@/lib/admin/labelBinding';
 import { buildActivity, type Activity } from '@/lib/history/summary';
 import type { HistoryTx } from '@/hooks/useOnChainHistory';
 
@@ -21,7 +22,7 @@ export function useActivity(): ActivityView {
   const { state, refresh } = onChainHistory;
   const txs = 'txs' in state ? state.txs : NO_TXS;
   const verified = useMemo(
-    () => new Set(Object.entries(labelBindings).filter(([, b]) => b.status === 'verified').map(([id]) => id)),
+    () => verifiedProposalIds(labelBindings),
     [labelBindings],
   );
   const activity = useMemo(

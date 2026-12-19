@@ -1,5 +1,6 @@
 import type { Proposal } from '@openzeppelin/miden-multisig-client';
 import type { HistoryTx } from '@/hooks/useOnChainHistory';
+import { normalizeProposalId } from '@/lib/admin/labelBinding';
 import { describeProposal, UNCHECKED_ADMIN_TITLE, type ProposalHistoryEntry } from '@/lib/proposalHistory';
 
 /**
@@ -85,11 +86,12 @@ export function buildActivity({ txs, proposals, dismissed, entries, verified = n
       isSend: tx.notes.some((n) => n.role === 'other') && tx.notes.every((n) => n.role !== 'admin'),
     }));
 
+  const verifiedNorm = new Set([...verified].map(normalizeProposalId));
   const pending: ProposalRow[] = proposals
     .filter((p) => (p.status === 'pending' || p.status === 'ready') && !dismissed.has(p.id))
     .map((p) => ({
       id: p.id,
-      title: describeProposal(p, { labelVerified: verified.has(p.id) }),
+      title: describeProposal(p, { labelVerified: verifiedNorm.has(normalizeProposalId(p.id)) }),
       proposalType: p.metadata.proposalType,
       signatureCount: p.signatures?.length ?? 0,
       requiredSignatures: p.metadata.requiredSignatures ?? 0,
