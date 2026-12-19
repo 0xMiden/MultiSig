@@ -402,6 +402,7 @@ export interface MultisigContextValue {
   setError: (error: string | null) => void;
 
   // Wallet actions
+  runAccountAction: <T>(lockId: string, run: () => Promise<T>) => Promise<{ ok: true; value: T } | { ok: false }>;
   connectMidenWallet: () => Promise<void>;
   disconnectMidenWallet: () => Promise<void>;
   openParaModal: () => void;
@@ -509,6 +510,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
   }, []);
   const [registeringOnGuardian, setRegisteringOnGuardian] = useState(false);
   const [connectingGuardian, setConnectingGuardian] = useState(false);
+  const [walletActionBusy, setWalletActionBusy] = useState(false);
   const [startupGuardianConnecting, setStartupGuardianConnecting] = useState(false);
   const startingClientRef = useRef(false);
   const startupRunRef = useRef(0);
@@ -661,7 +663,24 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
   // Any account operation in flight: wallets and Guardian must not change under it.
   const accountOperationBusy = creating || loadingAccount || creatingProposal || importingProposal || Boolean(signingProposal)
     || Boolean(executingProposal) || Boolean(cancelingProposal) || releasingCandidate || syncingState || registeringOnGuardian
-    || connectingGuardian || privateSendProgress.step === "creating-proposal";
+    || connectingGuardian || walletActionBusy || privateSendProgress.step === "creating-proposal";
+
+  const runAccountAction = useCallback(async <T,>(
+    lockId: string,
+    run: () => Promise<T>,
+  ): Promise<{ ok: true; value: T } | { ok: false }> => {
+    if (accountOperationBusy || creatingRef.current || loadingAccountRef.current || !opLock.current.tryAcquire(lockId)) {
+      toast.error("Finish or cancel the current account operation before starting another wallet action.");
+      return { ok: false };
+    }
+    setWalletActionBusy(true);
+    try {
+      return { ok: true, value: await run() };
+    } finally {
+      opLock.current.release(lockId);
+      setWalletActionBusy(false);
+    }
+  }, [accountOperationBusy]);
 
   // A sync that fails on the nonce right after execute usually means Guardian
   // has not caught up. If the chain confirms the local state, show its config;
@@ -791,7 +810,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
   // mount) fails in that handler and leaves the wallet "not connected".
   const autoConnectAttempted = useRef(false);
   useEffect(() => {
-    if (!midenClient || autoConnectAttempted.current) return;
+    if (!midenClient || autoConnectAttempted.current || creatingRef.current || loadingAccountRef.current || opLock.current.holder !== null) return;
     autoConnectAttempted.current = true;
     const savedSource = localStorage.getItem("currentWalletSource");
     if (savedSource === "miden-wallet") {
@@ -799,7 +818,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         // Silently ignore auto-connect failures
       });
     }
-  }, [connectMidenWalletRaw, midenClient]);
+  }, [connectMidenWalletRaw, midenClient, accountOperationBusy]);
 
   // Null means "not connected": an external wallet source never borrows the
   // browser's local key.
@@ -965,18 +984,21 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
 
   /** "Start session" in the signer chip, after a decline, failure or expiry. */
   const startGuardianSession = useCallback(async () => {
-    const ownAccount = multisig && multisig.signerCommitment.toLowerCase() === activeCommitment?.toLowerCase();
-    const guardian = ownAccount ? multisigGuardian(multisig) : clientPartsRef.current?.multisigClient.guardianClient;
-    if (!guardian) return;
-    let walletSigner: Signer;
-    try {
-      walletSigner = createSigner(signer, activeScheme, buildExternalParams());
-    } catch (err) {
-      setGuardianSession({ phase: "failed", message: formatError(err) });
-      return;
-    }
-    await openGuardianSession(guardian, walletSigner, guardianUrl);
-  }, [multisig, activeCommitment, signer, activeScheme, buildExternalParams, openGuardianSession, guardianUrl]);
+    await runAccountAction("start-session", async () => {
+      const currentMs = multisigRef.current;
+      const ownAccount = currentMs && currentMs.signerCommitment.toLowerCase() === activeCommitment?.toLowerCase();
+      const guardian = ownAccount ? multisigGuardian(currentMs) : clientPartsRef.current?.multisigClient.guardianClient;
+      if (!guardian) return;
+      let walletSigner: Signer;
+      try {
+        walletSigner = createSigner(signer, activeScheme, buildExternalParams());
+      } catch (err) {
+        setGuardianSession({ phase: "failed", message: formatError(err) });
+        return;
+      }
+      await openGuardianSession(guardian, walletSigner, guardianUrlRef.current);
+    });
+  }, [runAccountAction, activeCommitment, signer, activeScheme, buildExternalParams, openGuardianSession]);
 
   /** Logout: every stored session key of this site is deleted, then every session is revoked. */
   const endGuardianSession = useCallback(async () => {
@@ -3061,21 +3083,33 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
   }, [walletSource, disconnectLedger, accountOperationBusy, clearLoadedAccount]);
 
   const connectMidenWallet = useCallback(async () => {
-    try {
-      await connectMidenWalletRaw();
-    } catch (err) {
-      toast.error(classifyWalletError(err));
-    }
-  }, [connectMidenWalletRaw]);
+    await runAccountAction("connect-wallet", async () => {
+      try {
+        await connectMidenWalletRaw();
+      } catch (err) {
+        toast.error(classifyWalletError(err));
+      }
+    });
+  }, [runAccountAction, connectMidenWalletRaw]);
 
   const disconnectMidenWallet = useCallback(async () => {
-    await disconnectMidenWalletRaw();
-    // Recreate the adapter so the next connect() gets a clean instance —
-    // the extension may leave window.midenWallet in a stale state after disconnect.
-    setMidenWalletAdapter(
-      new MidenWalletAdapter({ appName: "Miden Multisig" }),
-    );
-  }, [disconnectMidenWalletRaw]);
+    await runAccountAction("disconnect-wallet", async () => {
+      await disconnectMidenWalletRaw();
+      // Recreate the adapter so the next connect() gets a clean instance —
+      // the extension may leave window.midenWallet in a stale state after disconnect.
+      setMidenWalletAdapter(
+        new MidenWalletAdapter({ appName: "Miden Multisig" }),
+      );
+    });
+  }, [runAccountAction, disconnectMidenWalletRaw]);
+
+  const openParaModal = useCallback(() => {
+    if (accountOperationBusy || creatingRef.current || loadingAccountRef.current || opLock.current.holder !== null) {
+      toast.error("Finish or cancel the current account operation before connecting Para.");
+      return;
+    }
+    setParaModalOpen(true);
+  }, [accountOperationBusy]);
 
   // What consumers see: Guardian never finalizes a custom proposal, so the ones recorded as
   // executed are marked finalized here (markExecutedCustomProposals). Handlers keep reading
@@ -3191,9 +3225,10 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       dismissWarning: () => setPendingCandidateWarning(null),
       setError,
 
+      runAccountAction,
       connectMidenWallet,
       disconnectMidenWallet,
-      openParaModal: () => setParaModalOpen(true),
+      openParaModal,
       paraModalOpen,
       closeParaModal: () => setParaModalOpen(false),
 
@@ -3208,6 +3243,8 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       dismissStoreResetNotice,
       accountOperationBusy,
       startupGuardianConnecting,
+      runAccountAction,
+      openParaModal,
       ledger,
       setWalletSource,
       setLocalKeyScheme,

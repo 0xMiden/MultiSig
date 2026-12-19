@@ -33,7 +33,7 @@ function CopyIcon({ done }: { done: boolean }) {
  * it belongs to (each Ledger address has its own commitment).
  */
 export function SignerChip() {
-  const { walletSource, activeCommitment, activeScheme, ledger, guardianSession, startGuardianSession, guardianUrl } = useMultisig();
+  const { walletSource, activeCommitment, activeScheme, ledger, guardianSession, startGuardianSession, guardianUrl, accountOperationBusy } = useMultisig();
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
   const ref = useRef<HTMLDivElement>(null);
@@ -94,10 +94,10 @@ export function SignerChip() {
               hint={`Path ${ledgerAccount.path}. Reconnect this same address to sign with this commitment.`} />
           )}
           {walletSource === "ledger" && ledger.signer && (
-            <SignerAccounts signer={ledger.signer} guardianUrl={guardianUrl} copied={copied} onCopy={copy} />
+            <SignerAccounts signer={ledger.signer} guardianUrl={guardianUrl} busy={accountOperationBusy} copied={copied} onCopy={copy} />
           )}
           {guardianSession.phase !== "off" && (
-            <SessionStatus state={guardianSession} onStart={() => void startGuardianSession()} />
+            <SessionStatus state={guardianSession} busy={accountOperationBusy} onStart={() => void startGuardianSession()} />
           )}
         </div>
       )}
@@ -137,7 +137,7 @@ function untilText(expiresAt: number): string {
     : at.toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 }
 
-function SessionStatus({ state, onStart }: { state: SessionState; onStart: () => void }) {
+function SessionStatus({ state, busy, onStart }: { state: SessionState; busy: boolean; onStart: () => void }) {
   const text =
     state.phase === "active" ? `Active until ${untilText(state.expiresAt)}: Guardian requests do not ask your wallet.`
     : state.phase === "resuming" ? "Resuming this wallet's session…"
@@ -152,8 +152,8 @@ function SessionStatus({ state, onStart }: { state: SessionState; onStart: () =>
       <span className="text-[11px] font-[500] text-[#111]">Guardian session</span>
       <span className="text-[11px] text-[rgba(0,0,0,0.6)]">{text}</span>
       {canStart && (
-        <button type="button" onClick={onStart}
-          className="self-start text-[11px] font-[500] text-[#FF5500] underline underline-offset-2 hover:text-[#E64A00]">
+        <button type="button" disabled={busy} onClick={onStart}
+          className="self-start text-[11px] font-[500] text-[#FF5500] underline underline-offset-2 hover:text-[#E64A00] disabled:opacity-50 disabled:cursor-not-allowed">
           Start session
         </button>
       )}
@@ -193,20 +193,31 @@ type SignerAccountsState =
  * (one lookup approval on the device), each with its id and address to copy:
  * the values another admin needs to grant this signer's account a role.
  */
-function SignerAccounts({ signer, guardianUrl, copied, onCopy }: {
-  signer: Parameters<typeof lookupSignerAccounts>[1]; guardianUrl: string; copied: string | null; onCopy: (value: string, label: string) => void;
+function SignerAccounts({ signer, guardianUrl, busy, copied, onCopy }: {
+  signer: Parameters<typeof lookupSignerAccounts>[1]; guardianUrl: string; busy: boolean; copied: string | null; onCopy: (value: string, label: string) => void;
 }) {
+  const { runAccountAction } = useMultisig();
   const [state, setState] = useState<SignerAccountsState>({ status: "idle" });
+  const lookupGenRef = useRef(0);
   // Another Ledger address is another signer: its accounts are not these.
-  useEffect(() => { setState({ status: "idle" }); }, [signer]);
+  useEffect(() => {
+    lookupGenRef.current += 1;
+    setState({ status: "idle" });
+  }, [signer]);
 
   const find = async () => {
-    setState({ status: "loading" });
-    try {
-      setState({ status: "ready", accounts: await lookupSignerAccounts(lookupClientFor(guardianUrl), signer) });
-    } catch (err) {
-      setState({ status: "error", message: err instanceof Error ? err.message : String(err) });
-    }
+    if (busy) return;
+    const gen = ++lookupGenRef.current;
+    const outcome = await runAccountAction("lookup-signer-accounts", async () => {
+      setState({ status: "loading" });
+      try {
+        const accounts = await lookupSignerAccounts(lookupClientFor(guardianUrl), signer);
+        if (lookupGenRef.current === gen) setState({ status: "ready", accounts });
+      } catch (err) {
+        if (lookupGenRef.current === gen) setState({ status: "error", message: err instanceof Error ? err.message : String(err) });
+      }
+    });
+    if (!outcome.ok && lookupGenRef.current === gen) setState({ status: "idle" });
   };
 
   return (
@@ -215,7 +226,7 @@ function SignerAccounts({ signer, guardianUrl, copied, onCopy }: {
         <span className="text-[11px] font-[500] text-[#111]">Accounts this signer cosigns</span>
         <button
           type="button"
-          disabled={state.status === "loading"}
+          disabled={state.status === "loading" || busy}
           onClick={() => void find()}
           className="text-[11px] font-[500] text-[#FF5500] hover:text-[#E64A00] disabled:opacity-50"
         >
