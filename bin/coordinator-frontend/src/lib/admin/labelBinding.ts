@@ -123,3 +123,43 @@ export function labelCheckScope(accountId: string | null | undefined): string | 
   if (!accountId) return null;
   return accountId.replace(/^0x/i, '').toLowerCase();
 }
+
+/**
+ * Keeps verified/unreadable label checks across a sync, drops transient unverifiable/checking
+ * entries so they retry, and drops a mismatch only while the proposal is still due (never
+ * hiding a proven forged description as muted history once it leaves the signable set).
+ */
+export function bindingsToKeepAfterSync(
+  bindings: Readonly<Record<string, LabelBindingState>>,
+  stillDueIds: ReadonlySet<string>,
+): Record<string, LabelBindingState> {
+  const kept: Record<string, LabelBindingState> = {};
+  for (const [id, binding] of Object.entries(bindings)) {
+    if (binding.status === 'verified' || binding.status === 'unreadable') {
+      kept[id] = binding;
+    } else if (binding.status === 'mismatch' && !stillDueIds.has(id)) {
+      kept[id] = binding;
+    }
+  }
+  return kept;
+}
+
+/**
+ * Decides what to do with a background `verifyAdminLabel` result when it completes:
+ * - `'drop'` if the account or generation changed meanwhile;
+ * - `'retry'` if a non-verified result raced with a nonce advance (avoid sticky false mismatches);
+ * - `'store'` otherwise.
+ */
+export function resolveBackgroundLabelResult(args: {
+  startGen: number;
+  currentGen: number;
+  startScope: string | null;
+  currentScope: string | null;
+  startNonce: bigint | null;
+  currentNonce: bigint | null;
+  status: LabelBinding['status'];
+}): 'drop' | 'retry' | 'store' {
+  if (args.startGen !== args.currentGen || args.startScope !== args.currentScope) return 'drop';
+  if (args.status !== 'verified' && args.startNonce !== args.currentNonce) return 'retry';
+  return 'store';
+}

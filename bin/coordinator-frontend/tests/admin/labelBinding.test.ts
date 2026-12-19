@@ -1,6 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import { encodeRecipeLabel, type AdminRecipe } from '@/lib/admin/recipe';
-import { labelBindingDue, labelCheckScope, shownDescription, verifyAdminLabel } from '@/lib/admin/labelBinding';
+import {
+  bindingsToKeepAfterSync,
+  labelBindingDue,
+  labelCheckScope,
+  resolveBackgroundLabelResult,
+  shownDescription,
+  verifyAdminLabel,
+} from '@/lib/admin/labelBinding';
 
 const ACCOUNT = '0x4bee5b4b817054c102ff75615ca1c3';
 const ID = '0x' + 'ab'.repeat(32);
@@ -134,5 +141,41 @@ describe('labelCheckScope (when label results are dropped)', () => {
     expect(labelCheckScope('0xabc')).not.toBe(labelCheckScope('0xdef'));
     expect(labelCheckScope(null)).toBeNull();
     expect(labelCheckScope(undefined)).toBeNull();
+  });
+});
+
+describe('bindingsToKeepAfterSync', () => {
+  it('keeps verified and unreadable, drops unverifiable and checking, and drops mismatch only when still due', () => {
+    const bindings = {
+      v: { status: 'verified' as const },
+      u: { status: 'unreadable' as const, message: 'bad' },
+      e: { status: 'unverifiable' as const, message: 'rpc down' },
+      c: { status: 'checking' as const },
+      mDue: { status: 'mismatch' as const, message: 'forged' },
+      mOld: { status: 'mismatch' as const, message: 'forged-old' },
+    };
+    const kept = bindingsToKeepAfterSync(bindings, new Set(['mDue']));
+    expect(Object.keys(kept).sort()).toEqual(['mOld', 'u', 'v']);
+    expect(kept.mOld).toEqual(bindings.mOld);
+  });
+});
+
+describe('resolveBackgroundLabelResult', () => {
+  it('drops stale gen/scope, retries non-verified results after a nonce shift, and stores otherwise', () => {
+    expect(resolveBackgroundLabelResult({
+      startGen: 1, currentGen: 2, startScope: '0xa', currentScope: '0xa', startNonce: 5n, currentNonce: 5n, status: 'verified',
+    })).toBe('drop');
+    expect(resolveBackgroundLabelResult({
+      startGen: 1, currentGen: 1, startScope: '0xa', currentScope: '0xb', startNonce: 5n, currentNonce: 5n, status: 'verified',
+    })).toBe('drop');
+    expect(resolveBackgroundLabelResult({
+      startGen: 1, currentGen: 1, startScope: '0xa', currentScope: '0xa', startNonce: 5n, currentNonce: 6n, status: 'mismatch',
+    })).toBe('retry');
+    expect(resolveBackgroundLabelResult({
+      startGen: 1, currentGen: 1, startScope: '0xa', currentScope: '0xa', startNonce: 5n, currentNonce: 6n, status: 'verified',
+    })).toBe('store');
+    expect(resolveBackgroundLabelResult({
+      startGen: 1, currentGen: 1, startScope: '0xa', currentScope: '0xa', startNonce: 5n, currentNonce: 5n, status: 'mismatch',
+    })).toBe('store');
   });
 });
