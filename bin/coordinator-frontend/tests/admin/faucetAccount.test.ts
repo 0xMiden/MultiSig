@@ -1,6 +1,7 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import type { Account } from '@miden-sdk/miden-sdk';
-import { canSyncContracts, fetchFaucetAccount, observeAppSync, type FaucetAccountClient } from '@/lib/admin/faucetAccount';
+import { canSyncContracts, fetchFaucetAccount, observeAppSync, observeNonceChange, type FaucetAccountClient } from '@/lib/admin/faucetAccount';
 
 const FAUCET = '0x4cbdcaffe75f0a317482224dae6436';
 
@@ -165,6 +166,24 @@ describe('fetchFaucetAccount import dedup and sync policy', () => {
     expect(canSyncContracts({ hasMultisig: true, loadingAccount: true, creating: false, syncingState: false })).toBe(false);
     expect(canSyncContracts({ hasMultisig: true, loadingAccount: false, creating: true, syncingState: false })).toBe(false);
     expect(canSyncContracts({ hasMultisig: true, loadingAccount: false, creating: false, syncingState: true })).toBe(false);
-    expect(canSyncContracts({ hasMultisig: true, loadingAccount: false, creating: false, syncingState: false })).toBe(true);
+    expect(canSyncContracts({ hasMultisig: true, loadingAccount: false, creating: false, syncingState: false, registeringOnGuardian: true })).toBe(false);
+    expect(canSyncContracts({ hasMultisig: true, loadingAccount: false, creating: false, syncingState: false, registeringOnGuardian: false })).toBe(true);
+  });
+
+  it('observeNonceChange defers nonce advances observed while !allowSync until syncing is allowed', () => {
+    expect(observeNonceChange(1n, 2n, false)).toEqual({ last: 1n, changed: false });
+    expect(observeNonceChange(1n, 2n, true)).toEqual({ last: 2n, changed: true });
+    expect(observeNonceChange(2n, 2n, true)).toEqual({ last: 2n, changed: false });
+    expect(observeNonceChange(null, 2n, true)).toEqual({ last: 2n, changed: false });
+    expect(observeNonceChange(2n, null, true)).toEqual({ last: null, changed: false });
+  });
+
+  it('useAdminTargets keeps allowSync out of fetch deps and reads allowSyncRef after WASM init', () => {
+    const source = readFileSync(new URL('../../src/hooks/useAdminTargets.ts', import.meta.url), 'utf8');
+    expect(source).toMatch(/useMultisig\(\)[\s\S]*registeringOnGuardian,/);
+    expect(source).toMatch(/canSyncContracts\(\{[^}]*registeringOnGuardian,?\s*\}\)/);
+    expect(source).toMatch(/fetchFaucetBytes\(midenClient,\s*target\.contractId,\s*\{\s*synced,\s*allowSync:\s*allowSyncRef\.current\s*\}\)/);
+    expect(source).toContain('}, [midenClient, multisig, breadAddress, tick, quietTick]);');
+    expect(source).toContain('observeNonceChange(lastNonce.current, accountNonce, allowSync)');
   });
 });

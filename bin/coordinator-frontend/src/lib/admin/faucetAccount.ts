@@ -67,8 +67,15 @@ export function canSyncContracts(state: {
   loadingAccount: boolean;
   creating: boolean;
   syncingState: boolean;
+  registeringOnGuardian?: boolean;
 }): boolean {
-  return state.hasMultisig && !state.loadingAccount && !state.creating && !state.syncingState;
+  return (
+    state.hasMultisig
+    && !state.loadingAccount
+    && !state.creating
+    && !state.syncingState
+    && !state.registeringOnGuardian
+  );
 }
 
 const syncing = new WeakMap<FaucetAccountClient, Promise<unknown>>();
@@ -113,4 +120,17 @@ export function observeAppSync(
     return { tracker: { syncing: false, countAtStart: prev.countAtStart }, finished: true, justSynced: count > prev.countAtStart };
   }
   return { tracker: prev, finished: false, justSynced: false };
+}
+
+/**
+ * Tracks `accountNonce` across contract reads: advances observed while `!allowSync` leave `last`
+ * unchanged so the quiet reread fires once syncing is allowed again.
+ */
+export function observeNonceChange(
+  last: bigint | null,
+  current: bigint | null,
+  allowSync: boolean,
+): { last: bigint | null; changed: boolean } {
+  if (!allowSync) return { last, changed: false };
+  return { last: current, changed: last !== null && current !== null && current !== last };
 }

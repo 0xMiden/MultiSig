@@ -6,7 +6,7 @@ import { getAdminTargets } from '@/config/adminConfig';
 import { initAdminWasm } from '@/lib/admin/noteBuilders';
 import { accountIdHexFromBech32 } from '@/lib/admin/directAction';
 import { evaluateRoles } from '@/lib/admin/roles';
-import { canSyncContracts, fetchFaucetBytes, observeAppSync, type AppSyncTracker } from '@/lib/admin/faucetAccount';
+import { canSyncContracts, fetchFaucetBytes, observeAppSync, observeNonceChange, type AppSyncTracker } from '@/lib/admin/faucetAccount';
 import type { TargetEvaluation } from '@/lib/admin/targetSelection';
 
 /** The per-target contract bytes, as the forms and guardrails consume them. */
@@ -38,6 +38,7 @@ export function useAdminTargets(): { state: AdminTargetsState; refresh: () => vo
     syncingState,
     loadingAccount,
     creating,
+    registeringOnGuardian,
     chainSyncs,
     accountNonce,
   } = useMultisig();
@@ -46,6 +47,7 @@ export function useAdminTargets(): { state: AdminTargetsState; refresh: () => vo
     loadingAccount,
     creating,
     syncingState,
+    registeringOnGuardian,
   });
   const allowSyncRef = useRef(allowSync);
   allowSyncRef.current = allowSync;
@@ -78,8 +80,9 @@ export function useAdminTargets(): { state: AdminTargetsState; refresh: () => vo
   }, [syncingState, chainSyncs, reread]);
   const lastNonce = useRef(accountNonce);
   useEffect(() => {
-    if (allowSync && lastNonce.current !== null && accountNonce !== null && accountNonce !== lastNonce.current) reread();
-    lastNonce.current = accountNonce;
+    const next = observeNonceChange(lastNonce.current, accountNonce, allowSync);
+    lastNonce.current = next.last;
+    if (next.changed) reread();
   }, [accountNonce, allowSync, reread]);
   useEffect(() => {
     const timer = setInterval(() => {
@@ -109,7 +112,7 @@ export function useAdminTargets(): { state: AdminTargetsState; refresh: () => vo
       const evaluations = await Promise.all(
         getAdminTargets().map(async (target): Promise<TargetEvaluation> => {
           try {
-            const bytes = await fetchFaucetBytes(midenClient, target.contractId, { synced, allowSync });
+            const bytes = await fetchFaucetBytes(midenClient, target.contractId, { synced, allowSync: allowSyncRef.current });
             return {
               target,
               status: 'ready',
@@ -137,7 +140,7 @@ export function useAdminTargets(): { state: AdminTargetsState; refresh: () => vo
     return () => {
       cancelled = true;
     };
-  }, [midenClient, multisig, breadAddress, allowSync, tick, quietTick]);
+  }, [midenClient, multisig, breadAddress, tick, quietTick]);
 
   return { state, refresh };
 }
