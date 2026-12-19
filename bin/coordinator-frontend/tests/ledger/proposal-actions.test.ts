@@ -95,7 +95,7 @@ describe('signing is one operation at a time (Ledger, WASM and Guardian calls mu
 });
 
 describe('liveProposals (what background work and single-purpose checks consider)', () => {
-  const p = (id: string, status: string, nonce: number, verification: object = { status: 'verified' }) => ({ id, status, nonce, verification });
+  const p = (id: string, status: string, nonce: number, verification: { status: string; retryable?: boolean } = { status: 'verified' }) => ({ id, status, nonce, verification });
   const list = [
     p('open', 'pending', 6), p('ready', 'ready', 7), p('done', 'finalized', 4), p('gone', 'pending', 8),
     p('outdated', 'pending', 5), p('broken', 'ready', 9, { status: 'failed', retryable: false }),

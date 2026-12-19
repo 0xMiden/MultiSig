@@ -60,7 +60,7 @@ function customProposal(id: string, status: Proposal['status'] = 'pending'): Pro
 
 describe('describeProposal', () => {
   it('labels each built-in proposal type', () => {
-    expect(describeProposal(proposal({ id: 'a', metadata: { proposalType: 'p2id', description: '' } }))).toBe('Send transaction');
+    expect(describeProposal(proposal({ id: 'a', metadata: { proposalType: 'p2id', description: '', recipientId: '', faucetId: '', amount: '0' } }))).toBe('Send transaction');
     expect(describeProposal(proposal({ id: 'b', metadata: { proposalType: 'consume_notes', description: '', noteIds: [] } }))).toBe('Receive transaction');
     expect(describeProposal(proposal({ id: 'c', metadata: { proposalType: 'add_signer', description: '', targetThreshold: 2, targetSignerCommitments: [] } }))).toBe('Add signer');
     expect(describeProposal(proposal({ id: 'd', metadata: { proposalType: 'change_threshold', description: '', targetThreshold: 2, targetSignerCommitments: [] } }))).toBe('Change threshold');
