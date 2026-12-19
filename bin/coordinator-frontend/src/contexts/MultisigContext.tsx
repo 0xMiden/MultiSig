@@ -466,7 +466,13 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
     phase: "idle",
   });
 
-  const [guardianUrl, setGuardianUrl] = useState(GUARDIAN_ENDPOINT);
+  const [guardianUrl, setGuardianUrlState] = useState(GUARDIAN_ENDPOINT);
+  const guardianUrlRef = useRef(guardianUrl);
+  guardianUrlRef.current = guardianUrl;
+  const setGuardianUrl = useCallback((url: string) => {
+    guardianUrlRef.current = url;
+    setGuardianUrlState(url);
+  }, []);
   const [guardianStatus, setGuardianStatusState] = useState<
     "connected" | "connecting" | "error"
   >("connecting");
@@ -996,6 +1002,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       const blocked = deployedGuardianUrlProblem(url);
       if (blocked) return fail(blocked, !multisigClient);
       url = normalizeGuardianUrl(url) ?? url;
+      const previousGuardianUrl = guardianUrlRef.current;
       const activeMs = multisigRef.current;
       const isStartupConnect = clientParam !== undefined && activeMs === null;
       const lockId = isStartupConnect ? "connect-guardian-startup" : "connect-guardian";
@@ -1086,7 +1093,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
               labelBindingsRef.current,
               activeMs.listProposals(),
               reloadedMs.listProposals(),
-              url === guardianUrl,
+              url === previousGuardianUrl,
               checkedLabelsRef.current,
             );
             for (const key of [...checkedLabelsRef.current.keys()]) {
@@ -1116,7 +1123,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
                   labelBindingsRef.current,
                   activeMs.listProposals(),
                   activeMs.listProposals(),
-                  url === guardianUrl,
+                  url === previousGuardianUrl,
                   checkedLabelsRef.current,
                 );
                 for (const key of [...checkedLabelsRef.current.keys()]) {
@@ -1149,9 +1156,9 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         }
         const msg = formatError(err);
         // Switching failed before anything was replaced: keep the working Guardian.
-        if (multisigClient && url !== guardianUrl) {
+        if (multisigClient && url !== previousGuardianUrl) {
           setGuardianStatus("connected");
-          return fail(`Could not connect to ${url}: ${msg}. Still using ${guardianUrl}.`, false);
+          return fail(`Could not connect to ${url}: ${msg}. Still using ${previousGuardianUrl}.`, false);
         }
         setGuardianStatus("error");
         setGuardianCommitment("");
@@ -1203,6 +1210,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
           },
         });
         setMidenClient(client);
+        setMidenClient(client);
       }
 
       // Local keys need no Guardian: set them up first, so a Guardian failure
@@ -1233,7 +1241,8 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         }
       }
 
-      const connected = await connectToGuardianRef.current(guardianUrl, client);
+      const connected = await connectToGuardianRef.current(guardianUrlRef.current, client);
+      setMidenClient(client);
       if (startupRunRef.current === run) {
         if (!connected.ok) setStartupError(connected.error);
         // After connecting, which clears the account error.
@@ -1252,7 +1261,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         setStartupBuilding(false);
       }
     }
-  }, [guardianUrl]);
+  }, []);
 
   useEffect(() => {
     void startClient();
@@ -1395,7 +1404,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         setError(msg);
         throw new Error(msg);
       }
-      if (!guardianUrl.trim()) {
+      if (!guardianUrlRef.current.trim()) {
         const msg = "Set NEXT_PUBLIC_GUARDIAN_ENDPOINT to a Guardian 0.18 endpoint on the same Miden network.";
         setError(msg);
         throw new Error(msg);
@@ -1491,7 +1500,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
           if (multisigRef.current !== ms) return false;
           setGuardianRegistrationRequired(false);
           // Guardian grants sessions only to a cosigner: the first chance is now.
-          await openGuardianSession(multisigGuardian(ms), clientSigner, guardianUrl);
+          await openGuardianSession(multisigGuardian(ms), clientSigner, guardianUrlRef.current);
           if (multisigRef.current !== ms) return false;
           if (midenClient && ms.accountId) {
             await watchAccountNotes(midenClient, ms.accountId);
@@ -1550,7 +1559,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
 
   const handleLoad = useCallback(
     async (accountId: string, signatureScheme: SignatureScheme = walletSource === "ledger" ? "ecdsa" : "falcon") => {
-      if (!guardianUrl.trim()) {
+      if (!guardianUrlRef.current.trim()) {
         const msg = "Set NEXT_PUBLIC_GUARDIAN_ENDPOINT to a Guardian 0.18 endpoint on the same Miden network.";
         setError(msg);
         throw new Error(msg);
@@ -1597,7 +1606,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         // The Guardian session first (none on a reload, at most one approval),
         // so the load's own Guardian requests need no wallet: on Ledger they
         // would otherwise queue behind the grant on the device.
-        await openGuardianSession(multisigClient.guardianClient, clientSigner, guardianUrl);
+        await openGuardianSession(multisigClient.guardianClient, clientSigner, guardianUrlRef.current);
         if (accountSessionRun.current !== run) return false;
 
         let pendingRegistration = false;
