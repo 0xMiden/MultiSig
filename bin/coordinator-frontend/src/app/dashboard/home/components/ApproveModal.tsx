@@ -55,7 +55,10 @@ const ApproveModal = ({ open, onClose }: ApproveModalProps) => {
   }, []);
 
   useEffect(() => {
-    if (!open) batchRunRef.current += 1;
+    if (!open) {
+      batchRunRef.current += 1;
+      setBatchSigning(false);
+    }
   }, [open]);
 
   useEffect(() => {

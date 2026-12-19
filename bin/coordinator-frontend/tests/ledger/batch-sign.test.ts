@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { batchSignDisabled, signEach } from '../../src/lib/batchSign';
 import { createOperationLock } from '../../src/lib/proposalActions';
@@ -57,5 +58,18 @@ describe('batchSignDisabled', () => {
     expect(batchSignDisabled({ batchSigning: true, accountOperationBusy: false })).toBe(true);
     expect(batchSignDisabled({ batchSigning: false, accountOperationBusy: true })).toBe(true);
     expect(batchSignDisabled({ batchSigning: false, accountOperationBusy: false })).toBe(false);
+  });
+});
+
+describe('ApproveModal close effect', () => {
+  it('resets batchSigning to false when open becomes false so reopening never wedges the modal', () => {
+    const source = readFileSync(
+      new URL('../../src/app/dashboard/home/components/ApproveModal.tsx', import.meta.url),
+      'utf8',
+    );
+    const closeEffect = source.match(/useEffect\(\(\)\s*=>\s*\{\s*if\s*\(!open\)[\s\S]*?\},\s*\[open\]\);/);
+    expect(closeEffect?.[0]).toMatch(/batchRunRef\.current\s*\+=\s*1;/);
+    expect(closeEffect?.[0]).toMatch(/setBatchSigning\(false\);/);
+    expect(source).toMatch(/batchRunRef\.current\s*===\s*run\)\s*setBatchSigning\(false\);/);
   });
 });
