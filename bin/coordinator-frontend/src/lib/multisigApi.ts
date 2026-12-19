@@ -386,14 +386,6 @@ export function noteChainChecks(
   // The proof committedAt read, kept for the delivery that follows it. Handed
   // out once: sending a note consumes its proof.
   const proofs = new Map<string, NoteInclusionProof>();
-  const fetchProof = async (note: Note): Promise<NoteInclusionProof | undefined> => {
-    if (freed) throw new Error('NoteChainChecks is already closed');
-    const key = note.id().toString();
-    const kept = proofs.get(key);
-    if (!kept) return fetchProofById(note.id());
-    proofs.delete(key);
-    return kept;
-  };
   const freeProofSafe = (proof: { free(): void } | undefined) => {
     try {
       proof?.free();
@@ -401,17 +393,37 @@ export function noteChainChecks(
       // Best-effort WASM cleanup.
     }
   };
+  const fetchProof = async (note: Note): Promise<NoteInclusionProof | undefined> => {
+    if (freed) throw new Error('NoteChainChecks is already closed');
+    const noteId = note.id();
+    try {
+      const key = noteId.toString();
+      const kept = proofs.get(key);
+      if (!kept) return await fetchProofById(noteId);
+      proofs.delete(key);
+      return kept;
+    } finally {
+      freeProofSafe(noteId);
+    }
+  };
   return {
     fetchProof,
     fetchProofById,
     async committedAt(note: Note): Promise<number | undefined> {
-      const proof = await fetchProofById(note.id());
+      const noteId = note.id();
+      let proof: NoteInclusionProof | undefined;
+      let key: string;
+      try {
+        key = noteId.toString();
+        proof = await fetchProofById(noteId);
+      } finally {
+        freeProofSafe(noteId);
+      }
       if (!proof) return undefined;
       if (freed) {
         freeProofSafe(proof);
         return undefined;
       }
-      const key = note.id().toString();
       freeProofSafe(proofs.get(key));
       proofs.set(key, proof);
       return proof.location().blockNum();

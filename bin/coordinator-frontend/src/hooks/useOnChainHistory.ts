@@ -443,13 +443,18 @@ export function useOnChainHistory(
             if (role !== 'admin' && role !== 'other') continue;
             let kind: string | undefined;
             if (note.committed && note.isPublic) {
-              const noteId = NoteId.fromHex(note.noteIdHex);
+              let noteId: NoteId | undefined;
               try {
+                noteId = NoteId.fromHex(note.noteIdHex);
                 kind = await fetchNoteKind(client, noteId, kinds);
               } catch {
-                // The node no longer serves the note; the role label still applies.
+                // Malformed note id or note no longer served; the role label still applies.
               } finally {
-                noteId.free();
+                try {
+                  noteId?.free();
+                } catch {
+                  // Best-effort WASM cleanup.
+                }
               }
             }
             let consumption: NetworkNoteConsumption | undefined;

@@ -167,6 +167,31 @@ describe('direct RpcClient timeouts', () => {
     expect(free).toHaveBeenCalledTimes(1);
   });
 
+  it('frees NoteId handles returned by note.id() in noteChainChecks.fetchProof and committedAt', async () => {
+    const proof = { location: () => ({ blockNum: () => 99 }), free: vi.fn() } as unknown as NoteInclusionProof;
+    const createClient = vi.fn(() => ({
+      getNotesById: () => Promise.resolve([{ inclusionProof: proof, free: vi.fn() }]),
+      getNullifierCommitHeight: () => Promise.resolve(undefined),
+      free: vi.fn(),
+    }));
+    const checks = noteChainChecks('https://rpc.example', { timeoutMs: 500, createClient: createClient as never });
+    const idFrees: ReturnType<typeof vi.fn>[] = [];
+    const makeNote = () => ({
+      id: () => {
+        const f = vi.fn();
+        idFrees.push(f);
+        return { toString: () => '0xnote1', free: f };
+      },
+    }) as unknown as Note;
+
+    await expect(checks.committedAt(makeNote())).resolves.toBe(99);
+    await expect(checks.fetchProof(makeNote())).resolves.toBe(proof);
+    await expect(checks.fetchProof(makeNote())).resolves.toBe(proof);
+    expect(idFrees.length).toBeGreaterThan(0);
+    for (const f of idFrees) expect(f).toHaveBeenCalledTimes(1);
+    checks.free();
+  });
+
   it('frees FetchedNote entries in fetchNoteKind on normal return, error, and late timeout resolution', async () => {
     const f1 = vi.fn();
     const f2 = vi.fn();

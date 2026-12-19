@@ -63,6 +63,49 @@ describe('extractProposalOutputNoteIds', () => {
     expect(proposalCommitsOutputNote({ id: '0xabc', txSummary: 'AAAA' }, '0x01', () => makeSummary('0xdef', ['0x01']) as never)).toBe(false);
   });
 
+  it('frees remaining WASM Note handles when note.id(), noteId.free(), or note.free() throws', () => {
+    const makeNote = (opts: { id?: () => { toString: () => string; free: () => void }; free?: () => void }) => ({
+      id: opts.id ?? (() => ({ toString: () => '0x01', free: vi.fn() })),
+      free: opts.free ?? vi.fn(),
+    });
+    const run = (notes: ReturnType<typeof makeNote>[]) =>
+      extractProposalOutputNoteIds(
+        { id: '0xabc', txSummary: 'AAAA' },
+        () => ({
+          toCommitment: () => ({ toHex: () => '0xabc', free: vi.fn() }),
+          outputNotes: () => ({ notes: () => notes, free: vi.fn() }),
+          free: vi.fn(),
+        }) as never,
+      );
+
+    const n0IdThrow = vi.fn();
+    const n1IdThrow = vi.fn();
+    expect(run([
+      makeNote({ id: () => { throw new Error('id failed'); }, free: n0IdThrow }),
+      makeNote({ free: n1IdThrow }),
+    ])).toEqual([]);
+    expect(n0IdThrow).toHaveBeenCalledTimes(1);
+    expect(n1IdThrow).toHaveBeenCalledTimes(1);
+
+    const n0IdFreeThrow = vi.fn();
+    const n1IdFreeThrow = vi.fn();
+    expect(run([
+      makeNote({ id: () => ({ toString: () => '0xAA', free: () => { throw new Error('noteId free failed'); } }), free: n0IdFreeThrow }),
+      makeNote({ id: () => ({ toString: () => '0xBB', free: vi.fn() }), free: n1IdFreeThrow }),
+    ])).toEqual(['0xaa', '0xbb']);
+    expect(n0IdFreeThrow).toHaveBeenCalledTimes(1);
+    expect(n1IdFreeThrow).toHaveBeenCalledTimes(1);
+
+    const n0FreeThrow = vi.fn(() => { throw new Error('note0 free failed'); });
+    const n1AfterFreeThrow = vi.fn();
+    expect(run([
+      makeNote({ id: () => ({ toString: () => '0xCC', free: vi.fn() }), free: n0FreeThrow }),
+      makeNote({ id: () => ({ toString: () => '0xDD', free: vi.fn() }), free: n1AfterFreeThrow }),
+    ])).toEqual(['0xcc', '0xdd']);
+    expect(n0FreeThrow).toHaveBeenCalledTimes(1);
+    expect(n1AfterFreeThrow).toHaveBeenCalledTimes(1);
+  });
+
   it('AdminProposalList and useAdminNoteConsumption gate polling on binding status and committed note id', () => {
     const rowSource = readFileSync(new URL('../../src/app/dashboard/admin/components/AdminProposalList.tsx', import.meta.url), 'utf8');
     const hookSource = readFileSync(new URL('../../src/hooks/useAdminNoteConsumption.ts', import.meta.url), 'utf8');

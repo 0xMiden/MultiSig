@@ -30,13 +30,23 @@ export function extractProposalOutputNoteIds(
     try {
       const notes = outputNotes.notes();
       const ids: string[] = [];
-      for (const note of notes) {
-        const noteId = note.id();
-        try {
-          ids.push(noteId.toString().toLowerCase());
-        } finally {
-          noteId.free();
-          note.free();
+      let freedFrom = 0;
+      try {
+        for (let i = 0; i < notes.length; i += 1) {
+          const note = notes[i];
+          let noteId: ReturnType<typeof note.id> | undefined;
+          try {
+            noteId = note.id();
+            ids.push(noteId.toString().toLowerCase());
+          } finally {
+            try { noteId?.free(); } catch { /* ignore detached/already-freed handle */ }
+            freedFrom = i + 1;
+            try { note.free(); } catch { /* ignore detached/already-freed handle */ }
+          }
+        }
+      } finally {
+        for (let i = freedFrom; i < notes.length; i += 1) {
+          try { notes[i].free(); } catch { /* ignore detached/already-freed handle */ }
         }
       }
       return ids;

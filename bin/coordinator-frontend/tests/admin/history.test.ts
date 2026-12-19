@@ -347,3 +347,10 @@ describe('parseGrpcWebFrames', () => {
     expect(() => parseGrpcWebFrames(body)).toThrow(/grpc-status 3: block_to beyond tip/);
   });
 });
+
+describe('useOnChainHistory per-note NoteId parsing isolation', () => {
+  it('keeps NoteId.fromHex inside the per-note try/catch and guards noteId?.free() in finally', () => {
+    const src = readFileSync(new URL('../../src/hooks/useOnChainHistory.ts', import.meta.url), 'utf8');
+    expect(src).toMatch(/let noteId: NoteId \| undefined;\s*try \{\s*noteId = NoteId\.fromHex\(note\.noteIdHex\);\s*kind = await fetchNoteKind\(client, noteId, kinds\);\s*\} catch \{[\s\S]{0,140}\} finally \{\s*try \{\s*noteId\?\.free\(\);\s*\} catch \{/);
+  });
+});
