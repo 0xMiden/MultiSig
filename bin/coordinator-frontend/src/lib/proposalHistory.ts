@@ -119,7 +119,16 @@ export function loadHistory(accountId: string | null | undefined): HistoryMap {
     if (!raw) return {};
     const parsed = JSON.parse(raw) as unknown;
     if (!parsed || typeof parsed !== 'object') return {};
-    return parsed as HistoryMap;
+    const out: HistoryMap = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!v || typeof v !== 'object') continue;
+      const entry = { ...(v as Record<string, unknown>) };
+      if ('rawProposalType' in entry && typeof entry.rawProposalType !== 'string') {
+        delete entry.rawProposalType;
+      }
+      out[k] = entry as unknown as ProposalHistoryEntry;
+    }
+    return out;
   } catch {
     return {};
   }
@@ -223,7 +232,9 @@ export function recordObserved(
     const description = describeProposal(p, { labelVerified });
     const signatureCount = p.signatures?.length ?? 0;
     const requiredSignatures = p.metadata.requiredSignatures ?? existing?.requiredSignatures ?? 0;
-    const rawProposalType = p.metadata.proposalType === 'custom' ? p.metadata.rawProposalType : undefined;
+    const rawProposalType = p.metadata.proposalType === 'custom' && typeof p.metadata.rawProposalType === 'string'
+      ? p.metadata.rawProposalType
+      : undefined;
     const nonce = typeof p.nonce === 'number' ? p.nonce : undefined;
     const boundBlockNum = rawProposalType ? decodeRecipeLabel(rawProposalType)?.boundBlockNum : undefined;
     if (!existing) {

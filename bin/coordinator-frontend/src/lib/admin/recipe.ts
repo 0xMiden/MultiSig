@@ -211,6 +211,7 @@ export function encodeRecipeLabel(r: AdminRecipe): string {
  * mismatch is never ours).
  */
 export function decodeRecipeLabel(label: string): AdminRecipe | null {
+  if (typeof label !== 'string') return null;
   const kind = LABEL_PREFIXES.find((k) => label.startsWith(profileOf(k).labelPrefix));
   if (!kind) return null;
   try {

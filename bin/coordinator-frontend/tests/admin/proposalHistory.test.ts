@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import type { Proposal } from '@openzeppelin/miden-multisig-client';
-import { encodeRecipeLabel, type AdminRecipe } from '@/lib/admin/recipe';
+import { decodeRecipeLabel, encodeRecipeLabel, type AdminRecipe } from '@/lib/admin/recipe';
 import {
   describeProposal,
   loadHistory,
@@ -357,6 +357,48 @@ describe('recordObserved and unchecked custom labels', () => {
     expect(nonCustom['p-noncustom'].proposalType).toBe('p2id');
     expect(nonCustom['p-noncustom'].rawProposalType).toBeUndefined();
     expect(nonCustom['p-noncustom'].boundBlockNum).toBeUndefined();
+
+    // Non-string rawProposalType values (truthy and falsy) return null from decodeRecipeLabel,
+    // are dropped on loadHistory and recordObserved, and never block backfilling a valid string label.
+    expect(decodeRecipeLabel(123 as unknown as string)).toBeNull();
+    expect(decodeRecipeLabel({} as unknown as string)).toBeNull();
+    const malformedIncoming = recordObserved(
+      ACCT,
+      [
+        { ...customProposal('p-num'), metadata: { proposalType: 'custom', rawProposalType: 123 as unknown as string, requiredSignatures: 2 } } as unknown as Proposal,
+        { ...customProposal('p-false'), metadata: { proposalType: 'custom', rawProposalType: false as unknown as string, requiredSignatures: 2 } } as unknown as Proposal,
+      ],
+      11000,
+      new Set(),
+    );
+    expect(malformedIncoming['p-num'].rawProposalType).toBeUndefined();
+    expect(malformedIncoming['p-num'].boundBlockNum).toBeUndefined();
+    expect(malformedIncoming['p-false'].rawProposalType).toBeUndefined();
+    (globalThis as unknown as { window: { localStorage: MemoryStorage } }).window.localStorage.setItem(
+      `proposalHistory:${ACCT.toLowerCase()}`,
+      JSON.stringify({
+        'p-stored': {
+          id: 'p-stored',
+          proposalType: 'custom',
+          rawProposalType: 0,
+          description: 'Admin proposal (not checked)',
+          requiredSignatures: 2,
+          signatureCount: 1,
+          status: 'pending',
+          createdAt: 1,
+          updatedAt: 2,
+        },
+      }),
+    );
+    expect(loadHistory(ACCT)['p-stored'].rawProposalType).toBeUndefined();
+    const backfilledNonString = recordObserved(
+      ACCT,
+      [{ ...customProposal('p-stored'), metadata: { proposalType: 'custom', rawProposalType: goodLabel, requiredSignatures: 2 } } as unknown as Proposal],
+      12000,
+      new Set(),
+    );
+    expect(backfilledNonString['p-stored'].rawProposalType).toBe(goodLabel);
+    expect(backfilledNonString['p-stored'].boundBlockNum).toBe(42);
 
     // Legacy entry with nonce, boundBlockNum, and txOutputNoteIds omitted (undefined) backfills via ??.
     (globalThis as unknown as { window: { localStorage: MemoryStorage } }).window.localStorage.setItem(
