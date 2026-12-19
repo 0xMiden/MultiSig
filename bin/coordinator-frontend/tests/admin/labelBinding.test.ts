@@ -4,6 +4,7 @@ import { encodeRecipeLabel, type AdminRecipe } from '@/lib/admin/recipe';
 import {
   bindingsToKeepAfterSync,
   bindingsToKeepOnGuardianSwitch,
+  createSerialQueue,
   labelBindingDue,
   labelCheckScope,
   lookupLabelBinding,
@@ -236,7 +237,7 @@ describe('bindingsToKeepAfterSync', () => {
     expect(assertFn).toMatch(/const startGen = labelCheckGen\.current;/);
     expect(assertFn).toMatch(/if \(startGen === labelCheckGen\.current && labelCheckScope\(multisigRef\.current\?\.accountId\) === startScope\)/);
     expect(assertFn).toContain('mergeLabelBinding(prev, binding, "foreground")');
-    const bgEffect = ctx.match(/const labelCheckRunningGen = useRef[\s\S]*?\[multisig, midenClient, proposals, proposalsAccountId, dismissedProposalIds, accountNonce, accountOperationBusy, labelCheckDone, updateLabelBindings\]\);/)?.[0] ?? '';
+    const bgEffect = ctx.match(/const labelCheckQueueRef = useRef[\s\S]*?\[multisig, midenClient, proposals, proposalsAccountId, dismissedProposalIds, accountNonce, accountOperationBusy, labelCheckDone, updateLabelBindings\]\);/)?.[0] ?? '';
     expect(bgEffect).toContain('|| opLock.current.holder !== null');
     expect(bgEffect).toMatch(/if \(action === "retry"\) \{\s*if \(labelBindingsRef\.current\[nextKey\]\?\.status !== "checking"\) return;/);
     expect(bgEffect).toContain('mergeLabelBinding(prev, binding, "background")');
@@ -338,5 +339,47 @@ describe('resolveBackgroundLabelResult', () => {
     expect(resolveBackgroundLabelResult({
       startGen: 1, currentGen: 1, startScope: '0xa', currentScope: '0xa', startNonce: 5n, currentNonce: 5n, status: 'mismatch',
     })).toBe('store');
+  });
+});
+
+describe('createSerialQueue', () => {
+  it('serializes overlapping calls even after external generation bumps and recovers from rejections', async () => {
+    const queue = createSerialQueue();
+    let active = 0;
+    let maxActive = 0;
+    let finishFirst!: () => void;
+    const order: string[] = [];
+
+    const first = queue.run(async () => {
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      order.push('first:start');
+      await new Promise<void>((res) => { finishFirst = res; });
+      order.push('first:end');
+      active -= 1;
+      throw new Error('boom');
+    });
+    expect(queue.busy).toBe(true);
+
+    const second = queue.run(async () => {
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      order.push('second:start');
+      await Promise.resolve();
+      order.push('second:end');
+      active -= 1;
+      return 'ok';
+    });
+
+    await Promise.resolve();
+    expect(order).toEqual(['first:start']);
+    expect(maxActive).toBe(1);
+
+    finishFirst();
+    await expect(first).rejects.toThrow('boom');
+    await expect(second).resolves.toBe('ok');
+    expect(maxActive).toBe(1);
+    expect(order).toEqual(['first:start', 'first:end', 'second:start', 'second:end']);
+    expect(queue.busy).toBe(false);
   });
 });

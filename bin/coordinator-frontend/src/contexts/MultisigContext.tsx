@@ -32,6 +32,7 @@ import { buildAdminTransactionRequest, createAdminProposalWith, deriveAdminCommi
 import {
   bindingsToKeepAfterSync,
   bindingsToKeepOnGuardianSwitch,
+  createSerialQueue,
   labelBindingDue,
   labelCheckScope,
   lookupLabelBinding,
@@ -2222,7 +2223,9 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       const startScope = labelCheckScope(ms.accountId);
       const startGen = labelCheckGen.current;
       const key = normalizeProposalId(proposal.id);
-      const binding = await verifyAdminLabel(proposal, ms.accountId, (recipe) => deriveAdminCommitment(midenClient, ms.accountId, recipe));
+      const binding = await labelCheckQueueRef.current.run(() =>
+        verifyAdminLabel(proposal, ms.accountId, (recipe) => deriveAdminCommitment(midenClient, ms.accountId, recipe)),
+      );
       if (startGen === labelCheckGen.current && labelCheckScope(multisigRef.current?.accountId) === startScope) {
         const prev = lookupLabelBinding(labelBindingsRef.current, key);
         const merged = mergeLabelBinding(prev, binding, "foreground");
@@ -2238,7 +2241,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
 
   // The same check in the background, so the lists show a description only once it is verified.
   // One proposal at a time, and never while an operation runs: the rebuild executes in the VM.
-  const labelCheckRunningGen = useRef<number | null>(null);
+  const labelCheckQueueRef = useRef(createSerialQueue());
   // Bumped when a check ends, so the effect takes the next one even if nothing else changed (a
   // result dropped for an account that was left, for one).
   const [labelCheckDone, setLabelCheckDone] = useState(0);
@@ -2256,7 +2259,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       || !midenClient
       || accountOperationBusy
       || opLock.current.holder !== null
-      || labelCheckRunningGen.current === labelCheckGen.current
+      || labelCheckQueueRef.current.busy
       || accountNonce === null
       || !proposalsAccountId
       || labelCheckScope(proposalsAccountId) !== labelCheckScope(multisig.accountId)
@@ -2270,9 +2273,10 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
     const startGen = labelCheckGen.current;
     const startNonce = accountNonceRef.current;
     const startScope = labelCheckScope(multisig.accountId);
-    labelCheckRunningGen.current = startGen;
     updateLabelBindings({ ...labelBindingsRef.current, [nextKey]: { status: "checking" } });
-    void verifyAdminLabel(next, multisig.accountId, (recipe) => deriveAdminCommitment(midenClient, multisig.accountId, recipe))
+    void labelCheckQueueRef.current.run(() =>
+      verifyAdminLabel(next, multisig.accountId, (recipe) => deriveAdminCommitment(midenClient, multisig.accountId, recipe)),
+    )
       .then((binding) => {
         const action = resolveBackgroundLabelResult({
           startGen,
@@ -2300,7 +2304,6 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         updateLabelBindings({ ...labelBindingsRef.current, [nextKey]: merged });
       })
       .finally(() => {
-        if (labelCheckRunningGen.current === startGen) labelCheckRunningGen.current = null;
         setLabelCheckDone((n) => n + 1);
       });
   }, [multisig, midenClient, proposals, proposalsAccountId, dismissedProposalIds, accountNonce, accountOperationBusy, labelCheckDone, updateLabelBindings]);

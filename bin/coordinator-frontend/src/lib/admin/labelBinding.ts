@@ -180,6 +180,36 @@ export function verifiedProposalIdsKey(
   return [...verifiedProposalIds(bindings)].sort().join(',');
 }
 
+/** Single-flight async serializer: at most one task runs at a time and rejections never poison the queue. */
+export function createSerialQueue(): {
+  readonly busy: boolean;
+  run<T>(fn: () => Promise<T>): Promise<T>;
+} {
+  let tail: Promise<void> = Promise.resolve();
+  let inFlight = 0;
+  return {
+    get busy() {
+      return inFlight > 0;
+    },
+    run<T>(fn: () => Promise<T>): Promise<T> {
+      inFlight += 1;
+      const runTask = async (): Promise<T> => {
+        try {
+          return await fn();
+        } finally {
+          inFlight -= 1;
+        }
+      };
+      const result = tail.then(runTask, runTask);
+      tail = result.then(
+        () => {},
+        () => {},
+      );
+      return result;
+    },
+  };
+}
+
 /**
  * Merges a completed label check into the existing state for a proposal id:
  * - `'background'`: never overwrites a non-checking verdict with `'checking'`/`'unverifiable'`,
