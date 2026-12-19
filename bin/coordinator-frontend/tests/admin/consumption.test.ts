@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest';
-import { Note } from '@miden-sdk/miden-sdk';
+import { Note, NoteId } from '@miden-sdk/miden-sdk';
 import type { Proposal } from '@openzeppelin/miden-multisig-client';
 import { initSync } from '@/lib/usdcxAdminWasm/usdcx_admin_notes';
 import { __setInitializedForTests, buildAdminNoteBytes } from '@/lib/admin/noteBuilders';
@@ -270,5 +270,46 @@ describe('getNetworkNoteConsumption timeout', () => {
       const msg = err instanceof Error ? err.message : String(err);
       return /timed out/i.test(msg) && !/not\s*found/i.test(msg);
     });
+  });
+
+  it('frees noteId on normal/not_found/error, frees info on normal return, and frees late info on post-timeout resolve', async () => {
+    const noteIdFree = vi.fn();
+    const fromHexSpy = vi.spyOn(NoteId, 'fromHex').mockImplementation(() => ({ free: noteIdFree } as unknown as NoteId));
+    try {
+      const infoFree = vi.fn();
+      const ok = await getNetworkNoteConsumption('0x' + '1'.repeat(64), {
+        timeoutMs: 100,
+        rpc: { getNetworkNoteStatus: () => Promise.resolve({ status: 'NullifierCommitted', free: infoFree } as never) },
+      });
+      expect(ok).toEqual({ state: 'applied' });
+      expect(infoFree).toHaveBeenCalledTimes(1);
+      expect(noteIdFree).toHaveBeenCalledTimes(1);
+
+      const nf = await getNetworkNoteConsumption('0x' + '1'.repeat(64), {
+        timeoutMs: 100,
+        rpc: { getNetworkNoteStatus: () => Promise.reject(new Error('not found')) },
+      });
+      expect(nf).toBe('not_found');
+      expect(noteIdFree).toHaveBeenCalledTimes(2);
+
+      await expect(getNetworkNoteConsumption('0x' + '1'.repeat(64), {
+        timeoutMs: 100,
+        rpc: { getNetworkNoteStatus: () => Promise.reject(new Error('boom')) },
+      })).rejects.toThrow('boom');
+      expect(noteIdFree).toHaveBeenCalledTimes(3);
+
+      let resolveLate!: (v: unknown) => void;
+      const lateFree = vi.fn();
+      await expect(getNetworkNoteConsumption('0x' + '1'.repeat(64), {
+        timeoutMs: 20,
+        rpc: { getNetworkNoteStatus: () => new Promise((res) => { resolveLate = res; }) as never },
+      })).rejects.toThrow(/timed out/i);
+      expect(noteIdFree).toHaveBeenCalledTimes(4);
+      resolveLate({ status: 'Pending', free: lateFree });
+      await new Promise((r) => setTimeout(r, 10));
+      expect(lateFree).toHaveBeenCalledTimes(1);
+    } finally {
+      fromHexSpy.mockRestore();
+    }
   });
 });

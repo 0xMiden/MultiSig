@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { Proposal } from '@openzeppelin/miden-multisig-client';
 import { encodeRecipeLabel, type AdminRecipe } from '@/lib/admin/recipe';
@@ -170,5 +171,33 @@ describe('openProposals (what lists and background work consider)', () => {
   it('leaves out finished proposals and the ones this browser discarded', () => {
     const list = [custom('0xa'), custom('0xb', { status: 'ready' }), custom('0xc', { status: 'finalized' }), custom('0xd')];
     expect(openProposals(list, new Set(['0xd'])).map((p) => p.id)).toEqual(['0xa', '0xb']);
+  });
+});
+
+describe('executedMatchesToRecord live txSummary guard', () => {
+  it('fails closed when a live proposal summary omits m.noteIdHex or returns undefined, and accepts when present', () => {
+    const live = [
+      custom('0xcopied', { nonce: 6, txSummary: 'summary-other' }),
+      custom('0xunreadable', { nonce: 6, txSummary: 'summary-bad' }),
+      custom('0xreal', { nonce: 6, txSummary: 'summary-real' }),
+    ];
+    const matches = [
+      { proposalId: '0xcopied', noteIdHex: '0xAbCd', nonce: 6 },
+      { proposalId: '0xunreadable', noteIdHex: '0xAbCd', nonce: 6 },
+      { proposalId: '0xreal', noteIdHex: '0xAbCd', nonce: 6 },
+    ];
+    const extract = (p: Proposal) => {
+      if (p.txSummary === 'summary-other') return ['0x9999'];
+      if (p.txSummary === 'summary-bad') return undefined;
+      return [' 0xabcd '];
+    };
+    const recorded = executedMatchesToRecord(
+      matches,
+      { loadedAccountId: '0xms', proposalsAccountId: '0xms', proposals: live, accountNonce: 6n },
+      extract,
+    );
+    expect(recorded.map((m) => m.proposalId)).toEqual(['0xreal']);
+    const ctx = readFileSync(new URL('../../src/contexts/MultisigContext.tsx', import.meta.url), 'utf8');
+    expect(ctx).toContain('executedMatchesToRecord(executedOnChain, view, extractProposalOutputNoteIds)');
   });
 });

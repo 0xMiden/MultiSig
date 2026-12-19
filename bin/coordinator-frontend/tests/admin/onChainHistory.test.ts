@@ -4,6 +4,8 @@ import {
   deriveHistoryState,
   failHistoryLoad,
   patchHistoryRaw,
+  rawStateForAccount,
+  rejectedBindingIds,
   runHistoryScan,
   type RawOnChainHistoryState,
 } from '@/hooks/useOnChainHistory';
@@ -92,5 +94,34 @@ describe('useOnChainHistory split state helpers', () => {
     finishWasm();
     await expect(run).resolves.toBeNull();
     expect(getPage).not.toHaveBeenCalled();
+  });
+
+  it('rawStateForAccount hides another account for even one frame during a switch', () => {
+    const readyA: RawOnChainHistoryState = {
+      status: 'ready',
+      accountId: '0xAaA',
+      txs: [txA],
+      timestamps: {},
+      kinds: {},
+      consumptions: {},
+      chainTip: 110,
+      fetchedAt: 999,
+    };
+    expect(rawStateForAccount(readyA, 'aaa')).toBe(readyA);
+    expect(rawStateForAccount(readyA, '0xbbb')).toEqual({ status: 'idle', accountId: null });
+    expect(rawStateForAccount(readyA, null)).toEqual({ status: 'idle', accountId: null });
+  });
+
+  it('rejectedBindingIds normalizes ids and retains mismatch/unreadable even with duplicate verified keys', () => {
+    const key = rejectedBindingIds({
+      ' 0xBbB ': { status: 'mismatch' },
+      bbb: { status: 'verified' },
+      '0xAAA': { status: 'unreadable' },
+      ccc: { status: 'verified' },
+      ddd: { status: 'checking' },
+      eee: { status: 'unverifiable' },
+    });
+    expect(key).toBe('aaa,bbb');
+    expect(rejectedBindingIds(undefined)).toBe('');
   });
 });

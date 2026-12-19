@@ -269,12 +269,14 @@ export function canRetryExecution(state: ConsumptionState): boolean {
  * and a proposal missing from an empty list is not one Guardian dropped.
  */
 export function acceptExecutedMatches<
-  M extends { proposalId: string; nonce?: number; boundBlockNum?: number; blockNum?: number },
+  M extends { proposalId: string; noteIdHex?: string; nonce?: number; boundBlockNum?: number; blockNum?: number },
+  P extends { id: string; nonce: number } = { id: string; nonce: number },
 >(
   matches: readonly M[],
-  live: ReadonlyArray<{ id: string; nonce: number }>,
+  live: readonly P[],
   accountNonce: bigint | null,
   labelBindings?: Readonly<Record<string, { status: string }>>,
+  extractTxOutputNoteIds?: (proposal: P) => string[] | undefined,
 ): M[] {
   if (accountNonce === null) return [];
   return matches.filter((m) => {
@@ -284,6 +286,12 @@ export function acceptExecutedMatches<
       return false;
     }
     const listed = live.find((p) => sameId(p.id, m.proposalId));
+    // Fail closed for a live proposal whose committed summary omits m.noteIdHex or cannot be read
+    // (covers the same-commit window before a legacy history entry's txOutputNoteIds backfill lands).
+    if (listed && extractTxOutputNoteIds && m.noteIdHex !== undefined) {
+      const committed = extractTxOutputNoteIds(listed);
+      if (committed === undefined || !committed.some((id) => sameId(id, m.noteIdHex!))) return false;
+    }
     const proposalNonce = listed?.nonce ?? m.nonce;
     return proposalNonce !== undefined ? BigInt(proposalNonce) <= accountNonce : true;
   });
@@ -305,15 +313,16 @@ export interface LoadedAccountView<P> {
  * and every match would look like a proposal Guardian no longer lists.
  */
 export function executedMatchesToRecord<
-  M extends { proposalId: string; nonce?: number; boundBlockNum?: number; blockNum?: number },
+  M extends { proposalId: string; noteIdHex?: string; nonce?: number; boundBlockNum?: number; blockNum?: number },
   P extends { id: string; nonce: number },
 >(
   matches: readonly M[],
   view: LoadedAccountView<P>,
+  extractTxOutputNoteIds?: (proposal: P) => string[] | undefined,
 ): M[] {
   const { loadedAccountId, proposalsAccountId, proposals, accountNonce, labelBindings } = view;
   if (!loadedAccountId || !proposalsAccountId || !sameId(loadedAccountId, proposalsAccountId)) return [];
-  return acceptExecutedMatches(matches, proposals, accountNonce, labelBindings);
+  return acceptExecutedMatches(matches, proposals, accountNonce, labelBindings, extractTxOutputNoteIds);
 }
 
 /**

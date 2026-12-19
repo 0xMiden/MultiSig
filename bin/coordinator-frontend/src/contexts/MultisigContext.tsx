@@ -2297,7 +2297,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
     // lists at a nonce the account has not reached is not marked (acceptExecutedMatches), and
     // nothing is until Guardian's proposals and the nonce are in for this account.
     const view = { loadedAccountId, proposalsAccountId, proposals, accountNonce, labelBindings };
-    for (const m of executedMatchesToRecord(executedOnChain, view)) {
+    for (const m of executedMatchesToRecord(executedOnChain, view, extractProposalOutputNoteIds)) {
       map = recordExecuted(loadedAccountId, m.proposalId, m.txIdHex);
     }
     if (map) setProposalHistory(historyEntries(map));

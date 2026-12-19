@@ -330,6 +330,28 @@ export function indexKnownProposals(
   return claimNoteIds(pairs);
 }
 
+/** Returns `rawState` only when it belongs to `accountIdHex`, preventing a one-frame cross-account flash. */
+export function rawStateForAccount(
+  rawState: RawOnChainHistoryState,
+  accountIdHex: string | null | undefined,
+): RawOnChainHistoryState {
+  return rawState.accountId !== null && accountIdHex != null && sameHex(rawState.accountId, accountIdHex)
+    ? rawState
+    : RAW_IDLE;
+}
+
+/** Sorted comma-joined normalized ids whose binding includes `'mismatch'` or `'unreadable'`. */
+export function rejectedBindingIds(
+  labelBindings: Readonly<Record<string, Pick<LabelBindingState, 'status'>>> | undefined,
+): string {
+  if (!labelBindings) return '';
+  return [...new Set(
+    Object.entries(labelBindings)
+      .filter(([, b]) => b.status === 'mismatch' || b.status === 'unreadable')
+      .map(([id]) => normHex(id)),
+  )].sort().join(',');
+}
+
 /**
  * The account's on-chain transaction history, straight from the node: every transaction the
  * account executed (block, id, state commitments, notes consumed and created), with each output
@@ -461,22 +483,13 @@ export function useOnChainHistory(
 
   const { labelBindings, accountNonce = null } = opts;
   // Never project another account's rows for even one frame during an account switch.
-  const matchingRaw: RawOnChainHistoryState =
-    rawState.accountId !== null && accountIdHex !== null && sameHex(rawState.accountId, accountIdHex)
-      ? rawState
-      : RAW_IDLE;
+  const matchingRaw: RawOnChainHistoryState = rawStateForAccount(rawState, accountIdHex);
   // Keep the post-initAdminWasm() readiness gate: rawState only holds txs after WASM initialized.
   const hasTxs = 'txs' in matchingRaw && matchingRaw.txs.length > 0;
   const tags = useMemo(() => (hasTxs ? targetTags(feeFaucetId) : null), [hasTxs, feeFaucetId]);
   // Only rejected label statuses ('mismatch'/'unreadable') exclude entries from indexKnownProposals;
   // keying on their sorted normalized ids keeps 'checking'/'verified' transitions from rebuilding WASM notes.
-  const rejectedBindingIdsKey = labelBindings
-    ? Object.entries(labelBindings)
-        .filter(([, b]) => b.status === 'mismatch' || b.status === 'unreadable')
-        .map(([id]) => normHex(id))
-        .sort()
-        .join(',')
-    : '';
+  const rejectedBindingIdsKey = rejectedBindingIds(labelBindings);
   const known = useMemo<KnownProposalIndex>(() => {
     if (!hasTxs) return new Map();
     const rejected: Record<string, Pick<LabelBindingState, 'status'>> = {};
