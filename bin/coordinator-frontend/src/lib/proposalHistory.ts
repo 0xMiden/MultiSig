@@ -264,7 +264,12 @@ export function recordExecuted(
   txId?: string,
   now: number = Date.now(),
 ): HistoryMap {
-  return patchEntry(accountId, proposalId, { status: 'executed', txId }, now);
+  return patchEntry(
+    accountId,
+    proposalId,
+    txId !== undefined ? { status: 'executed', txId } : { status: 'executed' },
+    now,
+  );
 }
 
 /** Marks a proposal `discarded` (locally cancelled / abandoned) and persists. */

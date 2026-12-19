@@ -252,6 +252,11 @@ describe('recordObserved and unchecked custom labels', () => {
     expect(exec['0xAbCd'].status).toBe('executed');
     expect(exec['0xAbCd'].txId).toBe('0xtx1');
 
+    // Calling recordExecuted again without txId must preserve the persisted txId.
+    const execAgain = recordExecuted(ACCT, 'abcd', undefined, 3500);
+    expect(execAgain['0xAbCd'].txId).toBe('0xtx1');
+    expect(loadHistory(ACCT)['0xAbCd'].txId).toBe('0xtx1');
+
     // Discarding under another spelling must keep the executed record intact.
     const afterDiscard = recordDiscarded(ACCT, 'abcd', 4000);
     expect(afterDiscard['0xAbCd'].status).toBe('executed');
@@ -289,6 +294,17 @@ describe('recordObserved and unchecked custom labels', () => {
     const collapsed = recordDiscarded(ACCT, ' dead ', 5000);
     expect(Object.keys(collapsed)).toEqual(['0xDEAD']);
     expect(collapsed['0xDEAD']).toMatchObject({
+      status: 'executed',
+      txId: '0xfinal',
+      description: 'Set max supply',
+      nonce: 5,
+      boundBlockNum: 42,
+      txOutputNoteIds: ['0xnote'],
+      createdAt: 100,
+    });
+    const persisted = loadHistory(ACCT);
+    expect(Object.keys(persisted)).toEqual(['0xDEAD']);
+    expect(persisted['0xDEAD']).toMatchObject({
       status: 'executed',
       txId: '0xfinal',
       description: 'Set max supply',
