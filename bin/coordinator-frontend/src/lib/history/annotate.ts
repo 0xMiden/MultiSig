@@ -73,6 +73,7 @@ export interface ProposalMatch extends KnownProposal {
   noteIdHex: string;
   txIdHex: string;
   blockNum: number;
+  txNoteIds?: readonly string[];
 }
 
 /**
@@ -110,7 +111,7 @@ export function matchProposals(
       }
       if (accountNonce !== null && k.nonce !== undefined && BigInt(k.nonce) > accountNonce) continue;
       const list = out.get(tx.txIdHex) ?? [];
-      list.push({ ...k, noteIdHex: note.noteIdHex, txIdHex: tx.txIdHex, blockNum: tx.blockNum });
+      list.push({ ...k, noteIdHex: note.noteIdHex, txIdHex: tx.txIdHex, blockNum: tx.blockNum, txNoteIds: [...txNoteIds] });
       out.set(tx.txIdHex, list);
     }
   }

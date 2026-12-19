@@ -175,20 +175,28 @@ describe('openProposals (what lists and background work consider)', () => {
 });
 
 describe('executedMatchesToRecord live txSummary guard', () => {
-  it('fails closed when a live proposal summary omits m.noteIdHex or returns undefined, and accepts when present', () => {
+  it('fails closed on missing noteIdHex/txNoteIds, empty/unreadable summary, or partial multi-note match, and accepts full match', () => {
     const live = [
       custom('0xcopied', { nonce: 6, txSummary: 'summary-other' }),
       custom('0xunreadable', { nonce: 6, txSummary: 'summary-bad' }),
+      custom('0xempty', { nonce: 6, txSummary: 'summary-empty' }),
+      custom('0xpartial', { nonce: 6, txSummary: 'summary-two' }),
       custom('0xreal', { nonce: 6, txSummary: 'summary-real' }),
     ];
     const matches = [
-      { proposalId: '0xcopied', noteIdHex: '0xAbCd', nonce: 6 },
-      { proposalId: '0xunreadable', noteIdHex: '0xAbCd', nonce: 6 },
+      { proposalId: '0xcopied', noteIdHex: '0xAbCd', txNoteIds: ['0xAbCd'], nonce: 6 },
+      { proposalId: '0xunreadable', noteIdHex: '0xAbCd', txNoteIds: ['0xAbCd'], nonce: 6 },
+      { proposalId: '0xempty', noteIdHex: '0xAbCd', txNoteIds: ['0xAbCd'], nonce: 6 },
+      { proposalId: '0xpartial', noteIdHex: '0xAbCd', txNoteIds: ['0xAbCd'], nonce: 6 },
+      { proposalId: '0xreal', txNoteIds: ['0xAbCd'], nonce: 6 },
       { proposalId: '0xreal', noteIdHex: '0xAbCd', nonce: 6 },
+      { proposalId: '0xreal', noteIdHex: '0xAbCd', txNoteIds: [' 0xABCD ', '0x9999'], nonce: 6 },
     ];
     const extract = (p: Proposal) => {
       if (p.txSummary === 'summary-other') return ['0x9999'];
       if (p.txSummary === 'summary-bad') return undefined;
+      if (p.txSummary === 'summary-empty') return [];
+      if (p.txSummary === 'summary-two') return ['0xabcd', '0xdef0'];
       return [' 0xabcd '];
     };
     const recorded = executedMatchesToRecord(
@@ -196,7 +204,7 @@ describe('executedMatchesToRecord live txSummary guard', () => {
       { loadedAccountId: '0xms', proposalsAccountId: '0xms', proposals: live, accountNonce: 6n },
       extract,
     );
-    expect(recorded.map((m) => m.proposalId)).toEqual(['0xreal']);
+    expect(recorded).toEqual([{ proposalId: '0xreal', noteIdHex: '0xAbCd', txNoteIds: [' 0xABCD ', '0x9999'], nonce: 6 }]);
     const ctx = readFileSync(new URL('../../src/contexts/MultisigContext.tsx', import.meta.url), 'utf8');
     expect(ctx).toContain('executedMatchesToRecord(executedOnChain, view, extractProposalOutputNoteIds)');
   });

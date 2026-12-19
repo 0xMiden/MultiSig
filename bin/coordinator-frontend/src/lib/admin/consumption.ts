@@ -269,7 +269,7 @@ export function canRetryExecution(state: ConsumptionState): boolean {
  * and a proposal missing from an empty list is not one Guardian dropped.
  */
 export function acceptExecutedMatches<
-  M extends { proposalId: string; noteIdHex?: string; nonce?: number; boundBlockNum?: number; blockNum?: number },
+  M extends { proposalId: string; noteIdHex?: string; txNoteIds?: readonly string[]; nonce?: number; boundBlockNum?: number; blockNum?: number },
   P extends { id: string; nonce: number } = { id: string; nonce: number },
 >(
   matches: readonly M[],
@@ -286,11 +286,18 @@ export function acceptExecutedMatches<
       return false;
     }
     const listed = live.find((p) => sameId(p.id, m.proposalId));
-    // Fail closed for a live proposal whose committed summary omits m.noteIdHex or cannot be read
-    // (covers the same-commit window before a legacy history entry's txOutputNoteIds backfill lands).
-    if (listed && extractTxOutputNoteIds && m.noteIdHex !== undefined) {
+    // Fail closed for a live proposal when match note metadata is missing, its committed summary
+    // cannot be read, or any committed output note is missing from the matched transaction.
+    if (listed && extractTxOutputNoteIds) {
+      if (m.noteIdHex === undefined || m.txNoteIds === undefined) return false;
       const committed = extractTxOutputNoteIds(listed);
-      if (committed === undefined || !committed.some((id) => sameId(id, m.noteIdHex!))) return false;
+      if (
+        committed === undefined
+        || !committed.some((id) => sameId(id, m.noteIdHex!))
+        || !committed.every((id) => m.txNoteIds!.some((t) => sameId(t, id)))
+      ) {
+        return false;
+      }
     }
     const proposalNonce = listed?.nonce ?? m.nonce;
     return proposalNonce !== undefined ? BigInt(proposalNonce) <= accountNonce : true;
@@ -313,7 +320,7 @@ export interface LoadedAccountView<P> {
  * and every match would look like a proposal Guardian no longer lists.
  */
 export function executedMatchesToRecord<
-  M extends { proposalId: string; noteIdHex?: string; nonce?: number; boundBlockNum?: number; blockNum?: number },
+  M extends { proposalId: string; noteIdHex?: string; txNoteIds?: readonly string[]; nonce?: number; boundBlockNum?: number; blockNum?: number },
   P extends { id: string; nonce: number },
 >(
   matches: readonly M[],

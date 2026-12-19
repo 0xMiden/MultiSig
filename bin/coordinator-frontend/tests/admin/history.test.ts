@@ -207,14 +207,16 @@ describe('indexKnownProposals copycat defenses', () => {
 
   it('rejects copycat txOutputNoteIds, foreign senderAccountId, and mismatch/unreadable labelBindings', () => {
     const noteId = Note.deserialize(buildAdminNoteBytes(recipe)).id().toString().toLowerCase();
+    // Legacy entries lacking txOutputNoteIds must fail closed so copied/forged labels cannot match unlisted notes.
+    expect(indexKnownProposals([entry()]).size).toBe(0);
     expect(indexKnownProposals([entry({ txOutputNoteIds: ['0x' + '9'.repeat(64)] })]).size).toBe(0);
     expect(indexKnownProposals([entry({ txOutputNoteIds: [] })]).size).toBe(0);
-    expect(indexKnownProposals([entry()], { accountIdHex: '0x020202000202021102020202020202' }).size).toBe(0);
-    expect(indexKnownProposals([entry()], { labelBindings: { 'p-copycat': { status: 'mismatch' } } }).size).toBe(0);
-    expect(indexKnownProposals([entry()], { labelBindings: { 'p-copycat': { status: 'unreadable' } } }).size).toBe(0);
+    expect(indexKnownProposals([entry({ txOutputNoteIds: [noteId] })], { accountIdHex: '0x020202000202021102020202020202' }).size).toBe(0);
+    expect(indexKnownProposals([entry({ txOutputNoteIds: [noteId] })], { labelBindings: { 'p-copycat': { status: 'mismatch' } } }).size).toBe(0);
+    expect(indexKnownProposals([entry({ txOutputNoteIds: [noteId] })], { labelBindings: { 'p-copycat': { status: 'unreadable' } } }).size).toBe(0);
     // Normalized hex key lookup catches mismatched case / 0x prefix in labelBindings.
-    expect(indexKnownProposals([entry({ id: '0xabc1' })], { labelBindings: { 'ABC1': { status: 'mismatch' } } }).size).toBe(0);
-    expect(indexKnownProposals([entry({ id: '0xabc1' })], { labelBindings: { '0XABC1': { status: 'unreadable' } } }).size).toBe(0);
+    expect(indexKnownProposals([entry({ id: '0xabc1', txOutputNoteIds: [noteId] })], { labelBindings: { 'ABC1': { status: 'mismatch' } } }).size).toBe(0);
+    expect(indexKnownProposals([entry({ id: '0xabc1', txOutputNoteIds: [noteId] })], { labelBindings: { '0XABC1': { status: 'unreadable' } } }).size).toBe(0);
 
     const ok = indexKnownProposals(
       [entry({ nonce: 5, boundBlockNum: 42, txOutputNoteIds: [noteId] })],

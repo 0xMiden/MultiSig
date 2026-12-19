@@ -317,7 +317,7 @@ export function indexKnownProposals(
       } finally {
         note.free();
       }
-      if (e.txOutputNoteIds !== undefined && !e.txOutputNoteIds.some((id) => sameHex(id, noteIdHex))) {
+      if (e.txOutputNoteIds === undefined || !e.txOutputNoteIds.some((id) => sameHex(id, noteIdHex))) {
         continue;
       }
       pairs.push([e, noteIdHex]);
