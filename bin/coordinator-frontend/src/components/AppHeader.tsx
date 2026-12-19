@@ -20,6 +20,7 @@ export function AppHeader() {
     setLocalKeyScheme,
     paraSession,
     midenWalletSession,
+    connectingMidenWallet,
     connectMidenWallet,
     disconnectMidenWallet,
     openParaModal,
@@ -148,7 +149,14 @@ export function AppHeader() {
                   </div>
                 )}
 
-                {midenWalletSession.connected ? (
+                {connectingMidenWallet ? (
+                  <button
+                    onClick={() => void disconnectMidenWallet()}
+                    className="w-full text-left px-3 py-2 text-[11px] rounded-sm border border-red-300 text-red-600 hover:bg-red-50"
+                  >
+                    CANCEL BREAD
+                  </button>
+                ) : midenWalletSession.connected ? (
                   <div className="flex items-center gap-1">
                     <button
                       onClick={() => { setWalletSource('miden-wallet'); setWalletPopoverOpen(false); }}

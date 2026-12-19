@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canExecute, createOperationLock, getProposalActionState, liveProposals, singleSignerReceivePending, proposalButtonBusy, proposalsToVerify } from '../../src/lib/proposalActions';
+import { canExecute, createOperationLock, createSubmitGuard, getProposalActionState, liveProposals, singleSignerReceivePending, proposalButtonBusy, proposalsToVerify } from '../../src/lib/proposalActions';
 
 const SIGNER = `0x${'1'.repeat(64)}`;
 const config = { threshold: 2, signerCommitments: [SIGNER], procedureThresholds: [] } as never;
@@ -130,5 +130,35 @@ describe('singleSignerReceivePending (whether asking for single-signer receive a
   it('ignores other threshold proposals', () => {
     const other = { ...ask('a', 6), metadata: { proposalType: 'update_procedure_threshold', targetProcedure: 'receive_asset', targetThreshold: 2 } };
     expect(singleSignerReceivePending([other], new Set(), 5n)).toBe(false);
+  });
+});
+
+describe('createSubmitGuard (same-tick double clicks before React disables the button)', () => {
+  it('runs one async submission at a time and resets after resolve or reject', async () => {
+    const guard = createSubmitGuard();
+    let release!: () => void;
+    let calls = 0;
+    const first = guard.run(async () => {
+      calls += 1;
+      await new Promise<void>((resolve) => { release = resolve; });
+      return 'ok';
+    });
+    const second = guard.run(async () => {
+      calls += 1;
+      return 'dup';
+    });
+
+    expect(calls).toBe(1);
+    expect(guard.active).toBe(true);
+    expect(await second).toEqual({ ran: false });
+    expect(guard.active).toBe(true);
+
+    release();
+    expect(await first).toEqual({ ran: true, value: 'ok' });
+    expect(guard.active).toBe(false);
+
+    await expect(guard.run(() => Promise.reject(new Error('boom')))).rejects.toThrow('boom');
+    expect(guard.active).toBe(false);
+    expect(await guard.run(async () => 'retry')).toEqual({ ran: true, value: 'retry' });
   });
 });

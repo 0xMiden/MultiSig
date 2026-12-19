@@ -88,3 +88,13 @@ export function describeExecutionError(err: unknown, prefix: string): string {
 function sentence(text: string): string {
   return /[.!?…]$/.test(text) ? text : `${text}.`;
 }
+
+/** The message to show for an operation's error: a user-facing one as it is, anything else via `describe`. */
+export function operationErrorMessage(err: unknown, describe: (err: unknown) => string): string {
+  return err instanceof UserFacingError ? err.message : describe(err);
+}
+
+/** Show `UserFacingError` verbatim (without logging or rewording), else explain via `describeExecutionError`. */
+export function executionErrorMessage(err: unknown, prefix: string): string {
+  return operationErrorMessage(err, (e) => describeExecutionError(e, prefix));
+}

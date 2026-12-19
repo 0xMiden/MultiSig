@@ -55,7 +55,8 @@ import {
   historyEntries,
   type ProposalHistoryEntry,
 } from "@/lib/proposalHistory";
-import { formatError, classifyWalletError, describeExecutionError, UserFacingError } from "@/lib/errors";
+import { formatError, classifyWalletError, describeExecutionError, operationErrorMessage, UserFacingError } from "@/lib/errors";
+import { createWalletConnectController } from "@/lib/midenWalletConnect";
 import {
   createMidenClient,
   initializeSigner as initSigner,
@@ -219,10 +220,6 @@ export type PrivateNoteGuardState =
 /** The message to show for an operation's error: a user-facing one as it is, anything else via `describe`. */
 const NOT_REGISTERED = "This account is not registered on the network yet, so its first transaction would be refused.";
 const CODE_NEEDED = "This account is not registered on the network yet. Enter its invitation code to register it.";
-
-function operationErrorMessage(err: unknown, describe: (err: unknown) => string): string {
-  return err instanceof UserFacingError ? err.message : describe(err);
-}
 
 export type GuardianConnectResult = { ok: true } | { ok: false; error: string };
 
@@ -403,6 +400,7 @@ export interface MultisigContextValue {
 
   // Wallet actions
   runAccountAction: <T>(lockId: string, run: () => Promise<T>, opts?: { silent?: boolean }) => Promise<{ ok: true; value: T } | { ok: false }>;
+  connectingMidenWallet: boolean;
   connectMidenWallet: () => Promise<void>;
   disconnectMidenWallet: () => Promise<void>;
   openParaModal: () => void;
@@ -808,6 +806,21 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
     wasMidenConnected.current = midenWalletSession.connected;
   }, [midenWalletSession.connected, accountOperationBusy, setWalletSource]);
 
+  const walletConnectCtrl = useState(() => createWalletConnectController())[0];
+  const [connectingMidenWallet, setConnectingMidenWallet] = useState(false);
+  const midenWalletConnectedRef = useRef(midenWalletSession.connected);
+  midenWalletConnectedRef.current = midenWalletSession.connected;
+
+  const startMidenWalletConnect = useCallback(async (opts: { silent: boolean }) => {
+    await runAccountAction("connect-wallet", async () => {
+      autoConnectAttempted.current = true;
+      await walletConnectCtrl.start(connectMidenWalletRaw, {
+        onStateChange: setConnectingMidenWallet,
+        onError: opts.silent ? undefined : (err) => toast.error(classifyWalletError(err)),
+      });
+    }, opts);
+  }, [runAccountAction, walletConnectCtrl, connectMidenWalletRaw]);
+
   // Attempt to auto-connect external wallets once the Miden client exists. The
   // wallet's connect handler derives the key commitment with the SDK's WASM,
   // which is loaded while the client is created; connecting any earlier (on
@@ -823,17 +836,12 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       || opLock.current.holder !== null
     ) return;
     const savedSource = localStorage.getItem("currentWalletSource");
-    if (savedSource !== "miden-wallet") {
+    if (savedSource !== "miden-wallet" || midenWalletConnectedRef.current) {
       autoConnectAttempted.current = true;
       return;
     }
-    void runAccountAction("connect-wallet", async () => {
-      autoConnectAttempted.current = true;
-      await connectMidenWalletRaw().catch(() => {
-        // Silently ignore auto-connect failures
-      });
-    }, { silent: true });
-  }, [clientStartup.phase, accountOperationBusy, runAccountAction, connectMidenWalletRaw]);
+    void startMidenWalletConnect({ silent: true });
+  }, [clientStartup.phase, accountOperationBusy, startMidenWalletConnect]);
 
   // Null means "not connected": an external wallet source never borrows the
   // browser's local key.
@@ -2160,6 +2168,8 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
   // which blocks the account until it is delivered or consumed.
   const handleSendPrivateNote = useCallback(
     async (recipientId: string, faucetId: string, amount: bigint) => {
+      if (creatingRef.current || loadingAccountRef.current || opLock.current.holder !== null)
+        throw new UserFacingError("Finish or cancel the current account operation before creating a proposal.");
       setPrivateSendProgress({ step: "creating-proposal", totalNotes: 0, relayedNotes: 0 });
       try {
         await runProposalCreation("Private send", (ms) =>
@@ -3113,16 +3123,19 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
   }, [walletSource, disconnectLedger, accountOperationBusy, clearLoadedAccount]);
 
   const connectMidenWallet = useCallback(async () => {
-    await runAccountAction("connect-wallet", async () => {
-      try {
-        await connectMidenWalletRaw();
-      } catch (err) {
-        toast.error(classifyWalletError(err));
-      }
-    });
-  }, [runAccountAction, connectMidenWalletRaw]);
+    await startMidenWalletConnect({ silent: false });
+  }, [startMidenWalletConnect]);
 
   const disconnectMidenWallet = useCallback(async () => {
+    autoConnectAttempted.current = true;
+    if (opLock.current.holder === "connect-wallet") {
+      if (!walletConnectCtrl.cancel()) return;
+      void disconnectMidenWalletRaw().catch(() => {});
+      setMidenWalletAdapter(
+        new MidenWalletAdapter({ appName: "Miden Multisig" }),
+      );
+      return;
+    }
     await runAccountAction("disconnect-wallet", async () => {
       await disconnectMidenWalletRaw();
       // Recreate the adapter so the next connect() gets a clean instance —
@@ -3131,7 +3144,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         new MidenWalletAdapter({ appName: "Miden Multisig" }),
       );
     });
-  }, [runAccountAction, disconnectMidenWalletRaw]);
+  }, [runAccountAction, walletConnectCtrl, disconnectMidenWalletRaw]);
 
   const openParaModal = useCallback(() => {
     if (accountOperationBusy || creatingRef.current || loadingAccountRef.current || opLock.current.holder !== null) {
@@ -3256,6 +3269,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       setError,
 
       runAccountAction,
+      connectingMidenWallet,
       connectMidenWallet,
       disconnectMidenWallet,
       openParaModal,
@@ -3355,6 +3369,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       handleImportProposal,
       handleDisconnect,
       connectToGuardian,
+      connectingMidenWallet,
       connectMidenWallet,
       disconnectMidenWallet,
       paraModalOpen,

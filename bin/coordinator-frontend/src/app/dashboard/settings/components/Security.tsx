@@ -14,6 +14,7 @@ const Security = () => {
     paraSession,
     localKeysAvailable,
     midenWalletSession,
+    connectingMidenWallet,
     connectMidenWallet,
     disconnectMidenWallet,
     openParaModal,
@@ -58,18 +59,27 @@ const Security = () => {
                 PARA WALLET {paraSession.connected ? '(connected)' : ''}
               </button>
             )}
-            <button
-              onClick={() => {
-                if (midenWalletSession.connected) setWalletSource('miden-wallet');
-                else connectMidenWallet();
-              }}
-              disabled={accountOperationBusy}
-              className={`px-4 py-2 text-[12px] border rounded-sm disabled:opacity-50 ${
-                walletSource === 'miden-wallet' ? 'bg-[#FF5500] text-white border-[#FF5500]' : 'border-gray-200 hover:border-[#FF5500]'
-              }`}
-            >
-              BREAD {midenWalletSession.connected ? '(connected)' : ''}
-            </button>
+            {connectingMidenWallet ? (
+              <button
+                onClick={() => void disconnectMidenWallet()}
+                className="px-4 py-2 text-[12px] border border-red-300 text-red-600 rounded-sm hover:bg-red-50"
+              >
+                CANCEL BREAD
+              </button>
+            ) : (
+              <button
+                onClick={() => {
+                  if (midenWalletSession.connected) setWalletSource('miden-wallet');
+                  else connectMidenWallet();
+                }}
+                disabled={accountOperationBusy}
+                className={`px-4 py-2 text-[12px] border rounded-sm disabled:opacity-50 ${
+                  walletSource === 'miden-wallet' ? 'bg-[#FF5500] text-white border-[#FF5500]' : 'border-gray-200 hover:border-[#FF5500]'
+                }`}
+              >
+                BREAD {midenWalletSession.connected ? '(connected)' : ''}
+              </button>
+            )}
           </div>
 
           {/* Active Commitment */}

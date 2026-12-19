@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { useMultisig } from "@/contexts/MultisigContext";
 import { toast } from "sonner";
-import { getProposalActionState, openProposals } from "@/lib/proposalActions";
+import { createSubmitGuard, getProposalActionState, openProposals } from "@/lib/proposalActions";
 import { ProposalActionButton } from "@/components/ProposalActionButton";
 import { batchSignDisabled, selectSignableIds, signEach } from "@/lib/batchSign";
 
@@ -32,6 +32,7 @@ const ApproveModal = ({ open, onClose }: ApproveModalProps) => {
   } = useMultisig();
 
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [batchGuard] = useState(() => createSubmitGuard());
   // Why each proposal of the last batch failed, shown on its row.
   const [failures, setFailures] = useState<Record<string, string>>({});
   const [batchSigning, setBatchSigning] = useState(false);
@@ -110,35 +111,37 @@ const ApproveModal = ({ open, onClose }: ApproveModalProps) => {
 
   const handleSignSelected = async () => {
     if (busy) return;
-    const run = ++batchRunRef.current;
-    const startAccountId = accountIdRef.current;
-    const shouldContinue = () =>
-      mountedRef.current
-      && batchRunRef.current === run
-      && openRef.current
-      && accountIdRef.current === startAccountId;
-    setBatchSigning(true);
-    setFailures({});
-    const { signed, failed } = await signEach(
-      effectiveSelectedIds,
-      (id) => handleSignProposalRef.current(id),
-      { shouldContinue },
-    );
-    if (!shouldContinue()) {
-      if (mountedRef.current && accountIdRef.current === startAccountId && signed.length > 0) {
-        const signedIds = new Set(signed);
-        setSelectedIds((prev) => prev.filter((id) => !signedIds.has(id)));
+    await batchGuard.run(async () => {
+      const run = ++batchRunRef.current;
+      const startAccountId = accountIdRef.current;
+      const shouldContinue = () =>
+        mountedRef.current
+        && batchRunRef.current === run
+        && openRef.current
+        && accountIdRef.current === startAccountId;
+      setBatchSigning(true);
+      setFailures({});
+      const { signed, failed } = await signEach(
+        effectiveSelectedIds,
+        (id) => handleSignProposalRef.current(id),
+        { shouldContinue },
+      );
+      if (!shouldContinue()) {
+        if (mountedRef.current && accountIdRef.current === startAccountId && signed.length > 0) {
+          const signedIds = new Set(signed);
+          setSelectedIds((prev) => prev.filter((id) => !signedIds.has(id)));
+        }
+        if (mountedRef.current && batchRunRef.current === run) setBatchSigning(false);
+        return;
       }
-      if (mountedRef.current && batchRunRef.current === run) setBatchSigning(false);
-      return;
-    }
-    setBatchSigning(false);
-    // Failed proposals stay selected, with their reasons, so they can be retried.
-    setSelectedIds(failed.map((failure) => failure.id));
-    setFailures(Object.fromEntries(failed.map((failure) => [failure.id, failure.message])));
-    if (failed.length === 0) toast.success(`Signed ${signed.length} proposal${signed.length === 1 ? "" : "s"}`);
-    else if (signed.length > 0) toast.warning(`Signed ${signed.length}; ${failed.length} failed. See the reasons below.`);
-    else toast.error(`Could not sign ${failed.length} selected proposal${failed.length === 1 ? "" : "s"}. See the reasons below.`);
+      setBatchSigning(false);
+      // Failed proposals stay selected, with their reasons, so they can be retried.
+      setSelectedIds(failed.map((failure) => failure.id));
+      setFailures(Object.fromEntries(failed.map((failure) => [failure.id, failure.message])));
+      if (failed.length === 0) toast.success(`Signed ${signed.length} proposal${signed.length === 1 ? "" : "s"}`);
+      else if (signed.length > 0) toast.warning(`Signed ${signed.length}; ${failed.length} failed. See the reasons below.`);
+      else toast.error(`Could not sign ${failed.length} selected proposal${failed.length === 1 ? "" : "s"}. See the reasons below.`);
+    });
   };
 
   const proposalLabel = (type?: string) => {

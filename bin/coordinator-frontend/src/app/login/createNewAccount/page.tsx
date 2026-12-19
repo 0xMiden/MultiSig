@@ -9,6 +9,7 @@ import { adminProcedureThresholds } from "@/lib/admin/accountDefaults";
 import { toast } from "sonner";
 import { MIDEN_NETWORK, MIDEN_REGISTRATION_CODE } from "@/config/psm";
 import { defaultInvitationCode, invitationCodeRequired } from "@/lib/midenNetwork";
+import { createSubmitGuard } from "@/lib/proposalActions";
 
 // Force dynamic rendering to avoid WASM loading issues during build
 export const dynamic = 'force-dynamic';
@@ -28,6 +29,7 @@ const CreateNewAccount = () => {
   } = useWalletForm();
 
   const [isCreating, setIsCreating] = useState(false);
+  const [createGuard] = useState(() => createSubmitGuard());
   // Node-registration invitation code, pre-filled with the network default and
   // editable; required where the network has no default (mainnet). Never stored
   // with the form data.
@@ -201,30 +203,32 @@ const CreateNewAccount = () => {
     setActiveSignerIndex(index);
   };
   const handleCreateWallet = async () => {
-    setIsCreating(true);
-    setCreationError(null);
+    await createGuard.run(async () => {
+      setIsCreating(true);
+      setCreationError(null);
 
-    try {
-      // Signer 1 (index 0) is "us" — handled internally by handleCreate.
-      // Only pass the "other" signer commitments (index 1+).
-      const otherCommitments = formData.signerPublicKeys
-        .slice(1)
-        .filter((k: string) => k.trim() !== '');
-      const threshold = parseInt(formData.signatureThreshold, 10);
+      try {
+        // Signer 1 (index 0) is "us" — handled internally by handleCreate.
+        // Only pass the "other" signer commitments (index 1+).
+        const otherCommitments = formData.signerPublicKeys
+          .slice(1)
+          .filter((k: string) => k.trim() !== '');
+        const threshold = parseInt(formData.signatureThreshold, 10);
 
-      const procedureThresholds = isAdminMode ? adminProcedureThresholds(threshold) : undefined;
-      const created = await handleCreate(otherCommitments, threshold, procedureThresholds, activeScheme, { invitationCode });
-      if (!created) return;
+        const procedureThresholds = isAdminMode ? adminProcedureThresholds(threshold) : undefined;
+        const created = await handleCreate(otherCommitments, threshold, procedureThresholds, activeScheme, { invitationCode });
+        if (!created) return;
 
-      toast.success("Multisig account created successfully!");
-      router.push("/dashboard/home");
-    } catch (error) {
-      setCreationError(
-        error instanceof Error ? error.message : "Failed to create wallet"
-      );
-    } finally {
-      setIsCreating(false);
-    }
+        toast.success("Multisig account created successfully!");
+        router.push("/dashboard/home");
+      } catch (error) {
+        setCreationError(
+          error instanceof Error ? error.message : "Failed to create wallet"
+        );
+      } finally {
+        setIsCreating(false);
+      }
+    });
   };
 
   const handlePrevious = () => {

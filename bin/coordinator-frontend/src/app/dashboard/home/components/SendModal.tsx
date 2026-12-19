@@ -6,6 +6,7 @@ import { toHexAccountId } from "@/lib/helpers";
 import { useDashboardUI } from "@/contexts/DashboardUIContext";
 import { useFaucetDecimals } from "@/hooks/useFaucetDecimals";
 import { formatTokenAmount, parseTokenAmount } from "@/lib/tokenAmounts";
+import { createSubmitGuard } from "@/lib/proposalActions";
 
 interface SendModalProps {
   open: boolean;
@@ -28,6 +29,7 @@ const SendModal = ({ open, onClose }: SendModalProps) => {
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
   const [isPrivate, setIsPrivate] = useState(false);
+  const [submitGuard] = useState(() => createSubmitGuard());
 
   useEffect(() => {
     if (!open || !sendProposalDraft) return;
@@ -72,33 +74,35 @@ const SendModal = ({ open, onClose }: SendModalProps) => {
   );
 
   const handleSubmit = async () => {
-    setError(null);
-    if (!formData.recipientId.trim()) { setError("Recipient account ID is required"); return; }
-    if (!formData.faucetId.trim()) { setError("Please select a token"); return; }
-    if (token.status !== "ready") {
-      setError(token.error ?? "Loading token details, try again in a moment");
-      return;
-    }
-    let amount: bigint;
-    try {
-      amount = parseTokenAmount(formData.amount, token.decimals);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Please enter a valid amount");
-      return;
-    }
-    if (amount > selectedBalance) { setError("Amount exceeds the available balance"); return; }
-    try {
-      const recipientHex = toHexAccountId(formData.recipientId.trim());
-      if (isPrivate) {
-        await handleSendPrivateNote(recipientHex, formData.faucetId.trim(), amount);
+    await submitGuard.run(async () => {
+      setError(null);
+      if (!formData.recipientId.trim()) { setError("Recipient account ID is required"); return; }
+      if (!formData.faucetId.trim()) { setError("Please select a token"); return; }
+      if (token.status !== "ready") {
+        setError(token.error ?? "Loading token details, try again in a moment");
         return;
       }
-      await handleCreateP2idProposal(recipientHex, formData.faucetId.trim(), amount);
-      setSuccess(true);
-      setTimeout(() => { setSuccess(false); setFormData({ recipientId: "", amount: "", faucetId: "" }); onClose(); }, 1500);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to create send proposal");
-    }
+      let amount: bigint;
+      try {
+        amount = parseTokenAmount(formData.amount, token.decimals);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Please enter a valid amount");
+        return;
+      }
+      if (amount > selectedBalance) { setError("Amount exceeds the available balance"); return; }
+      try {
+        const recipientHex = toHexAccountId(formData.recipientId.trim());
+        if (isPrivate) {
+          await handleSendPrivateNote(recipientHex, formData.faucetId.trim(), amount);
+          return;
+        }
+        await handleCreateP2idProposal(recipientHex, formData.faucetId.trim(), amount);
+        setSuccess(true);
+        setTimeout(() => { setSuccess(false); setFormData({ recipientId: "", amount: "", faucetId: "" }); onClose(); }, 1500);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Failed to create send proposal");
+      }
+    });
   };
 
   return (

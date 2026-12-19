@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useAuth } from "../../../hooks/useAuth";
 import { useMultisig } from "@/contexts/MultisigContext";
 import { toast } from "sonner";
+import { createSubmitGuard } from "@/lib/proposalActions";
 
 // Force dynamic rendering to avoid WASM loading issues during build
 export const dynamic = 'force-dynamic';
@@ -15,6 +16,7 @@ const LoadExistingWallet = () => {
     const [accountId, setAccountId] = useState("");
     const [accountName, setAccountName] = useState("");
     const [localError, setLocalError] = useState<string | null>(null);
+    const [loadGuard] = useState(() => createSubmitGuard());
 
     const handleLoadWallet = async () => {
         if (!accountId.trim() || !accountName.trim()) {
@@ -22,36 +24,38 @@ const LoadExistingWallet = () => {
             return;
         }
 
-        setLocalError(null);
-        try {
-            const loaded = await handleLoad(accountId.trim(), activeScheme);
-            if (!loaded) return;
+        await loadGuard.run(async () => {
+            setLocalError(null);
+            try {
+                const loaded = await handleLoad(accountId.trim(), activeScheme);
+                if (!loaded) return;
 
-            // Store walletFormData with just walletName
-            const walletFormData = {
-                walletName: accountName.trim(),
-                signatureThreshold: "",
-                totalSigners: "",
-                network: "",
-                signerAddresses: [],
-                signerPublicKeys: []
-            };
-            localStorage.setItem("walletFormData", JSON.stringify(walletFormData));
+                // Store walletFormData with just walletName
+                const walletFormData = {
+                    walletName: accountName.trim(),
+                    signatureThreshold: "",
+                    totalSigners: "",
+                    network: "",
+                    signerAddresses: [],
+                    signerPublicKeys: []
+                };
+                localStorage.setItem("walletFormData", JSON.stringify(walletFormData));
 
-            // Normalize account ID for storage
-            let normalizedId = accountId.trim();
-            if (!normalizedId.startsWith('0x')) {
-                normalizedId = `0x${normalizedId}`;
+                // Normalize account ID for storage
+                let normalizedId = accountId.trim();
+                if (!normalizedId.startsWith('0x')) {
+                    normalizedId = `0x${normalizedId}`;
+                }
+
+                setWalletId(normalizedId);
+                localStorage.setItem("currentWalletId", normalizedId);
+                router.push("/dashboard/home");
+            } catch (error) {
+                const msg = error instanceof Error ? error.message : "Failed to load account";
+                setLocalError(msg);
+                toast.error(msg);
             }
-
-            setWalletId(normalizedId);
-            localStorage.setItem("currentWalletId", normalizedId);
-            router.push("/dashboard/home");
-        } catch (error) {
-            const msg = error instanceof Error ? error.message : "Failed to load account";
-            setLocalError(msg);
-            toast.error(msg);
-        }
+        });
     };
 
     const displayError = localError || multisigError;

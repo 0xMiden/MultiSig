@@ -19,11 +19,26 @@ export function useMidenWallet(adapter: MessageSignerWalletAdapter | null) {
   });
   const [connectError, setConnectError] = useState<string | null>(null);
   const connectingRef = useRef(false);
+  const adapterGenRef = useRef(0);
+  const connectAttemptRef = useRef(0);
 
   useEffect(() => {
-    if (!adapter) return;
+    const adapterGen = ++adapterGenRef.current;
+    setConnectError(null);
+    if (!adapter) {
+      setSession({
+        source: 'miden-wallet',
+        connected: false,
+        publicKey: null,
+        commitment: null,
+        scheme: null,
+        address: null,
+      });
+      return;
+    }
 
     const handleConnect = (address: string) => {
+      if (adapterGenRef.current !== adapterGen) return;
       const pk = adapter.publicKey;
       if (!pk) {
         setConnectError('Bread connected but did not provide a public key');
@@ -57,6 +72,7 @@ export function useMidenWallet(adapter: MessageSignerWalletAdapter | null) {
     };
 
     const handleDisconnect = () => {
+      if (adapterGenRef.current !== adapterGen) return;
       setConnectError(null);
       setSession((prev) => ({
         ...prev,
@@ -69,6 +85,7 @@ export function useMidenWallet(adapter: MessageSignerWalletAdapter | null) {
     };
 
     const handleError = (err: Error) => {
+      if (adapterGenRef.current !== adapterGen) return;
       setConnectError(walletConnectErrorMessage(err, MIDEN_NETWORK));
     };
 
@@ -78,6 +95,15 @@ export function useMidenWallet(adapter: MessageSignerWalletAdapter | null) {
 
     if (adapter.connected && adapter.address) {
       handleConnect(adapter.address);
+    } else {
+      setSession({
+        source: 'miden-wallet',
+        connected: false,
+        publicKey: null,
+        commitment: null,
+        scheme: null,
+        address: null,
+      });
     }
 
     return () => {
@@ -89,19 +115,30 @@ export function useMidenWallet(adapter: MessageSignerWalletAdapter | null) {
 
   const connect = useCallback(async () => {
     if (!adapter || connectingRef.current) return;
+    const attempt = ++connectAttemptRef.current;
+    const adapterGen = adapterGenRef.current;
     connectingRef.current = true;
     try {
       await adapter.connect(PrivateDataPermission.UponRequest, walletNetworkFor(MIDEN_NETWORK));
     } finally {
-      connectingRef.current = false;
+      if (connectAttemptRef.current === attempt && adapterGenRef.current === adapterGen) connectingRef.current = false;
     }
   }, [adapter]);
 
   const disconnect = useCallback(async () => {
     if (!adapter) return;
-    // Reset the connecting guard so any hung connect() attempt doesn't
-    // permanently block future reconnects.
+    adapterGenRef.current += 1;
+    connectAttemptRef.current += 1;
     connectingRef.current = false;
+    setConnectError(null);
+    setSession({
+      source: 'miden-wallet',
+      connected: false,
+      publicKey: null,
+      commitment: null,
+      scheme: null,
+      address: null,
+    });
     await adapter.disconnect();
   }, [adapter]);
 

@@ -5,6 +5,7 @@ import { msUntilUnlockable } from "@/lib/pendingCandidate";
 import { ledgerNotice } from "@/lib/ledgerNotice";
 import { fundsOnRegistration } from "@/lib/midenNetwork";
 import { MIDEN_NETWORK } from "@/config/psm";
+import { createSubmitGuard } from "@/lib/proposalActions";
 import type { AccountLock, MultisigContextValue } from "@/contexts/MultisigContext";
 import { useMultisig } from "@/contexts/MultisigContext";
 
@@ -240,14 +241,17 @@ const AccountStatusBanner = () => {
 function InvitationCodeForm({ busy, onRegister }: { busy: boolean; onRegister: (code: string) => Promise<void> }) {
   const [code, setCode] = useState("");
   const [registering, setRegistering] = useState(false);
+  const [registerGuard] = useState(() => createSubmitGuard());
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
-    setRegistering(true);
-    try {
-      await onRegister(code);
-    } finally {
-      setRegistering(false);
-    }
+    await registerGuard.run(async () => {
+      setRegistering(true);
+      try {
+        await onRegister(code);
+      } finally {
+        setRegistering(false);
+      }
+    });
   };
   return (
     <form onSubmit={(event) => void submit(event)} className="flex shrink-0 flex-row items-center gap-2">

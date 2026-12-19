@@ -235,6 +235,30 @@ export function createOperationLock(): OperationLock {
   };
 }
 
+/** Synchronous single-flight guard for async submit handlers before React commits `disabled`. */
+export interface SubmitGuard {
+  readonly active: boolean;
+  run<T>(fn: () => Promise<T>): Promise<{ ran: true; value: T } | { ran: false }>;
+}
+
+export function createSubmitGuard(): SubmitGuard {
+  let active = false;
+  return {
+    get active() {
+      return active;
+    },
+    async run(fn) {
+      if (active) return { ran: false };
+      active = true;
+      try {
+        return { ran: true, value: await fn() };
+      } finally {
+        active = false;
+      }
+    },
+  };
+}
+
 /** What runs on the account, as a proposal's action button sees it. */
 export interface ProposalButtonOps {
   signingProposal: string | null;

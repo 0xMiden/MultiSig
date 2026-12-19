@@ -5,6 +5,8 @@ import { AnimatePresence, motion } from "framer-motion";
 import { useMultisig } from "@/contexts/MultisigContext";
 import { toast } from "sonner";
 import { useDashboardUI } from "@/contexts/DashboardUIContext";
+import { executionErrorMessage } from "@/lib/errors";
+import { createSubmitGuard } from "@/lib/proposalActions";
 
 interface ReceiveModalProps {
   open: boolean;
@@ -15,6 +17,7 @@ const ReceiveModal = ({ open, onClose }: ReceiveModalProps) => {
   const { receiveProposalDraft, clearReceiveProposalDraft } = useDashboardUI();
   const { consumableNotes, proposals, handleCreateConsumeNotesProposal, creatingProposal, accountOperationBusy, dismissedProposalIds, accountNonce } = useMultisig();
   const [selectedNoteIds, setSelectedNoteIds] = useState<string[]>([]);
+  const [claimGuard] = useState(() => createSubmitGuard());
 
   const proposedNoteIds = useMemo(() => {
     const ids = new Set<string>();
@@ -61,13 +64,15 @@ const ReceiveModal = ({ open, onClose }: ReceiveModalProps) => {
 
   const handleClaimSelected = async () => {
     if (selectedNoteIds.length === 0) { toast.error("Select at least one note"); return; }
-    try {
-      await handleCreateConsumeNotesProposal(selectedNoteIds);
-      setSelectedNoteIds([]);
-      onClose();
-    } catch (error) {
-      toast.error(`Error: ${error instanceof Error ? error.message : "Unknown error"}`);
-    }
+    await claimGuard.run(async () => {
+      try {
+        await handleCreateConsumeNotesProposal(selectedNoteIds);
+        setSelectedNoteIds([]);
+        onClose();
+      } catch (error) {
+        toast.error(executionErrorMessage(error, 'Failed to create the receive proposal'));
+      }
+    });
   };
 
   return (

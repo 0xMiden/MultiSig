@@ -5,9 +5,9 @@ import { toast } from 'sonner';
 import { TokenAmount, TokenSymbol } from '@/components/TokenAmount';
 import { useDashboardUI } from '@/contexts/DashboardUIContext';
 import { useMultisig } from '@/contexts/MultisigContext';
-import { describeExecutionError } from '@/lib/errors';
+import { executionErrorMessage } from '@/lib/errors';
 import { getEffectiveThreshold } from '@/lib/procedures';
-import { singleSignerReceivePending } from '@/lib/proposalActions';
+import { createSubmitGuard, singleSignerReceivePending } from '@/lib/proposalActions';
 
 /**
  * Funding for the acting multisig. Every admin transaction pays a fee, and prepays the faucet's
@@ -30,6 +30,7 @@ export function AdminFundingCard() {
   } = useMultisig();
   const { openReceiveModal } = useDashboardUI();
   const [requesting, setRequesting] = useState(false);
+  const [requestGuard] = useState(() => createSubmitGuard());
 
   if (!multisig || !detectedConfig) return null;
 
@@ -49,14 +50,16 @@ export function AdminFundingCard() {
   const singleSignerPending = singleSignerReceivePending(proposals, dismissedProposalIds, accountNonce);
 
   const requestSingleSigner = async () => {
-    setRequesting(true);
-    try {
-      await handleCreateProcedureThresholdProposal('receive_asset', 1);
-    } catch (err) {
-      toast.error(describeExecutionError(err, 'Could not create the threshold proposal'));
-    } finally {
-      setRequesting(false);
-    }
+    await requestGuard.run(async () => {
+      setRequesting(true);
+      try {
+        await handleCreateProcedureThresholdProposal('receive_asset', 1);
+      } catch (err) {
+        toast.error(executionErrorMessage(err, 'Could not create the threshold proposal'));
+      } finally {
+        setRequesting(false);
+      }
+    });
   };
 
   return (
