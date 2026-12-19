@@ -31,10 +31,11 @@ const SendModal = ({ open, onClose }: SendModalProps) => {
   const [success, setSuccess] = useState(false);
   const [isPrivate, setIsPrivate] = useState(false);
   const [submitGuard] = useState(() => createSubmitGuard());
+  const accountId = multisig?.accountId ?? null;
   const openRef = useRef(open);
   openRef.current = open;
-  const accountIdRef = useRef(multisig?.accountId ?? null);
-  accountIdRef.current = multisig?.accountId ?? null;
+  const accountIdRef = useRef(accountId);
+  accountIdRef.current = accountId;
   const submitRunRef = useRef(0);
 
   useEffect(() => {
@@ -54,6 +55,7 @@ const SendModal = ({ open, onClose }: SendModalProps) => {
   const closeAndReset = useCallback(() => {
     submitRunRef.current += 1;
     setSuccess(false);
+    setError(null);
     resetPrivateSendProgress();
     onClose();
   }, [onClose, resetPrivateSendProgress]);
@@ -64,8 +66,18 @@ const SendModal = ({ open, onClose }: SendModalProps) => {
     if (open) return;
     submitRunRef.current += 1;
     setSuccess(false);
+    setError(null);
     resetPrivateSendProgress();
   }, [open, resetPrivateSendProgress]);
+
+  useEffect(() => {
+    submitRunRef.current += 1;
+    setSuccess(false);
+    setError(null);
+    setFormData({ recipientId: "", amount: "", faucetId: "" });
+    setIsPrivate(false);
+    resetPrivateSendProgress();
+  }, [accountId, resetPrivateSendProgress]);
 
   useEffect(() => {
     if (!open || (!success && privateSendProgress.step !== "done")) return;
@@ -93,6 +105,7 @@ const SendModal = ({ open, onClose }: SendModalProps) => {
     await submitGuard.run(async () => {
       if (success || privateSendProgress.step === "done") return;
       setError(null);
+      if (privateSendProgress.step === "error") resetPrivateSendProgress();
       if (!formData.recipientId.trim()) { setError("Recipient account ID is required"); return; }
       if (!formData.faucetId.trim()) { setError("Please select a token"); return; }
       if (token.status !== "ready") {
@@ -169,9 +182,9 @@ const SendModal = ({ open, onClose }: SendModalProps) => {
 
             {/* Body */}
             <div className="px-5 py-4 flex flex-col gap-4">
-              {(error || privateSendProgress.error) && (
+              {(error || (isPrivate ? privateSendProgress.error : null)) && (
                 <div role="alert" className="rounded-[8px] border border-red-200 bg-red-50 px-3 py-2 text-[12px] text-red-600">
-                  {error || privateSendProgress.error}
+                  {error || (isPrivate ? privateSendProgress.error : null)}
                 </div>
               )}
 
@@ -265,7 +278,11 @@ const SendModal = ({ open, onClose }: SendModalProps) => {
               {/* Send privately toggle */}
               <button
                 type="button"
-                onClick={() => setIsPrivate(p => !p)}
+                onClick={() => {
+                  if (privateSendProgress.step === "error") resetPrivateSendProgress();
+                  setError(null);
+                  setIsPrivate(p => !p);
+                }}
                 className="flex items-center justify-between rounded-[8px] border border-[rgba(0,0,0,0.08)] px-3 h-10 text-left"
               >
                 <span className="text-[12px] font-[500] text-[#111]">Send Privately</span>

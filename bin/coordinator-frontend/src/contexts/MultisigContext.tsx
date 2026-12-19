@@ -221,6 +221,7 @@ export type PrivateNoteGuardState =
 /** The message to show for an operation's error: a user-facing one as it is, anything else via `describe`. */
 const NOT_REGISTERED = "This account is not registered on the network yet, so its first transaction would be refused.";
 const CODE_NEEDED = "This account is not registered on the network yet. Enter its invitation code to register it.";
+const IDLE_PRIVATE_SEND: PrivateSendProgress = { step: "idle", totalNotes: 0, relayedNotes: 0 };
 
 export type GuardianConnectResult = { ok: true } | { ok: false; error: string };
 
@@ -551,12 +552,9 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
   const [executingProposal, setExecutingProposal] = useState<string | null>(
     null,
   );
+  const privateSendRunRef = useRef(0);
   const [privateSendProgress, setPrivateSendProgress] =
-    useState<PrivateSendProgress>({
-      step: "idle",
-      totalNotes: 0,
-      relayedNotes: 0,
-    });
+    useState<PrivateSendProgress>(IDLE_PRIVATE_SEND);
 
   const [consumableNotes, setConsumableNotes] = useState<
     Array<{ id: string; assets: Array<{ faucetId: string; amount: bigint }> }>
@@ -725,6 +723,8 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
     setPendingCandidateWarning(null);
     setReleasingCandidate(false);
     setUndeliveredNotes([]);
+    privateSendRunRef.current += 1;
+    setPrivateSendProgress(IDLE_PRIVATE_SEND);
     privateNoteGuardRef.current = { phase: "idle" };
     setPrivateNoteGuard({ phase: "idle" });
     if (!opts?.keepError) setError(null);
@@ -2171,17 +2171,20 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
     async (recipientId: string, faucetId: string, amount: bigint) => {
       if (creatingRef.current || loadingAccountRef.current || opLock.current.holder !== null)
         throw new UserFacingError("Finish or cancel the current account operation before creating a proposal.");
+      const run = ++privateSendRunRef.current;
       const startMs = multisigRef.current;
       setPrivateSendProgress({ step: "creating-proposal", totalNotes: 0, relayedNotes: 0 });
       try {
         await runProposalCreation("Private send", (ms) =>
           ms.createP2idProposal(recipientId, faucetId, amount, { noteType: NoteType.Private }),
         );
-        if (multisigRef.current === startMs) setPrivateSendProgress((prev) => ({ ...prev, step: "done" }));
+        if (privateSendRunRef.current === run) {
+          setPrivateSendProgress(multisigRef.current === startMs ? (prev) => ({ ...prev, step: "done" }) : IDLE_PRIVATE_SEND);
+        }
       } catch (err) {
-        if (multisigRef.current === startMs) {
+        if (privateSendRunRef.current === run) {
           const message = err instanceof Error ? err.message : "Unknown error";
-          setPrivateSendProgress((prev) => ({ ...prev, step: "error", error: message }));
+          setPrivateSendProgress(multisigRef.current === startMs ? (prev) => ({ ...prev, step: "error", error: message }) : IDLE_PRIVATE_SEND);
         }
         throw err;
       }
@@ -2190,7 +2193,8 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
   );
 
   const resetPrivateSendProgress = useCallback(() => {
-    setPrivateSendProgress({ step: "idle", totalNotes: 0, relayedNotes: 0 });
+    privateSendRunRef.current += 1;
+    setPrivateSendProgress(IDLE_PRIVATE_SEND);
   }, []);
 
   const handleCreateSwitchGuardianProposal = useCallback(
@@ -2526,6 +2530,8 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
     setPendingCandidateWarning(null);
     setReleasingCandidate(false);
     setUndeliveredNotes([]);
+    privateSendRunRef.current += 1;
+    setPrivateSendProgress(IDLE_PRIVATE_SEND);
     privateNoteGuardRef.current = { phase: "idle" };
     setPrivateNoteGuard({ phase: "idle" });
     commitAccountNonce(null);
