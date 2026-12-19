@@ -173,6 +173,13 @@ export function verifiedProposalIds(
   return verified;
 }
 
+/** Sorted comma-joined key of {@link verifiedProposalIds} for referentially stable React memos. */
+export function verifiedProposalIdsKey(
+  bindings: Readonly<Record<string, LabelBindingState>>,
+): string {
+  return [...verifiedProposalIds(bindings)].sort().join(',');
+}
+
 /**
  * Merges a completed label check into the existing state for a proposal id:
  * - `'background'`: never overwrites a non-checking verdict with `'checking'`/`'unverifiable'`,

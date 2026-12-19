@@ -2,7 +2,7 @@
 
 import { useMemo } from 'react';
 import { useMultisig } from '@/contexts/MultisigContext';
-import { verifiedProposalIds } from '@/lib/admin/labelBinding';
+import { verifiedProposalIdsKey } from '@/lib/admin/labelBinding';
 import { buildActivity, type Activity } from '@/lib/history/summary';
 import type { HistoryTx } from '@/hooks/useOnChainHistory';
 
@@ -21,9 +21,10 @@ export function useActivity(): ActivityView {
   const { onChainHistory, proposals, dismissedProposalIds, proposalHistory, labelBindings } = useMultisig();
   const { state, refresh } = onChainHistory;
   const txs = 'txs' in state ? state.txs : NO_TXS;
+  const verifiedKey = verifiedProposalIdsKey(labelBindings);
   const verified = useMemo(
-    () => verifiedProposalIds(labelBindings),
-    [labelBindings],
+    () => new Set(verifiedKey ? verifiedKey.split(',') : []),
+    [verifiedKey],
   );
   const activity = useMemo(
     () => buildActivity({ txs, proposals, dismissed: dismissedProposalIds, entries: proposalHistory, verified }),

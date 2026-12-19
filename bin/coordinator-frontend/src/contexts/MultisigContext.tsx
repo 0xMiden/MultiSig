@@ -38,7 +38,7 @@ import {
   mergeLabelBinding,
   normalizeProposalId,
   resolveBackgroundLabelResult,
-  verifiedProposalIds,
+  verifiedProposalIdsKey,
   verifyAdminLabel,
   type LabelBindingState,
 } from "@/lib/admin/labelBinding";
@@ -543,9 +543,10 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
   const labelCheckGen = useRef(0);
   // Ids of custom proposals whose label was rebuilt into their transaction: only these get a title
   // from their label outside the checked lists.
+  const verifiedLabelsKey = verifiedProposalIdsKey(labelBindings);
   const verifiedLabels = useMemo(
-    () => verifiedProposalIds(labelBindings),
-    [labelBindings],
+    () => new Set(verifiedLabelsKey ? verifiedLabelsKey.split(',') : []),
+    [verifiedLabelsKey],
   );
   // The chain's fee faucet, for classifying fee notes in the history (wallet mode has no configured one).
   const [chainFeeFaucetId, setChainFeeFaucetId] = useState<string | null>(null);

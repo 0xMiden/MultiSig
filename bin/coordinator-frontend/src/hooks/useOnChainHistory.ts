@@ -326,11 +326,16 @@ export function indexKnownProposals(
   opts: {
     accountIdHex?: string | null;
     labelBindings?: Readonly<Record<string, Pick<LabelBindingState, 'status'>>>;
+    rejectedIds?: ReadonlySet<string>;
   } = {},
 ): KnownProposalIndex {
+  const rejectedNorm = opts.rejectedIds
+    ? new Set([...opts.rejectedIds].map(normHex))
+    : null;
   const pairs: Array<readonly [ProposalHistoryEntry, string]> = [];
   for (const e of entries) {
     if (e.proposalType !== 'custom' || !e.rawProposalType) continue;
+    if (rejectedNorm?.has(normHex(e.id))) continue;
     const bindingStatus = lookupLabelBinding(opts.labelBindings, e.id)?.status;
     if (bindingStatus === 'mismatch' || bindingStatus === 'unreadable') continue;
     const recipe = decodeRecipeLabel(e.rawProposalType);
@@ -372,6 +377,51 @@ export function rawStateForAccount(
     : RAW_IDLE;
 }
 
+/** Canonical key over the entry fields that affect `indexKnownProposals`. */
+export function entriesIndexKey(entries: readonly ProposalHistoryEntry[]): string {
+  return JSON.stringify(
+    entries.map((e) => [
+      normHex(e.id),
+      e.proposalType,
+      e.rawProposalType ?? null,
+      e.status,
+      e.nonce ?? null,
+      e.boundBlockNum ?? null,
+      e.txOutputNoteIds === undefined ? null : e.txOutputNoteIds.map(normHex),
+    ]),
+  );
+}
+
+/** Merges a scanned page into `rawState`, preserving enrichment only when `preserveEnrichment` is true for the same account. */
+export function mergeHistoryPage(
+  prev: RawOnChainHistoryState,
+  accountIdHex: string,
+  page: {
+    txs: OnChainTx[];
+    chainTip: number;
+    fetchedAt: number;
+    incompleteAfterBlock?: number;
+  },
+  preserveEnrichment: boolean,
+): Extract<RawOnChainHistoryState, { status: 'ready' }> {
+  const keep =
+    preserveEnrichment
+    && prev.status === 'ready'
+    && prev.accountId !== null
+    && sameHex(prev.accountId, accountIdHex);
+  return {
+    status: 'ready',
+    accountId: accountIdHex,
+    txs: page.txs,
+    timestamps: keep ? prev.timestamps : {},
+    kinds: keep ? prev.kinds : {},
+    consumptions: keep ? prev.consumptions : {},
+    chainTip: page.chainTip,
+    fetchedAt: page.fetchedAt,
+    ...(page.incompleteAfterBlock !== undefined ? { incompleteAfterBlock: page.incompleteAfterBlock } : {}),
+  };
+}
+
 /** Sorted comma-joined normalized ids whose binding includes `'mismatch'` or `'unreadable'`. */
 export function rejectedBindingIds(
   labelBindings: Readonly<Record<string, Pick<LabelBindingState, 'status'>>> | undefined,
@@ -409,8 +459,11 @@ export function useOnChainHistory(
   const [tick, setTick] = useState(0);
   const refresh = useCallback(() => setTick((t) => t + 1), []);
   const latest = useRef(0);
-  const feeFaucetIdRef = useRef(feeFaucetId);
-  feeFaucetIdRef.current = feeFaucetId;
+  const lastFetchKeyRef = useRef<string | null>(null);
+  const rawStateRef = useRef<RawOnChainHistoryState>(RAW_IDLE);
+  rawStateRef.current = rawState;
+  const entriesRef = useRef(entries);
+  entriesRef.current = entries;
   // The node's answer depends only on the account and the refresh tick.
   const scans = useRef(createKeyedScan<AccountTransactionsPage>());
   useEffect(() => {
@@ -421,6 +474,7 @@ export function useOnChainHistory(
   useEffect(() => {
     if (!accountIdHex) {
       scans.current.cancel();
+      lastFetchKeyRef.current = null;
       setRawState(RAW_IDLE);
       return;
     }
@@ -428,6 +482,7 @@ export function useOnChainHistory(
     let left = false;
     const stale = () => left || run !== latest.current;
     const fetchKey = `${normHex(accountIdHex)}|${tick}`;
+    const preserveEnrichment = lastFetchKeyRef.current === fetchKey;
     setRawState((prev) => beginHistoryLoad(prev, accountIdHex));
 
     (async () => {
@@ -440,25 +495,28 @@ export function useOnChainHistory(
         if (!page || stale()) return;
         const { chainTip, records, complete, scannedToBlock } = page;
         const decoded = sortNewestFirst(records.map((r) => decodeTransactionRecord(r, note_id_from_header)));
-        setRawState({
-          status: 'ready',
-          accountId: accountIdHex,
-          txs: decoded,
-          timestamps: {},
-          kinds: {},
-          consumptions: {},
-          chainTip,
-          fetchedAt: Date.now(),
-          ...(complete ? {} : { incompleteAfterBlock: scannedToBlock }),
-        });
+        lastFetchKeyRef.current = fetchKey;
+        const mergedPage = mergeHistoryPage(
+          rawStateRef.current,
+          accountIdHex,
+          {
+            txs: decoded,
+            chainTip,
+            fetchedAt: Date.now(),
+            ...(complete ? {} : { incompleteAfterBlock: scannedToBlock }),
+          },
+          preserveEnrichment,
+        );
+        setRawState(mergedPage);
 
         // Enrichment, best effort and incremental: block timestamps, admin-note kinds (script
         // roots of committed public notes) and the faucet's verdict on each admin note.
         const client = rpcClient();
         const kinds = noteKindsByRoot();
-        const tags = targetTags(feeFaucetIdRef.current);
+        const tags = targetTags(feeFaucetId);
 
         for (const block of new Set(decoded.map((t) => t.blockNum))) {
+          if (Object.hasOwn(mergedPage.timestamps, block)) continue;
           try {
             const timestamp = await fetchBlockTimestamp(client, block);
             if (stale()) return;
@@ -474,7 +532,7 @@ export function useOnChainHistory(
             const role = classifyNote(note, tags);
             if (role !== 'admin' && role !== 'other') continue;
             let kind: string | undefined;
-            if (note.committed && note.isPublic) {
+            if (note.committed && note.isPublic && !Object.hasOwn(mergedPage.kinds, note.noteIdHex)) {
               let noteId: NoteId | undefined;
               try {
                 noteId = NoteId.fromHex(note.noteIdHex);
@@ -491,7 +549,7 @@ export function useOnChainHistory(
             }
             if (stale()) return;
             let consumption: NetworkNoteConsumption | undefined;
-            if (role === 'admin' && note.committed) {
+            if (role === 'admin' && note.committed && !Object.hasOwn(mergedPage.consumptions, note.noteIdHex)) {
               try {
                 const c = await getNetworkNoteConsumption(note.noteIdHex);
                 if (c !== 'not_found') consumption = c;
@@ -517,7 +575,7 @@ export function useOnChainHistory(
     return () => {
       left = true;
     };
-  }, [accountIdHex, tick]);
+  }, [accountIdHex, tick, feeFaucetId]);
 
   const { labelBindings, accountNonce = null } = opts;
   // Never project another account's rows for even one frame during an account switch.
@@ -526,16 +584,15 @@ export function useOnChainHistory(
   const hasTxs = 'txs' in matchingRaw && matchingRaw.txs.length > 0;
   const tags = useMemo(() => (hasTxs ? targetTags(feeFaucetId) : null), [hasTxs, feeFaucetId]);
   // Only rejected label statuses ('mismatch'/'unreadable') exclude entries from indexKnownProposals;
-  // keying on their sorted normalized ids keeps 'checking'/'verified' transitions from rebuilding WASM notes.
+  // keying on their sorted normalized ids and index-relevant entry fields keeps unrelated updates
+  // from rebuilding WASM notes.
   const rejectedBindingIdsKey = rejectedBindingIds(labelBindings);
+  const entriesKey = entriesIndexKey(entries);
   const known = useMemo<KnownProposalIndex>(() => {
     if (!hasTxs) return new Map();
-    const rejected: Record<string, Pick<LabelBindingState, 'status'>> = {};
-    if (rejectedBindingIdsKey) {
-      for (const id of rejectedBindingIdsKey.split(',')) rejected[id] = { status: 'mismatch' };
-    }
-    return indexKnownProposals(entries, { accountIdHex, labelBindings: rejected });
-  }, [hasTxs, accountIdHex, entries, rejectedBindingIdsKey]);
+    const rejectedIds = rejectedBindingIdsKey ? new Set(rejectedBindingIdsKey.split(',')) : undefined;
+    return indexKnownProposals(entriesRef.current, { accountIdHex, rejectedIds });
+  }, [hasTxs, accountIdHex, entriesKey, rejectedBindingIdsKey]);
   const state = useMemo<OnChainHistoryState>(
     () => deriveHistoryState(matchingRaw, { tags, known, entries, accountNonce }),
     [matchingRaw, tags, known, entries, accountNonce],

@@ -228,8 +228,8 @@ describe('bindingsToKeepAfterSync', () => {
     const activity = readFileSync(new URL('../../src/hooks/useActivity.ts', import.meta.url), 'utf8');
     const ctx = readFileSync(new URL('../../src/contexts/MultisigContext.tsx', import.meta.url), 'utf8');
     expect(details).toContain('lookupLabelBinding(labelBindings, proposal.id)');
-    expect(activity).toContain('verifiedProposalIds(labelBindings)');
-    expect(ctx).toContain('() => verifiedProposalIds(labelBindings)');
+    expect(activity).toContain('verifiedProposalIdsKey(labelBindings)');
+    expect(ctx).toContain('verifiedProposalIdsKey(labelBindings)');
     expect(ctx).toContain('const checkedLabelsRef = useRef<Map<string, string | undefined>>(new Map());');
     expect(ctx).toMatch(/labelCheckGen\.current \+= 1;\s*const kept = bindingsToKeepAfterSync\(labelBindingsRef\.current, \{ nextProposals, checkedLabels: checkedLabelsRef\.current \}\);/);
     const assertFn = ctx.match(/const assertLabelVerified = useCallback\([\s\S]*?\[midenClient, updateLabelBindings\],\s*\);/)?.[0] ?? '';
