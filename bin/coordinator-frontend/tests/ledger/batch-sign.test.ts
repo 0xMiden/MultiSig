@@ -313,15 +313,19 @@ describe('MultisigContext and login page session guards', () => {
     const plCatch = postLoadSlice.indexOf('} catch (postLoadErr) {');
     const plStale = postLoadSlice.indexOf('if (staleConnect()) return', plCatch);
     const plFail = postLoadSlice.indexOf('return fail(`Failed to load account from Guardian:', plStale);
-    const plGuard = postLoadSlice.indexOf('if (!refreshed || staleConnect()) return', plFail);
-    const plCommit = postLoadSlice.indexOf('commitGuardianClient();', plGuard);
+    const plGuard = postLoadSlice.indexOf('if (staleConnect()) return', plFail);
+    const plLedger = postLoadSlice.indexOf('if (ledgerChanged()) return', plGuard);
+    const plNull = postLoadSlice.indexOf('if (!refreshed) return', plLedger);
+    const plCommit = postLoadSlice.indexOf('commitGuardianClient();', plNull);
     const plCommitted = postLoadSlice.indexOf('committed = true;', plCommit);
     const plCommitMs = postLoadSlice.indexOf('commitMultisig(reloadedMs);', plCommitted);
     expect(plCatch).toBeGreaterThan(-1);
     expect(plStale).toBeGreaterThan(plCatch);
     expect(plFail).toBeGreaterThan(plStale);
     expect(plGuard).toBeGreaterThan(plFail);
-    expect(plCommit).toBeGreaterThan(plGuard);
+    expect(plLedger).toBeGreaterThan(plGuard);
+    expect(plNull).toBeGreaterThan(plLedger);
+    expect(plCommit).toBeGreaterThan(plNull);
     expect(plCommitted).toBeGreaterThan(plCommit);
     expect(plCommitMs).toBeGreaterThan(plCommitted);
     expect(ctx).toContain('withProposalSignLock(');
@@ -330,7 +334,7 @@ describe('MultisigContext and login page session guards', () => {
     expect(ctx).toMatch(/finally \{\s*if \(lockAcquired\) opLock\.current\.release\("create"\);\s*if \(createRun\.current === myCreateRun\) commitCreating\(false\);\s*\}/);
     expect(ctx).toMatch(/const myLoadRun = \+\+loadRun\.current;\s*let lockAcquired = false;\s*commitLoadingAccount\(true\);\s*try \{[\s\S]{0,400}if \(accountStartRun\.current !== myStartRun\) return false;/);
     expect(ctx).toMatch(/finally \{\s*if \(lockAcquired\) opLock\.current\.release\("load"\);\s*if \(loadRun\.current === myLoadRun\) commitLoadingAccount\(false\);\s*\}/);
-    expect(ctx).toMatch(/if \(staleConnect\(\)\) return \{ ok: false, error: "Account changed while connecting to Guardian\." \};\s*await activeMs\.preservePreSwitchProposalNotes\(\);/);
+    expect(ctx).toMatch(/if \(staleConnect\(\)\) return \{ ok: false, error: "Account changed while connecting to Guardian\." \};\s*if \(ledgerChanged\(\)\) return fail\("Ledger session changed; load the account again\."\);\s*await activeMs\.preservePreSwitchProposalNotes\(\);/);
     expect(ctx).toMatch(/if \(staleConnect\(\)\) return \{ ok: false, error: "Account changed while connecting to Guardian\." \};\s*return fail\(`Failed to register account on \$\{guardianTargetLabel\(!switchingGuardian\)\}:/);
     const fundingRefDecl = ctx.indexOf('const requestAccountFundingRef = useRef<');
     const connectDecl = ctx.indexOf('const connectToGuardian = useCallback(');
@@ -371,6 +375,11 @@ describe('MultisigContext and login page session guards', () => {
     expect(loadTryBlock).not.toContain('refreshAccount(');
     expect(activeMsBlock).toContain('} catch (postLoadErr) {');
     expect(activeMsBlock.match(/\} catch \(postCommitErr\) \{/g)?.length).toBe(2);
+    // C-5: staleConnect/reloadedStale-first -> ledgerChanged -> fail, no split-brain, refreshAccount isCurrent, prunePreSwitchLabels.
+    expect(activeMsBlock.match(/isCurrent: \(\) => !staleConnect\(\) && !ledgerChanged\(\)/g)?.length).toBe(3);
+    expect(activeMsBlock).toContain('const prunePreSwitchLabels = () => {');
+    expect(activeMsBlock).toMatch(/if \(ledgerChanged\(\)\) \{\s*commitGuardianClient\(\);\s*committed = true;\s*labelCheckGen\.current \+= 1;\s*prunePreSwitchLabels\(\);\s*return fail\("Ledger session changed; load the account again\."\);\s*\}/);
+    expect(activeMsBlock).toContain('if (reloadedStale()) return { ok: true };');
     expect(ctx).toMatch(/if \(staleConnect\(\)\) return \{ ok: false, error: "Account changed while connecting to Guardian\." \};\s*return fail\(`Failed to load account from Guardian:/);
     expect(ctx).toContain('restoreConnecting();');
     expect(ctx).toContain('if (multisigRef.current !== ms) throw new UserFacingError("Account changed while signing; proposal was not signed.");');
