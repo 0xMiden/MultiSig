@@ -129,7 +129,24 @@ export async function deriveAdminCommitment(
 ): Promise<string> {
   const { request } = await buildAdminTransactionRequest(client, recipe);
   const summary = await executeForSummaryAtTip(client, accountId, request);
-  return summary.toCommitment().toHex();
+  try {
+    const commitment = summary.toCommitment();
+    try {
+      return commitment.toHex();
+    } finally {
+      try {
+        (commitment as { free?: () => void }).free?.();
+      } catch {
+        // Best-effort WASM cleanup.
+      }
+    }
+  } finally {
+    try {
+      (summary as { free?: () => void }).free?.();
+    } catch {
+      // Best-effort WASM cleanup.
+    }
+  }
 }
 
 /** The minimal shape of `Multisig` this module needs — kept narrow so tests can mock it. */
