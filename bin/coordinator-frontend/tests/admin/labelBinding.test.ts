@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { encodeRecipeLabel, type AdminRecipe } from '@/lib/admin/recipe';
 import {
   bindingsToKeepAfterSync,
+  bindingsToKeepOnGuardianSwitch,
   labelBindingDue,
   labelCheckScope,
   lookupLabelBinding,
@@ -231,8 +232,10 @@ describe('bindingsToKeepAfterSync', () => {
     // Guardian switches clear label bindings immediately; sync/cancel/execute sync nonce and prune transient entries.
     expect(ctx).toMatch(/const pruneLabelBindings = useCallback\(\(\) => \{\s*labelCheckGen\.current \+= 1;\s*updateLabelBindings\(bindingsToKeepAfterSync\(labelBindingsRef\.current\)\);\s*\}, \[updateLabelBindings\]\);/);
     expect(ctx).toMatch(/const syncNonceAndLabelChecks = useCallback\(\(ms: Multisig, alwaysPrune = false\) => \{\s*if \(multisigRef\.current !== ms\) return;\s*const nextNonce = ms\.account\.nonce\(\)\.asInt\(\);\s*const changed = accountNonceRef\.current === null \|\| nextNonce !== accountNonceRef\.current;\s*if \(changed\) commitAccountNonce\(nextNonce\);\s*if \(changed \|\| alwaysPrune\) pruneLabelBindings\(\);\s*\}, \[commitAccountNonce, pruneLabelBindings\]\);/);
-    expect(ctx).toMatch(/commitMultisig\(reloadedMs\);\s*labelCheckGen\.current \+= 1;\s*updateLabelBindings\(\{\}\);/);
-    expect(ctx).toMatch(/activeMs\.setGuardianClient\(msClient\.guardianClient\);\s*labelCheckGen\.current \+= 1;\s*updateLabelBindings\(\{\}\);\s*await activeMs\.registerOnGuardian\(\);/);
+    expect(ctx).toMatch(/commitMultisig\(reloadedMs\);\s*labelCheckGen\.current \+= 1;\s*updateLabelBindings\(\s*bindingsToKeepOnGuardianSwitch\(/);
+    expect(ctx).toMatch(/activeMs\.setGuardianClient\(msClient\.guardianClient\);\s*labelCheckGen\.current \+= 1;\s*updateLabelBindings\(\s*bindingsToKeepOnGuardianSwitch\([\s\S]{0,360}await activeMs\.registerOnGuardian\(\);/);
+    expect(ctx).not.toContain('commitAccountNonce(ms.account.nonce().asInt());');
+    expect(ctx).toMatch(/if \(multisigRef\.current !== ms\) throw new UserFacingError\("Account changed while creating proposal\."\);\s*syncNonceAndLabelChecks\(ms\);/);
     expect(ctx).toMatch(/if \(multisigRef\.current !== ms\) return;\s*syncNonceAndLabelChecks\(ms\);\s*setGuardianRegistrationRequired\(false\);/);
     expect(ctx).toMatch(/if \(refreshed && multisigRef\.current === ms\) \{\s*pruneLabelBindings\(\);/);
     expect(ctx).toMatch(/if \(decision\.kind === "executed"\) \{\s*pruneLabelBindings\(\);/);
@@ -240,6 +243,37 @@ describe('bindingsToKeepAfterSync', () => {
     expect(ctx).toMatch(/await retryIfSessionDied\(\(\) => ms\.syncState\(\)\);\s*if \(multisigRef\.current !== ms\) return;\s*syncNonceAndLabelChecks\(ms\);/);
     expect(ctx).toMatch(/executingSends\.current\.delete\(proposalId\);\s*syncNonceAndLabelChecks\(ms, true\);/);
     expect(ctx).toMatch(/await refreshAccount\(ms\);\s*if \(multisigRef\.current === ms\) \{\s*pruneLabelBindings\(\);\s*refreshOnChainHistoryRef\.current\(\);\s*\}/);
+  });
+
+  it('bindingsToKeepOnGuardianSwitch keeps strict verdicts on reconnect/switch unless rawProposalType changed or appeared unseen', () => {
+    const bindings = {
+      v: { status: 'verified' as const },
+      c: { status: 'checking' as const },
+      u: { status: 'unverifiable' as const, message: 'down' },
+      '0xAA': { status: 'mismatch' as const, message: 'forged' },
+      '0xBB': { status: 'unreadable' as const, message: 'bad' },
+      '0xCC': { status: 'mismatch' as const, message: 'old-forged' },
+      '0xDD': { status: 'mismatch' as const, message: 'unlisted' },
+      '0xEE': { status: 'unreadable' as const, message: 'newly-seen' },
+    };
+    const prev = [
+      { id: '0xaa', metadata: { proposalType: 'custom', rawProposalType: 'lbl1' } },
+      { id: '0xbb', metadata: { proposalType: 'custom', rawProposalType: 'lbl2' } },
+      { id: '0xcc', metadata: { proposalType: 'custom', rawProposalType: 'lbl3' } },
+    ];
+    const next = [
+      { id: '0xAA', metadata: { proposalType: 'custom', rawProposalType: 'lbl1' } },
+      { id: '0xBB', metadata: { proposalType: 'custom', rawProposalType: 'lbl2' } },
+      { id: '0xCC', metadata: { proposalType: 'custom', rawProposalType: 'lbl-changed' } },
+      { id: '0xEE', metadata: { proposalType: 'custom', rawProposalType: 'lbl-new' } },
+    ];
+    expect(Object.keys(bindingsToKeepOnGuardianSwitch(bindings, prev, next, true)).sort())
+      .toEqual(['aa', 'bb', 'cc', 'dd', 'ee', 'v']);
+    const switched = bindingsToKeepOnGuardianSwitch(bindings, prev, next, false);
+    expect(Object.keys(switched).sort()).toEqual(['aa', 'bb', 'dd']);
+    expect(switched.aa).toEqual({ status: 'mismatch', message: 'forged' });
+    expect(switched.bb).toEqual({ status: 'unreadable', message: 'bad' });
+    expect(switched.dd).toEqual({ status: 'mismatch', message: 'unlisted' });
   });
 });
 

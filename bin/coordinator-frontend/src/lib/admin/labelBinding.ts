@@ -221,6 +221,37 @@ export function bindingsToKeepAfterSync(
 }
 
 /**
+ * Preserves label-check verdicts across a Guardian reconnect or switch:
+ * - On the same Guardian URL (`sameGuardian`), behaves like `bindingsToKeepAfterSync`.
+ * - On a different Guardian URL, drops `'verified'`, `'checking'`, and `'unverifiable'`
+ *   (labels are mutable per Guardian), while preserving proven `'mismatch'`/`'unreadable'`
+ *   verdicts unless the proposal appears in `nextProposals` without a matching prior `rawProposalType`.
+ */
+export function bindingsToKeepOnGuardianSwitch(
+  bindings: Readonly<Record<string, LabelBindingState>>,
+  prevProposals: ReadonlyArray<LabelledProposal>,
+  nextProposals: ReadonlyArray<LabelledProposal>,
+  sameGuardian: boolean,
+): Record<string, LabelBindingState> {
+  if (sameGuardian) return bindingsToKeepAfterSync(bindings);
+  const prevRaw = new Map<string, string | undefined>();
+  for (const p of prevProposals) prevRaw.set(normalizeProposalId(p.id), p.metadata.rawProposalType);
+  const nextRaw = new Map<string, string | undefined>();
+  for (const p of nextProposals) nextRaw.set(normalizeProposalId(p.id), p.metadata.rawProposalType);
+  const kept: Record<string, LabelBindingState> = {};
+  for (const [id, binding] of Object.entries(bindings)) {
+    if (binding.status !== 'mismatch' && binding.status !== 'unreadable') continue;
+    const key = normalizeProposalId(id);
+    if (nextRaw.has(key) && (!prevRaw.has(key) || nextRaw.get(key) !== prevRaw.get(key))) continue;
+    const prev = kept[key];
+    if (!prev || (BINDING_PRECEDENCE[binding.status] ?? -1) > (BINDING_PRECEDENCE[prev.status] ?? -1)) {
+      kept[key] = binding;
+    }
+  }
+  return kept;
+}
+
+/**
  * Decides what to do with a background `verifyAdminLabel` result when it completes:
  * - `'drop'` if the account or generation changed meanwhile;
  * - `'retry'` if a nonce-dependent non-verified result raced with a nonce advance (static `'unreadable'` always stores);

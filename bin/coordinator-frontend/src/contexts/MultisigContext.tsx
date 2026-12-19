@@ -31,6 +31,7 @@ import { normalizeCommitment } from "@/lib/helpers";
 import { buildAdminTransactionRequest, createAdminProposalWith, deriveAdminCommitment } from "@/lib/admin/adminRequest";
 import {
   bindingsToKeepAfterSync,
+  bindingsToKeepOnGuardianSwitch,
   labelBindingDue,
   labelCheckScope,
   lookupLabelBinding,
@@ -1064,7 +1065,14 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
             if (!refreshed || staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
             commitMultisig(reloadedMs);
             labelCheckGen.current += 1;
-            updateLabelBindings({});
+            updateLabelBindings(
+              bindingsToKeepOnGuardianSwitch(
+                labelBindingsRef.current,
+                activeMs.listProposals(),
+                reloadedMs.listProposals(),
+                url === guardianUrl,
+              ),
+            );
             toast.success("Account loaded from Guardian");
           } catch (loadErr) {
             const isNotFound =
@@ -1084,7 +1092,14 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
                 if (staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
                 activeMs.setGuardianClient(msClient.guardianClient);
                 labelCheckGen.current += 1;
-                updateLabelBindings({});
+                updateLabelBindings(
+                  bindingsToKeepOnGuardianSwitch(
+                    labelBindingsRef.current,
+                    activeMs.listProposals(),
+                    activeMs.listProposals(),
+                    url === guardianUrl,
+                  ),
+                );
                 await activeMs.registerOnGuardian();
                 if (staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
                 await refreshAccount(activeMs);
@@ -1912,7 +1927,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         // never execute.
         await retryIfSessionDied(() => ms.syncState());
         if (multisigRef.current !== ms) throw new UserFacingError("Account changed while creating proposal.");
-        commitAccountNonce(ms.account.nonce().asInt());
+        syncNonceAndLabelChecks(ms);
         const created = await create(ms);
         if (multisigRef.current === ms) setProposals({ accountId: ms.accountId, list: ms.listProposals() });
         toast.success(`${label} proposal created`);
@@ -1931,7 +1946,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         setCreatingProposal(false);
       }
     },
-    [midenClient, inspectAccountLock, commitAccountNonce],
+    [midenClient, inspectAccountLock, syncNonceAndLabelChecks],
   );
 
   const handleCreateAddSignerProposal = useCallback(
