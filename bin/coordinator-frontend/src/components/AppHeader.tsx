@@ -104,6 +104,7 @@ export function AppHeader() {
                 {ledger.selected && ledger.signer && <div className="px-3 text-[10px] break-all">
                   <div title={ledger.selected.path}>{ledger.selected.address}</div>
                   <button type="button" className="mt-1 text-gray-600 underline" onClick={() => handleCopy(ledger.signer!.commitment, 'Public key commitment')}>Copy public key commitment</button>
+                  {walletSource !== 'ledger' && <button type="button" disabled={accountOperationBusy} onClick={() => { setWalletSource('ledger'); setWalletPopoverOpen(false); }} className="mt-1 ml-3 text-[#FF5500] underline disabled:opacity-50">Use Ledger</button>}
                   <button type="button" disabled={accountOperationBusy} onClick={ledger.disconnect} className="ml-3 text-red-600 underline disabled:opacity-50">Disconnect</button>
                 </div>}
                 {ledger.error && !ledger.open && <p role="alert" className="text-[10px] text-red-700">{ledger.error}</p>}

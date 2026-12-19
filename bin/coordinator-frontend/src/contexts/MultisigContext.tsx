@@ -988,7 +988,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       if (blocked) return fail(blocked, !multisigClient);
       url = normalizeGuardianUrl(url) ?? url;
       const activeMs = multisigRef.current;
-      const lockId = "connect-guardian";
+      const lockId = clientParam === undefined ? "connect-guardian" : "connect-guardian-startup";
       // Always lock even when activeMs === null; exempt only startClient()'s internal call
       // (the sole caller passing clientParam) from creatingRef/loadingAccountRef while Create/Load await waitForClient().
       const blockedByStart = clientParam === undefined && (creatingRef.current || loadingAccountRef.current);
@@ -1379,7 +1379,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         throw new Error(msg);
       }
       // Wait for start-up rather than failing a click that came in during it.
-      if (clientStartupRef.current.phase === "ready" && opLock.current.holder !== null) {
+      if (opLock.current.holder !== null && opLock.current.holder !== "connect-guardian-startup") {
         const msg = "Another account operation is still running; try again once it finishes.";
         setError(msg);
         throw new UserFacingError(msg);
@@ -1534,7 +1534,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         throw new Error(msg);
       }
       // Wait for start-up rather than failing a click that came in during it.
-      if (clientStartupRef.current.phase === "ready" && opLock.current.holder !== null) {
+      if (opLock.current.holder !== null && opLock.current.holder !== "connect-guardian-startup") {
         const msg = "Another account operation is still running; try again once it finishes.";
         setError(msg);
         throw new UserFacingError(msg);

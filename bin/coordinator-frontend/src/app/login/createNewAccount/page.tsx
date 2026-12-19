@@ -835,7 +835,7 @@ const CreateNewAccount = () => {
               onClick={handleNext}
               disabled={
                 isCreating ||
-                (accountOperationBusy && clientStartup.phase === "ready") ||
+                (accountOperationBusy && clientStartup.phase !== "starting") ||
                 (currentStep === 1 &&
                   (!formData.walletName ||
                     !formData.signatureThreshold ||

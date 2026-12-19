@@ -126,7 +126,7 @@ const LoadExistingWallet = () => {
                         </button>
                         <button
                             onClick={handleLoadWallet}
-                            disabled={loadingAccount || (accountOperationBusy && clientStartup.phase === "ready")}
+                            disabled={loadingAccount || (accountOperationBusy && clientStartup.phase !== "starting")}
                             className="bg-[rgba(255,85,0,1)] px-4 min-w-[144px] rounded-[8px] h-full font-[500] lg:text-[14px] md:text-[13px] sm:text-[12px] text-[11px] text-white disabled:opacity-50 disabled:cursor-not-allowed"
                         >
                             {loadingAccount ? "Loading..." : "Load Account"}

@@ -229,7 +229,10 @@ const TaskBar: React.FC<TaskBarProps> = () => {
             {/* Opens the Ledger panel to connect a device or change its address; the
                 source switches to Ledger once an address is confirmed there. */}
             <button
-              onClick={() => ledger.show()}
+              onClick={() => {
+                if (ledger.signer && walletSource !== 'ledger') setWalletSource('ledger');
+                else ledger.show();
+              }}
               disabled={accountOperationBusy}
               className={`flex items-center px-3 h-full text-[11px] font-[500] rounded-[6px] transition-all disabled:opacity-50 ${
                 walletSource === 'ledger'
