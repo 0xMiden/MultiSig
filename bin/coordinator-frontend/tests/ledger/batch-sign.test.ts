@@ -367,6 +367,16 @@ describe('MultisigContext and login page session guards', () => {
     expect(reloadPostCommit.indexOf('openGuardianSession(msClient.guardianClient, clientSigner, url)')).toBeLessThan(reloadPostCommit.indexOf('await watchAccountNotes(mc, reloadedMs.accountId);'));
     expect(reloadPostCommit.indexOf('setGuardianRegistrationRequired(false);')).toBeGreaterThan(-1);
     expect(reloadPostCommit.indexOf('setGuardianRegistrationRequired(false);')).toBeLessThan(reloadPostCommit.indexOf('openGuardianSession(msClient.guardianClient, clientSigner, url)'));
+    // C-9: reload post-registration recovery refreshes consumableNotes inside postCommitErr when wasRegistrationRequired is true.
+    const reloadRecoveryIdx = reloadPostCommit.indexOf('await runPostRegistrationRecovery({');
+    const reloadNotesIdx = reloadPostCommit.indexOf('const notes = await reloadedMs.getConsumableNotes();', reloadRecoveryIdx);
+    const reloadSetNotesIdx = reloadPostCommit.indexOf('setConsumableNotes(notes);', reloadNotesIdx);
+    expect(reloadRecoveryIdx).toBeGreaterThan(-1);
+    expect(reloadNotesIdx).toBeGreaterThan(reloadRecoveryIdx);
+    expect(reloadSetNotesIdx).toBeGreaterThan(reloadNotesIdx);
+    expect(reloadPostCommit.slice(reloadRecoveryIdx, reloadNotesIdx)).toContain('isCurrent: () => !reloadedStale() && !ledgerChanged(),');
+    expect(reloadPostCommit.slice(reloadNotesIdx, reloadSetNotesIdx)).toContain('if (reloadedStale()) return { ok: true };');
+    expect(reloadPostCommit.slice(reloadNotesIdx, reloadSetNotesIdx)).toContain('if (ledgerChanged()) return warnLedgerChanged();');
     const fallbackPostCommit = ctx.slice(ctx.indexOf('if (isNotFound || isNonceTooLow) {'), ctx.indexOf('const refreshedAfterReg = await refreshAccount(activeMs'));
     expect(fallbackPostCommit.indexOf('if (deferSession || (registeredOnNewGuardian && preLoadCosignerRejected))')).toBeGreaterThan(-1);
     expect(fallbackPostCommit.indexOf('openGuardianSession(msClient.guardianClient, clientSigner, url)')).toBeGreaterThan(fallbackPostCommit.indexOf('commitGuardianClient();'));

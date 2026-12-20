@@ -1413,6 +1413,12 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
               });
               if (reloadedStale()) return { ok: true };
               if (ledgerChanged()) return warnLedgerChanged();
+              if (wasRegistrationRequired) {
+                const notes = await reloadedMs.getConsumableNotes();
+                if (reloadedStale()) return { ok: true };
+                if (ledgerChanged()) return warnLedgerChanged();
+                setConsumableNotes(notes);
+              }
               toast.success("Account loaded from Guardian");
             } catch (postCommitErr) {
               if (reloadedStale()) return { ok: true };
