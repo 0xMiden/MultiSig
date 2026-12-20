@@ -346,9 +346,14 @@ describe('MultisigContext and login page session guards', () => {
     expect(fundingRefAssign).toBeGreaterThan(fundingDecl);
     const connectDeps = ctx.slice(connectDecl, ctx.indexOf('const connectToGuardianRef = useRef(connectToGuardian);'));
     expect(connectDeps).not.toMatch(/,\s*requestAccountFunding\b/);
-    // C-3: defer openGuardianSession until after commit on Guardian switch and pause/preserve terminal session phases on resume effect.
+    // C-3 & C-7 & C-10: write-side, wiring, and branch-level assertions for guardianSessionPhaseRef/guardianSessionRef, deferSession, and terminal session phase preservation.
     expect(ctx.match(/\bsetGuardianSession\(/g)?.length).toBe(1);
     const resumeEffect = ctx.slice(ctx.indexOf('const guardianSessionPhaseRef = useRef'), ctx.indexOf('const startGuardianSession = useCallback('));
+    expect(resumeEffect).toContain('guardianSessionPhaseRef.current = next.phase;');
+    expect(resumeEffect).toContain('guardianSessionRef.current = next;');
+    expect(resumeEffect).toContain('onState: commitGuardianSession,');
+    const startSessionBody = ctx.slice(ctx.indexOf('const startGuardianSession = useCallback('), ctx.indexOf('/** Logout:'));
+    expect(startSessionBody).toContain('commitGuardianSession({ phase: "failed"');
     expect(resumeEffect).toMatch(/if \(connectingGuardian \|\| !multisig \|\| !walletSessionKey \|\| sessions\.walletKey !== walletSessionKey\) return;/);
     const endAllIdx = resumeEffect.indexOf('void sessions.endAll();');
     const phaseGuardIdx = resumeEffect.indexOf('if (guardianSessionPhaseRef.current === "failed" || guardianSessionPhaseRef.current === "unsupported" || guardianSessionPhaseRef.current === "ended") return;');
@@ -359,9 +364,14 @@ describe('MultisigContext and login page session guards', () => {
     expect(resumeDeps).not.toContain('guardianSession.phase');
     const guardianSessionSrc = readFileSync(new URL('../../src/lib/guardianSession.ts', import.meta.url), 'utf8');
     expect(guardianSessionSrc).toContain("export const GUARDIAN_NOT_COSIGNER_MESSAGE = 'Guardian does not list this wallet as a cosigner of any account yet.';");
-    expect(ctx).toMatch(/if \(!deferSession\) \{\s*await openGuardianSession\(msClient\.guardianClient, clientSigner, url\);\s*preLoadCosignerRejected =/);
+    expect(ctx).toContain('const deferSession = switchingGuardian || wasRegistrationRequired;');
+    expect(ctx).toMatch(/if \(!deferSession\) \{\s*await openGuardianSession\(msClient\.guardianClient, clientSigner, url\);\s*preLoadCosignerRejected =\s*guardianSessionRef\.current\.phase === "failed"\s*&& guardianSessionRef\.current\.message === GUARDIAN_NOT_COSIGNER_MESSAGE;/);
     const reloadCommitIdx = ctx.indexOf('commitMultisig(reloadedMs);');
-    const reloadPostCommit = ctx.slice(reloadCommitIdx, ctx.indexOf('} catch (postCommitErr) {', reloadCommitIdx));
+    const reloadPostCommitCatchIdx = ctx.indexOf('} catch (postCommitErr) {', reloadCommitIdx);
+    const reloadPostCommit = ctx.slice(reloadCommitIdx, reloadPostCommitCatchIdx);
+    expect(reloadPostCommit.match(/if \(reloadedStale\(\)\) return \{ ok: true \};/g)?.length).toBe(5);
+    const reloadPostCommitCatch = ctx.slice(reloadPostCommitCatchIdx, ctx.indexOf('} finally {', reloadPostCommitCatchIdx));
+    expect(reloadPostCommitCatch).toContain('if (reloadedStale()) return { ok: true };');
     expect(reloadPostCommit.indexOf('if (deferSession)')).toBeGreaterThan(-1);
     expect(reloadPostCommit.indexOf('openGuardianSession(msClient.guardianClient, clientSigner, url)')).toBeGreaterThan(reloadPostCommit.indexOf('if (deferSession)'));
     expect(reloadPostCommit.indexOf('openGuardianSession(msClient.guardianClient, clientSigner, url)')).toBeLessThan(reloadPostCommit.indexOf('await watchAccountNotes(mc, reloadedMs.accountId);'));
@@ -404,6 +414,10 @@ describe('MultisigContext and login page session guards', () => {
     const fallbackCommittedBlock = activeMsBlock.slice(activeMsBlock.indexOf('commitGuardianClient();'), activeMsBlock.indexOf('} else {', activeMsBlock.indexOf('commitGuardianClient();')));
     const reloadCommittedBlock = activeMsBlock.slice(activeMsBlock.indexOf('commitGuardianClient();', activeMsBlock.indexOf('let refreshed:')), activeMsBlock.indexOf('} finally {'));
     expect(fallbackCommittedBlock).not.toContain('return fail("Ledger session changed;');
+    expect(fallbackCommittedBlock.match(/prunePreSwitchLabels\(\);/g)?.length).toBe(14);
+    expect(fallbackCommittedBlock.slice(fallbackCommittedBlock.indexOf('} catch (postCommitErr) {'))).toContain('prunePreSwitchLabels();');
+    expect(fallbackCommittedBlock.slice(fallbackCommittedBlock.indexOf('if (!refreshedAfterReg) {'))).toContain('prunePreSwitchLabels();');
+    expect(fallbackCommittedBlock.slice(fallbackCommittedBlock.indexOf('} catch (refreshErr) {'))).toContain('prunePreSwitchLabels();');
     expect(reloadCommittedBlock).not.toContain('return fail("Ledger session changed;');
     expect(activeMsBlock).toContain('const warnLedgerChanged = (): GuardianConnectResult => {');
     expect(activeMsBlock).toContain('if (reloadedStale()) return { ok: true };');
