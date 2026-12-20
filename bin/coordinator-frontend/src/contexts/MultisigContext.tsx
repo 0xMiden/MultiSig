@@ -1387,7 +1387,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
                 if (!Object.hasOwn(kept, key)) checkedLabelsRef.current.delete(key);
               }
               updateLabelBindings(kept);
-              if (deferSession) {
+              if (deferSession || preLoadCosignerRejected) {
                 if (reloadedStale()) return { ok: true };
                 if (ledgerChanged()) return warnLedgerChanged();
                 await openGuardianSession(msClient.guardianClient, clientSigner, url);

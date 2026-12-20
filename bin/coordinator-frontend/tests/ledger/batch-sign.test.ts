@@ -372,8 +372,8 @@ describe('MultisigContext and login page session guards', () => {
     expect(reloadPostCommit.match(/if \(reloadedStale\(\)\) return \{ ok: true \};/g)?.length).toBe(5);
     const reloadPostCommitCatch = ctx.slice(reloadPostCommitCatchIdx, ctx.indexOf('} finally {', reloadPostCommitCatchIdx));
     expect(reloadPostCommitCatch).toContain('if (reloadedStale()) return { ok: true };');
-    expect(reloadPostCommit.indexOf('if (deferSession)')).toBeGreaterThan(-1);
-    expect(reloadPostCommit.indexOf('openGuardianSession(msClient.guardianClient, clientSigner, url)')).toBeGreaterThan(reloadPostCommit.indexOf('if (deferSession)'));
+    expect(reloadPostCommit.indexOf('if (deferSession || preLoadCosignerRejected)')).toBeGreaterThan(-1);
+    expect(reloadPostCommit.indexOf('openGuardianSession(msClient.guardianClient, clientSigner, url)')).toBeGreaterThan(reloadPostCommit.indexOf('if (deferSession || preLoadCosignerRejected)'));
     expect(reloadPostCommit.indexOf('openGuardianSession(msClient.guardianClient, clientSigner, url)')).toBeLessThan(reloadPostCommit.indexOf('await watchAccountNotes(mc, reloadedMs.accountId);'));
     expect(reloadPostCommit.indexOf('setGuardianRegistrationRequired(false);')).toBeGreaterThan(-1);
     expect(reloadPostCommit.indexOf('setGuardianRegistrationRequired(false);')).toBeLessThan(reloadPostCommit.indexOf('openGuardianSession(msClient.guardianClient, clientSigner, url)'));
