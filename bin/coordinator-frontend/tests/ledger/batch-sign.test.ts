@@ -357,15 +357,22 @@ describe('MultisigContext and login page session guards', () => {
     const resumeDeps = resumeEffect.match(/\},\s*\[([^\]]*connectingGuardian[^\]]*)\]\);/)?.[1] ?? '';
     expect(resumeDeps).toContain('connectingGuardian');
     expect(resumeDeps).not.toContain('guardianSession.phase');
-    expect(ctx).toMatch(/if \(!switchingGuardian\) \{\s*await openGuardianSession\(msClient\.guardianClient, clientSigner, url\);/);
+    const guardianSessionSrc = readFileSync(new URL('../../src/lib/guardianSession.ts', import.meta.url), 'utf8');
+    expect(guardianSessionSrc).toContain("export const GUARDIAN_NOT_COSIGNER_MESSAGE = 'Guardian does not list this wallet as a cosigner of any account yet.';");
+    expect(ctx).toMatch(/if \(!deferSession\) \{\s*await openGuardianSession\(msClient\.guardianClient, clientSigner, url\);\s*preLoadCosignerRejected =/);
     const reloadCommitIdx = ctx.indexOf('commitMultisig(reloadedMs);');
     const reloadPostCommit = ctx.slice(reloadCommitIdx, ctx.indexOf('} catch (postCommitErr) {', reloadCommitIdx));
-    expect(reloadPostCommit.indexOf('if (switchingGuardian)')).toBeGreaterThan(-1);
-    expect(reloadPostCommit.indexOf('openGuardianSession(msClient.guardianClient, clientSigner, url)')).toBeGreaterThan(reloadPostCommit.indexOf('if (switchingGuardian)'));
+    expect(reloadPostCommit.indexOf('if (deferSession)')).toBeGreaterThan(-1);
+    expect(reloadPostCommit.indexOf('openGuardianSession(msClient.guardianClient, clientSigner, url)')).toBeGreaterThan(reloadPostCommit.indexOf('if (deferSession)'));
     expect(reloadPostCommit.indexOf('openGuardianSession(msClient.guardianClient, clientSigner, url)')).toBeLessThan(reloadPostCommit.indexOf('await watchAccountNotes(mc, reloadedMs.accountId);'));
+    expect(reloadPostCommit.indexOf('setGuardianRegistrationRequired(false);')).toBeGreaterThan(-1);
+    expect(reloadPostCommit.indexOf('setGuardianRegistrationRequired(false);')).toBeLessThan(reloadPostCommit.indexOf('openGuardianSession(msClient.guardianClient, clientSigner, url)'));
     const fallbackPostCommit = ctx.slice(ctx.indexOf('if (isNotFound || isNonceTooLow) {'), ctx.indexOf('const refreshedAfterReg = await refreshAccount(activeMs'));
+    expect(fallbackPostCommit.indexOf('if (deferSession || (registeredOnNewGuardian && preLoadCosignerRejected))')).toBeGreaterThan(-1);
     expect(fallbackPostCommit.indexOf('openGuardianSession(msClient.guardianClient, clientSigner, url)')).toBeGreaterThan(fallbackPostCommit.indexOf('commitGuardianClient();'));
     expect(fallbackPostCommit.indexOf('openGuardianSession(msClient.guardianClient, clientSigner, url)')).toBeLessThan(fallbackPostCommit.indexOf('await watchAccountNotes(mc, activeMs.accountId);'));
+    expect(fallbackPostCommit.indexOf('setGuardianRegistrationRequired(false);')).toBeGreaterThan(-1);
+    expect(fallbackPostCommit.indexOf('setGuardianRegistrationRequired(false);')).toBeLessThan(fallbackPostCommit.indexOf('openGuardianSession(msClient.guardianClient, clientSigner, url)'));
     // C-4: isolate prepErr, loadErr (loadMultisigAccount only), postLoadErr, and both postCommitErr boundaries.
     const activeMsBlock = ctx.slice(ctx.indexOf('if (activeMs) {'), ctx.indexOf('} else {\n          commitGuardianClient();'));
     expect(activeMsBlock).toContain('} catch (prepErr) {');

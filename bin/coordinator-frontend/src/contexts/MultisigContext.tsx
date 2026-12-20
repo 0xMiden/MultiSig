@@ -106,6 +106,7 @@ import { useParaSession } from "@/hooks/useParaSession";
 import { useLedgerSession, type LedgerSession } from "@/hooks/useLedgerSession";
 import { deployedGuardianUrlProblem, normalizeGuardianUrl, switchGuardianProblem } from "@/lib/guardianUrl";
 import {
+  GUARDIAN_NOT_COSIGNER_MESSAGE,
   GuardianSessionManager,
   forgetAllSessionKeys,
   guardianEndpoint,
@@ -974,8 +975,10 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
     setSessionGrantPrompt({ id, rows: sessionGrantRows(grant) });
   }), []);
   const guardianSessionPhaseRef = useRef<GuardianSessionState["phase"]>("off");
+  const guardianSessionRef = useRef<GuardianSessionState>({ phase: "off" });
   const commitGuardianSession = useCallback((next: GuardianSessionState) => {
     guardianSessionPhaseRef.current = next.phase;
+    guardianSessionRef.current = next;
     setGuardianSession(next);
   }, []);
   const [sessions] = useState(() => new GuardianSessionManager({
@@ -1140,6 +1143,8 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         if (activeMs) {
           const wasRegistrationRequired = guardianRegistrationRequiredRef.current;
           const switchingGuardian = url !== previousGuardianUrl;
+          const deferSession = switchingGuardian || wasRegistrationRequired;
+          let preLoadCosignerRejected = false;
           let clientSigner: ReturnType<typeof createSigner> | undefined;
           const ledgerChanged = () => walletSource === "ledger" && clientSigner !== latestLedgerSigner.current;
           const previousGuardianClient = multisigGuardian(activeMs);
@@ -1161,10 +1166,14 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
                 buildExternalParams(),
               );
               // A session on this Guardian before reloading the account on it.
-              // When switching Guardians, defer until after commit so a failed load
-              // or register never revokes the previous Guardian's session.
-              if (!switchingGuardian) {
+              // When switching Guardians or completing pending registration, defer until
+              // after commit so a failed load/register never revokes the previous Guardian's
+              // session or hits a premature 403.
+              if (!deferSession) {
                 await openGuardianSession(msClient.guardianClient, clientSigner, url);
+                preLoadCosignerRejected =
+                  guardianSessionRef.current.phase === "failed"
+                  && guardianSessionRef.current.message === GUARDIAN_NOT_COSIGNER_MESSAGE;
                 if (staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
                 if (ledgerChanged()) return fail("Ledger session changed; load the account again.");
               }
@@ -1233,8 +1242,9 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
                 commitGuardianClient();
                 committed = true;
                 labelCheckGen.current += 1;
+                setGuardianRegistrationRequired(false);
                 try {
-                  if (switchingGuardian) {
+                  if (deferSession || (registeredOnNewGuardian && preLoadCosignerRejected)) {
                     if (staleConnect()) {
                       prunePreSwitchLabels();
                       return { ok: true };
@@ -1264,7 +1274,6 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
                     prunePreSwitchLabels();
                     return fail("Ledger session changed; load the account again.");
                   }
-                  setGuardianRegistrationRequired(false);
                   await runPostRegistrationRecovery({
                     wasRegistrationRequired,
                     hasAccountId: Boolean(activeMs.accountId),
@@ -1354,6 +1363,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
             commitGuardianClient();
             committed = true;
             commitMultisig(reloadedMs);
+            setGuardianRegistrationRequired(false);
             const reloadedStale = () =>
               guardianConnectRun.current !== connectRun
               || multisigRef.current !== reloadedMs
@@ -1371,7 +1381,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
                 if (!Object.hasOwn(kept, key)) checkedLabelsRef.current.delete(key);
               }
               updateLabelBindings(kept);
-              if (switchingGuardian) {
+              if (deferSession) {
                 if (reloadedStale()) return { ok: true };
                 if (ledgerChanged()) return fail("Ledger session changed; load the account again.");
                 await openGuardianSession(msClient.guardianClient, clientSigner, url);
@@ -1381,7 +1391,6 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
               if (reloadedMs.accountId) await watchAccountNotes(mc, reloadedMs.accountId);
               if (reloadedStale()) return { ok: true };
               if (ledgerChanged()) return fail("Ledger session changed; load the account again.");
-              setGuardianRegistrationRequired(false);
               await runPostRegistrationRecovery({
                 wasRegistrationRequired,
                 hasAccountId: Boolean(reloadedMs.accountId),
