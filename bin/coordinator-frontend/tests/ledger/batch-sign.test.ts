@@ -385,7 +385,17 @@ describe('MultisigContext and login page session guards', () => {
     // C-5: staleConnect/reloadedStale-first -> ledgerChanged -> fail, no split-brain, refreshAccount isCurrent, prunePreSwitchLabels.
     expect(activeMsBlock.match(/isCurrent: \(\) => !staleConnect\(\) && !ledgerChanged\(\)/g)?.length).toBe(3);
     expect(activeMsBlock).toContain('const prunePreSwitchLabels = () => {');
-    expect(activeMsBlock).toMatch(/if \(ledgerChanged\(\)\) \{\s*commitGuardianClient\(\);\s*committed = true;\s*labelCheckGen\.current \+= 1;\s*prunePreSwitchLabels\(\);\s*return fail\("Ledger session changed; load the account again\."\);\s*\}/);
+    expect(activeMsBlock).toMatch(/if \(ledgerChanged\(\)\) \{\s*commitGuardianClient\(\);\s*committed = true;\s*labelCheckGen\.current \+= 1;\s*setGuardianRegistrationRequired\(false\);\s*prunePreSwitchLabels\(\);\s*return warnLedgerChanged\(\);\s*\}/);
+    // C-8: pre-commit staleConnect after registerOnGuardian returns { ok: false, ... }; post-commit ledgerChanged returns warnLedgerChanged().
+    const regCatchEnd = activeMsBlock.indexOf('return fail(`Failed to register account on ${guardianTargetLabel(!switchingGuardian)}: ${formatError(registerErr)}`);');
+    const preCommitAfterReg = activeMsBlock.slice(activeMsBlock.indexOf('}', regCatchEnd) + 1, activeMsBlock.indexOf('if (ledgerChanged()) {', regCatchEnd));
+    expect(preCommitAfterReg).toContain('if (staleConnect()) return { ok: false,');
+    expect(preCommitAfterReg).not.toContain('{ ok: true');
+    const fallbackCommittedBlock = activeMsBlock.slice(activeMsBlock.indexOf('commitGuardianClient();'), activeMsBlock.indexOf('} else {', activeMsBlock.indexOf('commitGuardianClient();')));
+    const reloadCommittedBlock = activeMsBlock.slice(activeMsBlock.indexOf('commitGuardianClient();', activeMsBlock.indexOf('let refreshed:')), activeMsBlock.indexOf('} finally {'));
+    expect(fallbackCommittedBlock).not.toContain('return fail("Ledger session changed;');
+    expect(reloadCommittedBlock).not.toContain('return fail("Ledger session changed;');
+    expect(activeMsBlock).toContain('const warnLedgerChanged = (): GuardianConnectResult => {');
     expect(activeMsBlock).toContain('if (reloadedStale()) return { ok: true };');
     expect(ctx).toMatch(/if \(staleConnect\(\)\) return \{ ok: false, error: "Account changed while connecting to Guardian\." \};\s*return fail\(`Failed to load account from Guardian:/);
     expect(ctx).toContain('restoreConnecting();');

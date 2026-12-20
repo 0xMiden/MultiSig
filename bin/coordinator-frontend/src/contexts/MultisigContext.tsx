@@ -1147,6 +1147,11 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
           let preLoadCosignerRejected = false;
           let clientSigner: ReturnType<typeof createSigner> | undefined;
           const ledgerChanged = () => walletSource === "ledger" && clientSigner !== latestLedgerSigner.current;
+          const warnLedgerChanged = (): GuardianConnectResult => {
+            const warning = "Ledger session changed; load the account again.";
+            setError(warning);
+            return { ok: true, warning };
+          };
           const previousGuardianClient = multisigGuardian(activeMs);
           let committed = false;
           let repointedActiveMs = false;
@@ -1230,13 +1235,14 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
                   if (staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
                   return fail(`Failed to register account on ${guardianTargetLabel(!switchingGuardian)}: ${formatError(registerErr)}`);
                 }
-                if (staleConnect()) return { ok: true };
+                if (staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
                 if (ledgerChanged()) {
                   commitGuardianClient();
                   committed = true;
                   labelCheckGen.current += 1;
+                  setGuardianRegistrationRequired(false);
                   prunePreSwitchLabels();
-                  return fail("Ledger session changed; load the account again.");
+                  return warnLedgerChanged();
                 }
                 // Registration succeeded: rollback is no longer valid, so commit the new Guardian now.
                 commitGuardianClient();
@@ -1251,7 +1257,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
                     }
                     if (ledgerChanged()) {
                       prunePreSwitchLabels();
-                      return fail("Ledger session changed; load the account again.");
+                      return warnLedgerChanged();
                     }
                     if (clientSigner) {
                       await openGuardianSession(msClient.guardianClient, clientSigner, url);
@@ -1262,7 +1268,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
                     }
                     if (ledgerChanged()) {
                       prunePreSwitchLabels();
-                      return fail("Ledger session changed; load the account again.");
+                      return warnLedgerChanged();
                     }
                   }
                   if (activeMs.accountId) await watchAccountNotes(mc, activeMs.accountId);
@@ -1272,7 +1278,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
                   }
                   if (ledgerChanged()) {
                     prunePreSwitchLabels();
-                    return fail("Ledger session changed; load the account again.");
+                    return warnLedgerChanged();
                   }
                   await runPostRegistrationRecovery({
                     wasRegistrationRequired,
@@ -1294,12 +1300,12 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
                   }
                   if (ledgerChanged()) {
                     prunePreSwitchLabels();
-                    return fail("Ledger session changed; load the account again.");
+                    return warnLedgerChanged();
                   }
                 } catch (postCommitErr) {
                   prunePreSwitchLabels();
                   if (staleConnect()) return { ok: true };
-                  if (ledgerChanged()) return fail("Ledger session changed; load the account again.");
+                  if (ledgerChanged()) return warnLedgerChanged();
                   const warning = `Account registered on ${guardianTargetLabel(!switchingGuardian)}, but failed to finish setup: ${formatError(postCommitErr)}`;
                   setError(warning);
                   return { ok: true, warning };
@@ -1312,7 +1318,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
                   }
                   if (ledgerChanged()) {
                     prunePreSwitchLabels();
-                    return fail("Ledger session changed; load the account again.");
+                    return warnLedgerChanged();
                   }
                   if (!refreshedAfterReg) {
                     prunePreSwitchLabels();
@@ -1337,7 +1343,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
                 } catch (refreshErr) {
                   prunePreSwitchLabels();
                   if (staleConnect()) return { ok: true };
-                  if (ledgerChanged()) return fail("Ledger session changed; load the account again.");
+                  if (ledgerChanged()) return warnLedgerChanged();
                   const warning = `Account registered on ${guardianTargetLabel(!switchingGuardian)}, but failed to refresh: ${formatError(refreshErr)}`;
                   setError(warning);
                   return { ok: true, warning };
@@ -1383,14 +1389,14 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
               updateLabelBindings(kept);
               if (deferSession) {
                 if (reloadedStale()) return { ok: true };
-                if (ledgerChanged()) return fail("Ledger session changed; load the account again.");
+                if (ledgerChanged()) return warnLedgerChanged();
                 await openGuardianSession(msClient.guardianClient, clientSigner, url);
                 if (reloadedStale()) return { ok: true };
-                if (ledgerChanged()) return fail("Ledger session changed; load the account again.");
+                if (ledgerChanged()) return warnLedgerChanged();
               }
               if (reloadedMs.accountId) await watchAccountNotes(mc, reloadedMs.accountId);
               if (reloadedStale()) return { ok: true };
-              if (ledgerChanged()) return fail("Ledger session changed; load the account again.");
+              if (ledgerChanged()) return warnLedgerChanged();
               await runPostRegistrationRecovery({
                 wasRegistrationRequired,
                 hasAccountId: Boolean(reloadedMs.accountId),
@@ -1406,11 +1412,11 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
                 fetchPrivateNotes: () => fetchPrivateNotes(mc),
               });
               if (reloadedStale()) return { ok: true };
-              if (ledgerChanged()) return fail("Ledger session changed; load the account again.");
+              if (ledgerChanged()) return warnLedgerChanged();
               toast.success("Account loaded from Guardian");
             } catch (postCommitErr) {
               if (reloadedStale()) return { ok: true };
-              if (ledgerChanged()) return fail("Ledger session changed; load the account again.");
+              if (ledgerChanged()) return warnLedgerChanged();
               const warning = `Account loaded from Guardian, but failed to finish setup: ${formatError(postCommitErr)}`;
               setError(warning);
               return { ok: true, warning };

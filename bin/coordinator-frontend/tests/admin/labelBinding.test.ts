@@ -254,7 +254,7 @@ describe('bindingsToKeepAfterSync', () => {
     const fallbackBranch = ctx.slice(ctx.indexOf('if (isNotFound || isNonceTooLow) {'), ctx.indexOf('} else {', ctx.indexOf('if (isNotFound || isNonceTooLow) {')));
     const regClientIdx = fallbackBranch.indexOf('activeMs.setGuardianClient(msClient.guardianClient);');
     const regIdx = fallbackBranch.indexOf('await activeMs.registerOnGuardian();');
-    const b3LedgerReturn = 'return fail("Ledger session changed; load the account again.");';
+    const b3LedgerReturn = 'return warnLedgerChanged();';
     const b3Idx = fallbackBranch.indexOf(b3LedgerReturn, regIdx);
     expect(regClientIdx).toBeGreaterThan(-1);
     expect(regIdx).toBeGreaterThan(regClientIdx);
