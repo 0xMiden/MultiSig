@@ -1,3 +1,5 @@
+import { GuardianHttpError } from '@openzeppelin/guardian-client';
+
 /**
  * An error whose message is written for the user: handlers show it as it is,
  * never reworded into a wallet or network error.
@@ -6,18 +8,49 @@ export class UserFacingError extends Error {
   override name = 'UserFacingError';
 }
 
+const MAX_ERROR_CHAIN_DEPTH = 4;
+
+/** Walk an error and any wrapped `.error` / `.cause` objects (cycle-safe, bounded). */
+function errorChain(err: unknown): object[] {
+  const seen = new Set<object>();
+  const chain: object[] = [];
+  let cur: unknown = err;
+  while (cur !== null && typeof cur === 'object' && !seen.has(cur) && chain.length < MAX_ERROR_CHAIN_DEPTH) {
+    seen.add(cur);
+    chain.push(cur);
+    const wrapped: unknown = Reflect.get(cur, 'error');
+    const cause: unknown = Reflect.get(cur, 'cause');
+    if (wrapped !== null && typeof wrapped === 'object' && !seen.has(wrapped)) {
+      cur = wrapped;
+    } else if (cause !== null && typeof cause === 'object' && !seen.has(cause)) {
+      cur = cause;
+    } else {
+      break;
+    }
+  }
+  return chain;
+}
+
+function stringField(obj: object, key: string): string {
+  const value: unknown = Reflect.get(obj, key);
+  return typeof value === 'string' ? value : '';
+}
+
 /**
  * What a thrown value says. A wallet extension rejects with objects of its own realm, which are
  * not `instanceof Error` on this page: their `message` (and `code`) is read all the same.
  */
 export function errorText(err: unknown): string | null {
-  if (err instanceof Error) return err.message;
   if (typeof err === 'string') return err;
   if (err === null || typeof err !== 'object') return null;
-  const message: unknown = Reflect.get(err, 'message');
-  if (typeof message !== 'string' || !message.trim()) return null;
-  const code: unknown = Reflect.get(err, 'code');
-  return typeof code === 'string' && code.trim() ? `${message} (${code})` : message;
+  if (err instanceof Error && err.message.trim()) return err.message;
+  for (const cur of errorChain(err)) {
+    const message = stringField(cur, 'message');
+    if (!message.trim()) continue;
+    const code = stringField(cur, 'code');
+    return code.trim() ? `${message} (${code})` : message;
+  }
+  return null;
 }
 
 export function formatError(err: unknown, prefix?: string): string {
@@ -28,29 +61,57 @@ export function formatError(err: unknown, prefix?: string): string {
 export const BREAD_CANNOT_SIGN =
   'This Bread version cannot sign for a multisig. Update Bread, or use Ledger.';
 
+function guardianAuthFailed401(err: GuardianHttpError): boolean {
+  if (err.status !== 401) return false;
+  if (err.code === 'authentication_failed') return true;
+  if (err.code !== null || err.rawCode !== null) return false;
+  try {
+    const parsed: unknown = JSON.parse(err.body);
+    if (parsed !== null && typeof parsed === 'object') {
+      return stringField(parsed, 'code').trim().toLowerCase() === 'authentication_failed';
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
 /**
  * Whether `err` is how a Bread without the dedicated multisig requests fails:
  * it refuses the raw word (INVALID_PARAMS, "signs only arbitrary signing
  * inputs"), or signs a domain-separated commitment that Guardian answers with
- * 401. Only meaningful when that Bread lacks the requests.
+ * 401 `authentication_failed`. Only meaningful when that Bread lacks the requests.
  */
 export function breadCannotSign(err: unknown, breadLacksDedicatedRequests: boolean): boolean {
   if (!breadLacksDedicatedRequests || err === null || typeof err !== 'object') return false;
-  if (Reflect.get(err, 'status') === 401) return true;
-  const text = [Reflect.get(err, 'message'), Reflect.get(err, 'name'), Reflect.get(err, 'code')]
-    .filter((part): part is string => typeof part === 'string')
-    .join(' ')
-    .toLowerCase();
-  return text.includes('signs only arbitrary signing inputs') || text.includes('invalid_params');
+  for (const cur of errorChain(err)) {
+    if (cur instanceof GuardianHttpError && guardianAuthFailed401(cur)) {
+      return true;
+    }
+    const message = stringField(cur, 'message').toLowerCase();
+    const name = stringField(cur, 'name').trim().toLowerCase();
+    const code = stringField(cur, 'code').trim().toLowerCase();
+    if (
+      message.includes('signs only arbitrary signing inputs')
+      || name === 'invalid_params'
+      || code === 'invalid_params'
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export function classifyWalletError(
   err: unknown,
   options: { breadLacksDedicatedRequests?: boolean } = {},
 ): string {
-  if (breadCannotSign(err, options.breadLacksDedicatedRequests ?? false)) return BREAD_CANNOT_SIGN;
-  const msg = err instanceof Error ? err.message : String(err);
-  const name = err instanceof Error ? err.name : '';
+  if (breadCannotSign(err, options.breadLacksDedicatedRequests ?? false)) {
+    console.warn('Bread cannot sign for a multisig:', err);
+    return BREAD_CANNOT_SIGN;
+  }
+  const msg = errorText(err) ?? (err !== null && typeof err === 'object' ? '' : String(err));
+  const name = err !== null && typeof err === 'object' ? stringField(err, 'name') : '';
   const lower = (msg + ' ' + name).toLowerCase();
 
   if (lower.includes('user cancelled') || lower.includes('user rejected') || lower.includes('user denied')) {
@@ -75,7 +136,7 @@ export function classifyWalletError(
  */
 export function describeExecutionError(err: unknown, prefix: string): string {
   console.error(`${prefix}:`, err);
-  const raw = err instanceof Error ? err.message : String(err);
+  const raw = errorText(err) ?? (err !== null && typeof err === 'object' ? '' : String(err));
   const lower = raw.toLowerCase();
 
   if (lower.includes('transaction expired')) {
