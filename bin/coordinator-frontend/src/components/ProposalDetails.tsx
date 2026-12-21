@@ -5,6 +5,11 @@ import { useMultisig } from '@/contexts/MultisigContext';
 import { TokenAmount } from '@/components/TokenAmount';
 import { describeSignerChange, shortHex } from '@/lib/proposalDescription';
 import { switchGuardianProblem } from '@/lib/guardianUrl';
+import { decodeRecipeLabel, recipeContractStatus } from '@/lib/admin/recipe';
+import { isAdminMode } from '@/config/appMode';
+import { getAdminTargets } from '@/config/adminConfig';
+import { describeAdminRecipe } from '@/lib/admin/describe';
+import { labelBindingDue, lookupLabelBinding, shownDescription } from '@/lib/admin/labelBinding';
 
 /**
  * What a proposal does, from its metadata. The SDK checks the metadata against
@@ -13,7 +18,7 @@ import { switchGuardianProblem } from '@/lib/guardianUrl';
  * summary hash, which makes this the place to check the details.
  */
 export function ProposalDetails({ proposal }: { proposal: Proposal }) {
-  const { detectedConfig, consumableNotes } = useMultisig();
+  const { detectedConfig, consumableNotes, labelBindings, accountNonce } = useMultisig();
   const md = proposal.metadata;
   const verification = proposal.verification;
 
@@ -77,6 +82,38 @@ export function ProposalDetails({ proposal }: { proposal: Proposal }) {
           {unreachable && <span role="alert" className="block text-red-700">{unreachable}</span>}
         </>
       );
+      break;
+    }
+    case 'custom': {
+      // The label is written by the proposer and is not covered by the SDK's verification:
+      // it is shown as what the proposal does only once it was rebuilt into this transaction.
+      const display = shownDescription(lookupLabelBinding(labelBindings, proposal.id), labelBindingDue(proposal, accountNonce));
+      const recipe = display.show ? decodeRecipeLabel(md.rawProposalType) : null;
+      const noteTone = { ok: '', muted: 'text-gray-500', warn: 'text-amber-700', danger: 'text-red-700 font-[600]' }[display.tone];
+      const note = display.note && <div role={display.tone === 'danger' ? 'alert' : undefined} className={noteTone}>{display.note}</div>;
+      if (recipe) {
+        const d = describeAdminRecipe(recipe);
+        // The contract id comes from the label any proposer writes: flag one this console does not
+        // administer (admin builds only; the wallet build configures no admin contracts).
+        const unknown = isAdminMode && recipeContractStatus(recipe, getAdminTargets()) === 'unknown_contract';
+        body = (
+          <>
+            <span className="font-[600]">{d.title}</span>
+            {unknown && (
+              <span className="ml-1.5 inline-block text-[11px] font-[500] px-2 py-0.5 rounded-full bg-red-50 text-red-700 font-mono break-all">
+                Unknown contract {recipe.faucetId}
+              </span>
+            )}
+            {d.lines.map((line, i) => <div key={i}>{line}</div>)}
+            {note}
+          </>
+        );
+      } else if (display.show) {
+        // Undecodable label: same message as the generic default below.
+        body = <>Custom transaction: no decoded details are available for this type</>;
+      } else {
+        body = <><span className="font-[600]">Admin proposal</span>{note}</>;
+      }
       break;
     }
     default:

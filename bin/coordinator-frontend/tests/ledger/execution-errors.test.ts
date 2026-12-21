@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GuardianHttpError } from '@openzeppelin/guardian-client';
-import { describeExecutionError } from '../../src/lib/errors';
+import { describeExecutionError, executionErrorMessage, operationErrorMessage, UserFacingError } from '../../src/lib/errors';
+import { PrivateNoteBlockedError } from '../../src/lib/privateNoteGuard';
 
 describe('describeExecutionError', () => {
   afterEach(() => vi.restoreAllMocks());
@@ -23,7 +24,7 @@ describe('describeExecutionError', () => {
     const word = (c: string) => `0x${c.repeat(64)}`;
     const stale = new Error(`Proposal ${word('a')} was made for account state ${word('b')}, but this client's account is at ${word('c')}: sync and retry, or create the proposal again`);
     expect(describeExecutionError(stale, 'Execute failed')).toBe(
-      'Execute failed: this proposal was made for an earlier state of the account. Sync and try again; if it still fails, create it again.',
+      'Execute failed: another transaction was executed first, so this proposal can no longer execute. Discard it and create it again if the change is still needed.',
     );
   });
 
@@ -59,5 +60,29 @@ describe('describeExecutionError', () => {
     expect(text).not.toContain('wasm-function');
     expect(text.length).toBeLessThanOrEqual('Execute failed: '.length + 200);
     expect(log).toHaveBeenCalledWith('Execute failed:', err);
+  });
+});
+
+describe('operationErrorMessage and executionErrorMessage', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('returns UserFacingError and PrivateNoteBlockedError verbatim without console.error', () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const plain = new UserFacingError('Finish or cancel the current account operation before submitting.');
+    const blocked = new PrivateNoteBlockedError(`Private note 0x1234 could not be delivered: TypeError: Failed to fetch ${'z'.repeat(240)}`, true);
+
+    expect(operationErrorMessage(plain, () => 'wrapped')).toBe(plain.message);
+    expect(executionErrorMessage(plain, 'Could not create the threshold proposal')).toBe(plain.message);
+    expect(executionErrorMessage(blocked, 'Could not create the threshold proposal')).toBe(blocked.message);
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  it('delegates ordinary errors to describeExecutionError', () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const net = new TypeError('Failed to fetch');
+    expect(executionErrorMessage(net, 'Failed to create the receive proposal')).toBe(
+      'Failed to create the receive proposal: could not reach the network. Check your connection and try again.',
+    );
+    expect(log).toHaveBeenCalledWith('Failed to create the receive proposal:', net);
   });
 });

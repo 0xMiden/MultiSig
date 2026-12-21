@@ -4,7 +4,7 @@ import { useEffect, useRef } from 'react';
 import type { LedgerSession } from '@/hooks/useLedgerSession';
 import type { LedgerPathScheme } from '@/lib/ledger/adapter';
 
-export function LedgerPanel({ ledger }: { ledger: LedgerSession }) {
+export function LedgerPanel({ ledger, busy = false }: { ledger: LedgerSession; busy?: boolean }) {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     if (ledger.open && !dialog.current?.open) dialog.current?.showModal();
@@ -21,12 +21,12 @@ export function LedgerPanel({ ledger }: { ledger: LedgerSession }) {
         <button type="button" onClick={ledger.close} className={button} aria-label="Close Ledger connection">Close</button>
       </div>
       <p className="my-4 text-sm text-gray-600">Connect by USB, unlock your Ledger, and open the Ethereum app. Close other apps using the device.</p>
-      {!ledger.connected ? <button type="button" disabled={!ledger.ready || ledger.busy}
+      {!ledger.connected ? <button type="button" disabled={!ledger.ready || ledger.busy || busy}
         onClick={() => void ledger.connect()} className={`${button} bg-[#FF5500] text-white`}>
         {ledger.busy ? 'Connecting…' : ledger.ready ? 'Choose USB device' : ledger.error ? 'USB unavailable' : 'Loading USB support…'}
       </button> : <>
         <label htmlFor="ledger-path-scheme" className="block text-sm font-medium">Address layout</label>
-        <select id="ledger-path-scheme" value={ledger.scheme} disabled={ledger.busy}
+        <select id="ledger-path-scheme" value={ledger.scheme} disabled={ledger.busy || busy}
           onChange={event => void ledger.changeScheme(event.target.value as LedgerPathScheme)}
           className={`${button} my-2 w-full bg-white`}>
           <option value="ledger-live">Ledger Live accounts</option>
@@ -35,14 +35,14 @@ export function LedgerPanel({ ledger }: { ledger: LedgerSession }) {
         <p className="mb-3 text-xs text-gray-500">Choose the address to use as your Miden signer. These are derived addresses, not a list of funded accounts.</p>
         <ul className="max-h-72 space-y-2 overflow-y-auto" aria-label="Ledger addresses">
           {ledger.accounts.map(account => <li key={account.path}>
-            <button type="button" disabled={ledger.busy} onClick={() => void ledger.select(account)}
+            <button type="button" disabled={ledger.busy || busy} onClick={() => void ledger.select(account)}
               className={`${button} w-full text-left`}>
               <span className="block break-all font-mono text-xs">{account.address}</span>
               <span className="text-xs text-gray-500">{account.path} · Select and confirm</span>
             </button>
           </li>)}
         </ul>
-        <button type="button" disabled={ledger.busy} onClick={() => void ledger.loadMore()} className={`${button} mt-3`}>Load more addresses</button>
+        <button type="button" disabled={ledger.busy || busy} onClick={() => void ledger.loadMore()} className={`${button} mt-3`}>Load more addresses</button>
       </>}
       {ledger.status && <p role="status" className="mt-4 text-sm">{ledger.status}</p>}
       {ledger.error && <p role="alert" className="mt-4 text-sm text-red-700">{ledger.error}</p>}

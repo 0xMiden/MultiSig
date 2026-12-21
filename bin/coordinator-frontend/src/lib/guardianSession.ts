@@ -100,13 +100,15 @@ export async function retryIfSessionDied<T>(request: () => Promise<T>): Promise<
   }
 }
 
+export const GUARDIAN_NOT_COSIGNER_MESSAGE = 'Guardian does not list this wallet as a cosigner of any account yet.';
+
 function failure(error: unknown): GuardianSessionState {
   if (error instanceof GuardianSessionsUnsupportedError) return { phase: 'unsupported' };
   if (error instanceof SessionGrantDeclinedError) {
     return { phase: 'failed', message: 'Session declined: Guardian requests ask the wallet each time.' };
   }
   if (error instanceof GuardianHttpError && error.status === 403) {
-    return { phase: 'failed', message: 'Guardian does not list this wallet as a cosigner of any account yet.' };
+    return { phase: 'failed', message: GUARDIAN_NOT_COSIGNER_MESSAGE };
   }
   return { phase: 'failed', message: formatError(error, 'Could not start a Guardian session') };
 }

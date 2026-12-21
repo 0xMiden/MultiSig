@@ -7,6 +7,8 @@ import {
   deleteDatabase,
   deriveStartupState,
   holdStoreLock,
+  shouldReconnectLoadedAccountOnStart,
+  postCreateSessionChange,
   resetStoreExclusively,
   startHoldingStoreLock,
   startWithStoreCheck,
@@ -370,6 +372,32 @@ describe('waitForClientParts', () => {
     await expect(waitForClientParts(() => null, () => ({ phase: 'starting' }), { sleep, timeoutMs: 1_000, pollMs: 200 }))
       .rejects.toThrow('still starting');
   });
+
+  it('carries optional guardianPublicKey through ClientParts', async () => {
+    const withKey = { ...parts, guardianPublicKey: '0xpubkey' };
+    await expect(waitForClientParts(() => withKey, () => ({ phase: 'starting' }), { sleep })).resolves.toEqual(withKey);
+  });
+});
+
+describe('postCreateSessionChange', () => {
+  it('names the created account id and persists only when no other account is loaded', () => {
+    const orphaned = postCreateSessionChange({
+      accountId: '0xcreated123',
+      hasLoadedAccount: false,
+      ledgerChanged: true,
+    });
+    expect(orphaned.shouldPersist).toBe(true);
+    expect(orphaned.message).toContain('0xcreated123');
+    expect(orphaned.message).toContain('Ledger session changed');
+
+    const switched = postCreateSessionChange({
+      accountId: '0xcreated123',
+      hasLoadedAccount: true,
+      ledgerChanged: false,
+    });
+    expect(switched.shouldPersist).toBe(false);
+    expect(switched.message).toContain('0xcreated123');
+  });
 });
 
 describe('holdStoreLock (review of #31: take the shared lock before opening the store)', () => {
@@ -440,5 +468,51 @@ describe('storeResetNotice: what the user is told after a network reset', () => 
   it('says nothing for a reset that has another cause', () => {
     expect(storeResetNotice('version', 'mainnet', '')).toBeNull();
     expect(storeResetNotice('untracked-version', 'mainnet', '')).toBeNull();
+  });
+});
+
+// The admin console once wrapped client creation in a wipe-and-retry. A creation failure must reach
+// startWithStoreCheck untouched: it keeps a same-version store (private-note history) and only
+// resets through resetStoreExclusively, under the exclusive lock.
+describe('createMidenClient', () => {
+  it('never deletes the local store itself', async () => {
+    const { readFileSync } = await import('node:fs');
+    const source = readFileSync(new URL('../../src/lib/initClient.ts', import.meta.url), 'utf8');
+    // A renamed function must fail this test, not turn the slice below into an empty string.
+    const start = source.indexOf('export async function createMidenClient');
+    expect(start).not.toBe(-1);
+    const body = source.slice(start);
+    const end = body.indexOf('\n}\n');
+    expect(end).toBeGreaterThan(0);
+    expect(body.slice(0, end)).not.toMatch(/deleteDatabase|deleteMidenStore/);
+    expect(source).not.toMatch(/indexedDB\.deleteDatabase\(MIDEN_DB_NAME\)/);
+  });
+
+  it('passes a creation failure on untouched: no store deleted, no second attempt', async () => {
+    const { MidenClient } = await import('@miden-sdk/miden-sdk');
+    const { createMidenClient } = await import('../../src/lib/initClient');
+    const failure = new Error('store will not open');
+    const create = vi.spyOn(MidenClient, 'create').mockRejectedValue(failure);
+    const deleteDatabase = vi.fn();
+    vi.stubGlobal('indexedDB', { deleteDatabase, open: vi.fn() });
+    try {
+      await expect(createMidenClient()).rejects.toBe(failure);
+      expect(create).toHaveBeenCalledTimes(1);
+      expect(deleteDatabase).not.toHaveBeenCalled();
+    } finally {
+      create.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+// Retry on the start-up notice after a failed same-endpoint reconnect: the account is still
+// loaded, so the start-up connect is skipped, and without a reconnect Retry would do nothing.
+describe('shouldReconnectLoadedAccountOnStart', () => {
+  it('reconnects only when an account is loaded and the client parts are gone', () => {
+    expect(shouldReconnectLoadedAccountOnStart({ hasClientParts: false, hasActiveAccount: true })).toBe(true);
+    expect(shouldReconnectLoadedAccountOnStart({ hasClientParts: true, hasActiveAccount: true })).toBe(false);
+    expect(shouldReconnectLoadedAccountOnStart({ hasClientParts: false, hasActiveAccount: false })).toBe(false);
+    expect(shouldReconnectLoadedAccountOnStart({ hasClientParts: true, hasActiveAccount: false })).toBe(false);
   });
 });

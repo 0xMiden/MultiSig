@@ -3,22 +3,11 @@ import { PARA_ENABLED } from "@/config/psm";
 import { GuardianChoices } from "@/components/GuardianChoices";
 import React, { useState, useMemo } from "react";
 import { useMultisig } from "@/contexts/MultisigContext";
-import { truncateHex, copyToClipboard } from "@/lib/helpers";
+import { truncateHex, copyToClipboard, toBech32Address } from "@/lib/helpers";
 import { SignerChip } from "@/components/SignerChip";
 import { NetworkBadge } from "@/components/NetworkBadge";
-import { AccountId, AccountInterface, NetworkId } from "@miden-sdk/miden-sdk";
-import { MIDEN_NETWORK } from "@/config/psm";
-import { BECH32_PREFIX } from "@/lib/midenNetwork";
-
-function bech32NetworkId(): NetworkId {
-  switch (MIDEN_NETWORK) {
-    case "mainnet": return NetworkId.mainnet();
-    case "testnet": return NetworkId.testnet();
-    case "devnet": return NetworkId.devnet();
-    default: return NetworkId.custom(BECH32_PREFIX[MIDEN_NETWORK]);
-  }
-}
 import { toast } from "sonner";
+import { applyGuardianConnectResult } from "@/lib/guardianUrl";
 import { TaskBarProps } from "@/types";
 
 const TaskBar: React.FC<TaskBarProps> = () => {
@@ -36,8 +25,12 @@ const TaskBar: React.FC<TaskBarProps> = () => {
     paraSession,
     localKeysAvailable,
     midenWalletSession,
+    connectingMidenWallet,
     connectMidenWallet,
+    disconnectMidenWallet,
     openParaModal,
+    ledger,
+    accountOperationBusy,
   } = useMultisig();
 
   const [isCopied, setIsCopied] = useState(false);
@@ -60,6 +53,14 @@ const TaskBar: React.FC<TaskBarProps> = () => {
     return multisig?.accountId ?? localStorage.getItem("currentWalletId") ?? null;
   }, [multisig]);
 
+  // The account's bech32 address for the active network, shown next to the hex id — the canonical
+  // mtst1…/mdev1… string, the same one a sender pastes to send to this account. Computed inline
+  // (not memoized) on purpose: the SDK's WASM is initialized lazily, so a conversion attempted on
+  // the first render (before the client loads) throws. A memo keyed on the id would cache that
+  // transient null and never recompute, since the id string is unchanged once the multisig loads —
+  // which is exactly why "Failed to convert" stuck. Re-running each render self-heals once WASM is up.
+  const bech32Address = toBech32Address(accountId);
+
   const copyAccountId = () => {
     if (accountId) {
       copyToClipboard(accountId, () => {
@@ -70,17 +71,15 @@ const TaskBar: React.FC<TaskBarProps> = () => {
   };
 
   const copyBech32 = () => {
-    if (!accountId) return;
-    try {
-      const bech32 = AccountId.fromHex(accountId).toBech32(bech32NetworkId(), AccountInterface.BasicWallet);
-      copyToClipboard(bech32, () => {
-        setIsBech32Copied(true);
-        setTimeout(() => setIsBech32Copied(false), 2000);
-        toast.success("Bech32 address copied");
-      });
-    } catch {
+    if (!bech32Address) {
       toast.error("Failed to convert account ID to bech32");
+      return;
     }
+    copyToClipboard(bech32Address, () => {
+      setIsBech32Copied(true);
+      setTimeout(() => setIsBech32Copied(false), 2000);
+      toast.success("Bech32 address copied");
+    });
   };
 
   const handleGuardianReconnect = async () => {
@@ -89,13 +88,15 @@ const TaskBar: React.FC<TaskBarProps> = () => {
     // The URL is committed by connectToGuardian only once it is actually in use.
     const result = await connectToGuardian(guardianUrlDraft.trim());
     setGuardianConnecting(false);
-    if (!result.ok) {
-      setGuardianEditorError(result.error);
-      toast.error("Guardian not changed");
-      return;
-    }
-    setShowGuardianEditor(false);
-    toast.success("Reconnected to Guardian");
+    applyGuardianConnectResult(result, {
+      onSuccess: () => toast.success("Reconnected to Guardian"),
+      onWarning: (warning) => toast.warning(warning),
+      onError: (error) => {
+        setGuardianEditorError(error);
+        toast.error("Guardian not changed");
+      },
+      onClose: () => setShowGuardianEditor(false),
+    });
   };
 
   return (
@@ -150,6 +151,15 @@ const TaskBar: React.FC<TaskBarProps> = () => {
                   )}
                 </button>
               </div>
+              {bech32Address && (
+                <div
+                  className="text-[10px] text-[rgba(0,0,0,0.45)] font-[400] cursor-pointer hover:text-[rgba(0,0,0,0.7)] transition-colors"
+                  title={`${bech32Address} — click to copy`}
+                  onClick={copyBech32}
+                >
+                  {`${bech32Address.slice(0, 12)}…${bech32Address.slice(-6)}`}
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -192,7 +202,7 @@ const TaskBar: React.FC<TaskBarProps> = () => {
                 <div className="flex gap-2">
                   <button
                     onClick={handleGuardianReconnect}
-                    disabled={guardianConnecting}
+                    disabled={guardianConnecting || accountOperationBusy}
                     className="flex-1 bg-[#FF5500] text-white text-[10px] px-2 py-1 rounded-sm hover:bg-[#E04A00] transition-colors disabled:opacity-60"
                   >
                     {guardianConnecting ? "CONNECTING…" : "RECONNECT"}
@@ -213,7 +223,8 @@ const TaskBar: React.FC<TaskBarProps> = () => {
             {localKeysAvailable && (
               <button
                 onClick={() => setWalletSource('local')}
-                className={`flex items-center px-3 h-full text-[11px] font-[500] rounded-[6px] transition-all ${
+                disabled={accountOperationBusy}
+                className={`flex items-center px-3 h-full text-[11px] font-[500] rounded-[6px] transition-all disabled:opacity-50 ${
                   walletSource === 'local'
                     ? 'bg-white text-[#FF5500] shadow-xs'
                     : 'text-[rgba(0,0,0,0.55)] hover:text-[#111]'
@@ -222,13 +233,30 @@ const TaskBar: React.FC<TaskBarProps> = () => {
                 Local
               </button>
             )}
+            {/* Switches directly to Ledger when a signer is already connected under another
+                source; otherwise opens the Ledger panel to connect or change address. */}
+            <button
+              onClick={() => {
+                if (ledger.signer && walletSource !== 'ledger') setWalletSource('ledger');
+                else ledger.show();
+              }}
+              disabled={accountOperationBusy}
+              className={`flex items-center px-3 h-full text-[11px] font-[500] rounded-[6px] transition-all disabled:opacity-50 ${
+                walletSource === 'ledger'
+                  ? 'bg-white text-[#FF5500] shadow-xs'
+                  : 'text-[rgba(0,0,0,0.55)] hover:text-[#111]'
+              }`}
+            >
+              Ledger {ledger.signer ? '(connected)' : ''}
+            </button>
             {PARA_ENABLED && (
               <button
                 onClick={() => {
                   if (paraSession.connected) setWalletSource('para');
                   else openParaModal();
                 }}
-                className={`flex items-center px-3 h-full text-[11px] font-[500] rounded-[6px] transition-all ${
+                disabled={accountOperationBusy}
+                className={`flex items-center px-3 h-full text-[11px] font-[500] rounded-[6px] transition-all disabled:opacity-50 ${
                   walletSource === 'para'
                     ? 'bg-white text-[#FF5500] shadow-xs'
                     : 'text-[rgba(0,0,0,0.55)] hover:text-[#111]'
@@ -237,19 +265,29 @@ const TaskBar: React.FC<TaskBarProps> = () => {
                 Para {paraSession.connected ? '(connected)' : ''}
               </button>
             )}
-            <button
-              onClick={() => {
-                if (midenWalletSession.connected) setWalletSource('miden-wallet');
-                else connectMidenWallet();
-              }}
-              className={`flex items-center px-3 h-full text-[11px] font-[500] rounded-[6px] transition-all ${
-                walletSource === 'miden-wallet'
-                  ? 'bg-white text-[#FF5500] shadow-xs'
-                  : 'text-[rgba(0,0,0,0.55)] hover:text-[#111]'
-              }`}
-            >
-              Wallet {midenWalletSession.connected ? '(connected)' : ''}
-            </button>
+            {connectingMidenWallet ? (
+              <button
+                onClick={() => void disconnectMidenWallet()}
+                className="flex items-center px-3 h-full text-[11px] font-[500] rounded-[6px] text-red-600 hover:bg-red-50 transition-all"
+              >
+                Cancel Bread
+              </button>
+            ) : (
+              <button
+                onClick={() => {
+                  if (midenWalletSession.connected) setWalletSource('miden-wallet');
+                  else connectMidenWallet();
+                }}
+                disabled={accountOperationBusy}
+                className={`flex items-center px-3 h-full text-[11px] font-[500] rounded-[6px] transition-all disabled:opacity-50 ${
+                  walletSource === 'miden-wallet'
+                    ? 'bg-white text-[#FF5500] shadow-xs'
+                    : 'text-[rgba(0,0,0,0.55)] hover:text-[#111]'
+                }`}
+              >
+                Bread {midenWalletSession.connected ? '(connected)' : ''}
+              </button>
+            )}
           </div>
         </div>
 
@@ -258,7 +296,7 @@ const TaskBar: React.FC<TaskBarProps> = () => {
           {multisig && (
             <button
               onClick={handleSync}
-              disabled={syncingState}
+              disabled={accountOperationBusy || syncingState}
               className="flex items-center h-8 px-3 text-[11px] font-[500] text-[#111] bg-[rgba(245,245,245,1)] rounded-[8px] hover:bg-[rgba(235,235,235,1)] transition-colors disabled:opacity-50"
               title="Sync state"
             >

@@ -47,7 +47,17 @@ interface DeltaReader {
 
 /** A proposal's id is its transaction summary's commitment. */
 function summaryCommitment(txSummaryBase64: string): string {
-  return TransactionSummary.deserialize(base64ToBytes(txSummaryBase64)).toCommitment().toHex();
+  const summary = TransactionSummary.deserialize(base64ToBytes(txSummaryBase64));
+  try {
+    const commitment = summary.toCommitment();
+    try {
+      return commitment.toHex();
+    } finally {
+      try { commitment.free(); } catch { /* best-effort WASM cleanup */ }
+    }
+  } finally {
+    try { summary.free(); } catch { /* best-effort WASM cleanup */ }
+  }
 }
 
 const sameWord = (a: string, b: string) => a.replace(/^0x/i, '').toLowerCase() === b.replace(/^0x/i, '').toLowerCase();
@@ -188,4 +198,37 @@ export async function releasePendingCandidate(
 
 function defaultSleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** What discarding a proposal does, given how Guardian answered the request to release it. */
+export type CancelDecision =
+  | { kind: 'discard' }
+  /** Its transaction landed: it is recorded as executed, not hidden as discarded. */
+  | { kind: 'executed'; message: string }
+  /** Guardian may still land it, or could not be asked: nothing is recorded. */
+  | { kind: 'unresolved'; message: string };
+
+/**
+ * A discard is recorded in this browser only and hides the proposal, so it must not hide one whose
+ * transaction landed or may still land. `result` is {@link releasePendingCandidate}'s outcome, or
+ * the error it threw.
+ */
+export function cancelDecision(result: { outcome: ReleaseOutcome } | { error: unknown }): CancelDecision {
+  if ('outcome' in result) {
+    if (result.outcome === 'abandoned') return { kind: 'discard' };
+    if (result.outcome === 'landed') {
+      return { kind: 'executed', message: 'This transaction was executed after all, so it was not discarded.' };
+    }
+    return {
+      kind: 'unresolved',
+      message: 'Guardian still holds an execution of this proposal, which may yet land. It was not discarded; try again in a moment.',
+    };
+  }
+  // Guardian holds no execution for this proposal: there is nothing to release.
+  if (result.error instanceof GuardianHttpError && result.error.code === 'delta_not_found') return { kind: 'discard' };
+  const reason = result.error instanceof Error ? result.error.message : String(result.error);
+  return {
+    kind: 'unresolved',
+    message: `Guardian could not be asked whether this proposal is being executed (${reason}). It was not discarded; try again.`,
+  };
 }
