@@ -2,37 +2,24 @@
  * Bread's dedicated multisig signing requests (0xMiden/wallet#2679).
  *
  * Since Bread 1.18.1 a raw `signBytes(data, 'word')` no longer gives a
- * signature Guardian or a multisig accepts. Bread instead offers two requests
- * it can read and show: `requestGuardianAuth` and
- * `requestMultisigProposalApproval`. They answer with byte arrays;
- * `MidenWalletSigner` (OpenZeppelin/guardian#649) takes two functions named
- * `requestGuardianAuth` and `requestProposalApproval` that answer with hex.
- * This module maps one onto the other, and offers nothing for an older Bread.
+ * signature Guardian or a multisig accepts. Since 1.19.6 Bread instead offers
+ * two requests it can read and show: `requestGuardianAuth` and
+ * `requestMultisigProposalApproval`. `MidenWalletSigner`
+ * (`@openzeppelin/miden-multisig-client` 0.22.0) uses them through two
+ * functions of its wallet context, `requestGuardianAuth` and
+ * `requestProposalApproval`.
+ *
+ * The signer's requests are what Bread takes, field for field (the request
+ * bytes of an account request as a `Uint8Array`, the transaction summary as
+ * Base64), so they are passed on as they are. Bread answers with byte arrays
+ * and the signer expects hex, so the answer is converted. The signer then
+ * checks it: the scheme, the signed commitment and, for ECDSA, the key. This
+ * module offers nothing for an older Bread.
  */
+import type { WalletCosignature, WalletSigningContext } from '@openzeppelin/miden-multisig-client';
 
-/**
- * A Guardian authentication request, built by `MidenWalletSigner` and passed
- * to Bread as it is. Only the fields this module relies on are named, so the
- * signer's own request types (guardian#649) are assignable to it.
- */
-export interface GuardianAuthRequest { version: 1; kind: string }
-
-/** A proposal approval request, built by `MidenWalletSigner` and passed to Bread as it is. */
-export interface ProposalApprovalRequest { version: 1; txSummary: string }
-
-/** What `MidenWalletSigner` expects back: hex strings, `0x`-prefixed. */
-export interface WalletCosignature {
-  signature: string;
-  scheme: 'ecdsa' | 'falcon';
-  publicKey?: string;
-  signedCommitment: string;
-}
-
-/** The functions `MidenWalletSigner`'s wallet context takes; each only when Bread offers it. */
-export interface BreadDedicatedRequests {
-  requestGuardianAuth?: (request: GuardianAuthRequest) => Promise<WalletCosignature>;
-  requestProposalApproval?: (request: ProposalApprovalRequest) => Promise<WalletCosignature>;
-}
+/** The dedicated requests of `MidenWalletSigner`'s wallet context; each only when Bread offers it. */
+export type BreadDedicatedRequests = Pick<WalletSigningContext, 'requestGuardianAuth' | 'requestProposalApproval'>;
 
 type ProviderMethod = (request: unknown) => Promise<unknown>;
 

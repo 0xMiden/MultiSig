@@ -28,7 +28,7 @@ import {
   type MidenClient,
 } from '@miden-sdk/miden-sdk';
 import type { SignerInfo } from '@/types/psm';
-import { rememberSignerShowsSessionGrant, type BreadDedicatedRequests } from './breadRequests';
+import { rememberSignerShowsSessionGrant } from './breadRequests';
 import type { WalletSource } from '@/wallets/types';
 import { normalizeCommitment } from '@/lib/helpers';
 import { LOCAL_KEYS_ENABLED, PARA_ENABLED, MIDEN_NETWORK, MIDEN_REGISTRATION_CODE, MIDEN_RPC_URL } from '@/config/psm';
@@ -98,34 +98,15 @@ export interface ExternalSignerParams {
   walletSource: WalletSource;
   ledgerSigner?: Signer;
   paraContext?: { para: ParaSigningContext; walletId: string; commitment: string; publicKey: string };
-  midenWalletContext?: {
-    wallet: DedicatedWalletSigningContext;
-    commitment: string;
-    scheme: SignatureScheme;
-    publicKey?: string;
-    /** The Guardian in use, shown by Bread in its dedicated requests. */
-    guardianEndpoint?: string;
-  };
+  /**
+   * Bread. `wallet` holds `signBytes` and, from a Bread that has them, its
+   * dedicated requests: `MidenWalletSigner` then signs every Guardian
+   * authentication and proposal approval through those and never asks for a
+   * raw word. No Guardian is given here: each request names the Guardian of
+   * the client that asked for it, so a signer cannot name one the app left.
+   */
+  midenWalletContext?: { wallet: WalletSigningContext; commitment: string; scheme: SignatureScheme; publicKey?: string };
 }
-
-/**
- * The wallet context of `MidenWalletSigner` with Bread's dedicated requests
- * (OpenZeppelin/guardian#649). The installed 0.21.0 typings do not know them,
- * and that release ignores them; a release with #649 uses them instead of
- * `signBytes` for Guardian authentication and proposal approval.
- */
-export interface DedicatedWalletSigningContext extends WalletSigningContext, BreadDedicatedRequests {}
-
-/** `MidenWalletSigner`'s constructor with #649's 6th argument; 0.21.0 ignores it. */
-type MidenWalletSignerWithOptions = new (
-  wallet: DedicatedWalletSigningContext,
-  commitment: string,
-  scheme: SignatureScheme,
-  localAuthSigner: Signer | undefined,
-  publicKey: string | undefined,
-  options: { guardianEndpoint?: string },
-) => MidenWalletSigner;
-const MidenWalletSignerWithOptions: MidenWalletSignerWithOptions = MidenWalletSigner;
 
 export function createSigner(
   signerInfo: SignerInfo | null,
@@ -144,9 +125,7 @@ export function createSigner(
 
   if (external?.walletSource === 'miden-wallet' && external.midenWalletContext) {
     const ctx = external.midenWalletContext;
-    const signer = new MidenWalletSignerWithOptions(ctx.wallet, ctx.commitment, ctx.scheme, undefined, ctx.publicKey, {
-      guardianEndpoint: ctx.guardianEndpoint,
-    });
+    const signer = new MidenWalletSigner(ctx.wallet, ctx.commitment, ctx.scheme, undefined, ctx.publicKey);
     // Bread shows a session grant itself when it signs it through its dedicated request.
     if (ctx.wallet.requestGuardianAuth) rememberSignerShowsSessionGrant(signer);
     return signer;

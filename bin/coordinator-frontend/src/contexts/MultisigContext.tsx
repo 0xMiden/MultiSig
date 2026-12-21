@@ -945,12 +945,12 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       return {
         walletSource: "miden-wallet",
         midenWalletContext: {
-          // Bread's dedicated requests, when this Bread has them; signBytes stays for everything else.
+          // Bread's dedicated requests, when this Bread has them: the signer then uses only those.
+          // An older Bread is asked through signBytes, which it refuses for a multisig.
           wallet: { signBytes, ...breadDedicatedRequests(breadRequestProvider(midenWalletAdapter)) },
           commitment: midenWalletSession.commitment,
           scheme: midenWalletSession.scheme,
           publicKey: midenWalletSession.publicKey ?? undefined,
-          guardianEndpoint: guardianUrl,
         },
       };
     }
@@ -963,7 +963,6 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
     midenWalletSession,
     midenWalletAdapter,
     signBytes,
-    guardianUrl,
     ledger.signer,
   ]);
 

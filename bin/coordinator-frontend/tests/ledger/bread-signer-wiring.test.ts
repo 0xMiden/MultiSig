@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
 import type { SignerInfo } from '../../src/types/psm';
 
-// Records what createSigner hands MidenWalletSigner; the installed 0.21.0
-// signer ignores the extra functions and the 6th argument, so the arguments
-// themselves are what this app controls.
+// Records what createSigner hands MidenWalletSigner: the wallet context is
+// where the released signer finds Bread's dedicated requests.
 const constructed = vi.hoisted(() => [] as unknown[][]);
 vi.mock('@openzeppelin/miden-multisig-client', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@openzeppelin/miden-multisig-client')>();
@@ -25,7 +25,7 @@ const signBytes = vi.fn(async () => new Uint8Array([1]));
 const cosignature = { signature: '0x01', scheme: 'ecdsa' as const, signedCommitment: commitment };
 
 describe('createSigner for Bread', () => {
-  it('passes the dedicated requests in the wallet context and the Guardian endpoint as the 6th argument', () => {
+  it('passes the dedicated requests in the wallet context and gives the signer no Guardian of its own', () => {
     constructed.length = 0;
     const requestGuardianAuth = vi.fn(async () => cosignature);
     const requestProposalApproval = vi.fn(async () => cosignature);
@@ -35,14 +35,15 @@ describe('createSigner for Bread', () => {
         wallet: { signBytes, requestGuardianAuth, requestProposalApproval },
         commitment,
         scheme: 'ecdsa',
-        guardianEndpoint: 'https://guardian.example',
       },
     });
     expect(constructed).toHaveLength(1);
     const [wallet, passedCommitment, scheme, localAuthSigner, publicKey, options] = constructed[0];
     expect(wallet).toEqual({ signBytes, requestGuardianAuth, requestProposalApproval });
     expect([passedCommitment, scheme, localAuthSigner, publicKey]).toEqual([commitment, 'ecdsa', undefined, undefined]);
-    expect(options).toEqual({ guardianEndpoint: 'https://guardian.example' });
+    // No `guardianEndpoint` option: it would be named in place of a Guardian
+    // Bread is not shown, and could be one the app has since left.
+    expect(options).toBeUndefined();
     expect(signerShowsSessionGrant(signer)).toBe(true);
   });
 
@@ -50,10 +51,25 @@ describe('createSigner for Bread', () => {
     constructed.length = 0;
     const signer = createSigner(noLocalKeys, 'ecdsa', {
       walletSource: 'miden-wallet',
-      midenWalletContext: { wallet: { signBytes }, commitment, scheme: 'ecdsa', guardianEndpoint: 'https://guardian.example' },
+      midenWalletContext: { wallet: { signBytes }, commitment, scheme: 'ecdsa' },
     });
     expect(constructed[0][0]).toEqual({ signBytes });
-    expect(constructed[0][5]).toEqual({ guardianEndpoint: 'https://guardian.example' });
+    expect(constructed[0][5]).toBeUndefined();
     expect(signerShowsSessionGrant(signer)).toBe(false);
+  });
+});
+
+describe('MultisigContext wiring for Bread', () => {
+  const source = readFileSync(new URL('../../src/contexts/MultisigContext.tsx', import.meta.url), 'utf8');
+  const start = source.indexOf('walletSource: "miden-wallet",');
+  const context = source.slice(start, source.indexOf('return undefined;', start));
+
+  it('hands the signer signBytes and the requests this Bread offers', () => {
+    expect(start).toBeGreaterThan(-1);
+    expect(context).toContain('wallet: { signBytes, ...breadDedicatedRequests(breadRequestProvider(midenWalletAdapter)) },');
+  });
+
+  it('does not hand the signer the Guardian URL of the moment it was built', () => {
+    expect(context).not.toMatch(/guardian/i);
   });
 });
