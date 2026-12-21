@@ -123,3 +123,213 @@ export function labelCheckScope(accountId: string | null | undefined): string | 
   if (!accountId) return null;
   return accountId.replace(/^0x/i, '').toLowerCase();
 }
+
+/** Normalizes a proposal id for label-binding and verified-set keys (trim, strip `0x`, lowercase). */
+export const normalizeProposalId = (id: string): string => hex(id);
+
+const BINDING_PRECEDENCE: Readonly<Record<string, number>> = {
+  mismatch: 4,
+  unreadable: 3,
+  unverifiable: 2,
+  checking: 1,
+  verified: 0,
+};
+
+/** Looks up a label binding by normalized hex proposal id, preferring stricter statuses if duplicate keys exist. */
+export function lookupLabelBinding<T extends { status: string }>(
+  bindings: Readonly<Record<string, T>> | undefined,
+  proposalId: string,
+): T | undefined {
+  if (!bindings) return undefined;
+  const target = normalizeProposalId(proposalId);
+  let best: T | undefined;
+  for (const [key, value] of Object.entries(bindings)) {
+    if (normalizeProposalId(key) !== target) continue;
+    if (!best || (BINDING_PRECEDENCE[value.status] ?? -1) > (BINDING_PRECEDENCE[best.status] ?? -1)) {
+      best = value;
+    }
+  }
+  return best;
+}
+
+/**
+ * Returns normalized proposal ids whose highest-precedence binding is `'verified'`.
+ * Conflicting stricter or transient keys exclude the id from verified sets.
+ */
+export function verifiedProposalIds(
+  bindings: Readonly<Record<string, LabelBindingState>>,
+): Set<string> {
+  const best = new Map<string, { status: string; rank: number }>();
+  for (const [key, value] of Object.entries(bindings)) {
+    const id = normalizeProposalId(key);
+    const rank = BINDING_PRECEDENCE[value.status] ?? -1;
+    const prev = best.get(id);
+    if (!prev || rank > prev.rank) best.set(id, { status: value.status, rank });
+  }
+  const verified = new Set<string>();
+  for (const [id, entry] of best) {
+    if (entry.status === 'verified') verified.add(id);
+  }
+  return verified;
+}
+
+/** Sorted comma-joined key of {@link verifiedProposalIds} for referentially stable React memos. */
+export function verifiedProposalIdsKey(
+  bindings: Readonly<Record<string, LabelBindingState>>,
+): string {
+  return [...verifiedProposalIds(bindings)].sort().join(',');
+}
+
+/** Single-flight async serializer: at most one task runs at a time and rejections never poison the queue. */
+export function createSerialQueue(): {
+  readonly busy: boolean;
+  run<T>(fn: () => Promise<T>): Promise<T>;
+} {
+  let tail: Promise<void> = Promise.resolve();
+  let inFlight = 0;
+  return {
+    get busy() {
+      return inFlight > 0;
+    },
+    run<T>(fn: () => Promise<T>): Promise<T> {
+      inFlight += 1;
+      const runTask = async (): Promise<T> => {
+        try {
+          return await fn();
+        } finally {
+          inFlight -= 1;
+        }
+      };
+      const result = tail.then(runTask, runTask);
+      tail = result.then(
+        () => {},
+        () => {},
+      );
+      return result;
+    },
+  };
+}
+
+/**
+ * Merges a completed label check into the existing state for a proposal id:
+ * - `'background'`: never overwrites a non-checking verdict with `'checking'`/`'unverifiable'`,
+ *   and never downgrades `'mismatch'`/`'unreadable'` to a weaker status;
+ * - `'foreground'`: allows a fresh decisive verdict, but never lets transient `'unverifiable'`
+ *   erase an existing `'mismatch'`/`'unreadable'` verdict.
+ */
+export function mergeLabelBinding(
+  prev: LabelBindingState | undefined,
+  next: LabelBindingState,
+  source: 'background' | 'foreground',
+): LabelBindingState {
+  if (!prev) return next;
+  const isStrict = (status: string) => status === 'mismatch' || status === 'unreadable';
+  if (source === 'background') {
+    if (prev.status === 'checking') return next;
+    if (next.status === 'checking' || next.status === 'unverifiable') return prev;
+    if (isStrict(prev.status)) {
+      return (BINDING_PRECEDENCE[next.status] ?? -1) > (BINDING_PRECEDENCE[prev.status] ?? -1) ? next : prev;
+    }
+    return next;
+  }
+  if (next.status === 'unverifiable' && isStrict(prev.status)) return prev;
+  return next;
+}
+
+/**
+ * Keeps verified, unreadable, and proven mismatch label checks across a sync under normalized keys,
+ * dropping only transient unverifiable/checking entries so neither a sync error nor a nonce shift
+ * interrupting a re-check can hide a proven forged description as muted history.
+ */
+export function bindingsToKeepAfterSync(
+  bindings: Readonly<Record<string, LabelBindingState>>,
+  opts?: {
+    prevProposals?: ReadonlyArray<LabelledProposal>;
+    nextProposals?: ReadonlyArray<LabelledProposal>;
+    checkedLabels?: ReadonlyMap<string, string | undefined>;
+  },
+): Record<string, LabelBindingState> {
+  const prevRaw = new Map<string, string | undefined>();
+  if (opts?.prevProposals) {
+    for (const p of opts.prevProposals) prevRaw.set(normalizeProposalId(p.id), p.metadata.rawProposalType);
+  }
+  const nextRaw = new Map<string, string | undefined>();
+  if (opts?.nextProposals) {
+    for (const p of opts.nextProposals) nextRaw.set(normalizeProposalId(p.id), p.metadata.rawProposalType);
+  }
+  const kept: Record<string, LabelBindingState> = {};
+  for (const [id, binding] of Object.entries(bindings)) {
+    if (binding.status === 'verified' || binding.status === 'unreadable' || binding.status === 'mismatch') {
+      const key = normalizeProposalId(id);
+      if (nextRaw.has(key)) {
+        const hasBaseline = opts?.checkedLabels?.has(key) || prevRaw.has(key);
+        const baseline = opts?.checkedLabels?.has(key) ? opts.checkedLabels.get(key) : prevRaw.get(key);
+        if (hasBaseline && nextRaw.get(key) !== baseline) continue;
+      }
+      const prev = kept[key];
+      if (!prev || (BINDING_PRECEDENCE[binding.status] ?? -1) > (BINDING_PRECEDENCE[prev.status] ?? -1)) {
+        kept[key] = binding;
+      }
+    }
+  }
+  return kept;
+}
+
+/**
+ * Preserves label-check verdicts across a Guardian reconnect or switch:
+ * - On the same Guardian URL (`sameGuardian`), delegates to `bindingsToKeepAfterSync`
+ *   so mutated `rawProposalType` entries are still invalidated.
+ * - On a different Guardian URL, drops `'verified'`, `'checking'`, and `'unverifiable'`
+ *   (labels are mutable per Guardian), while preserving proven `'mismatch'`/`'unreadable'`
+ *   verdicts unless the proposal appears in `nextProposals` without a matching checked/prior `rawProposalType`.
+ */
+export function bindingsToKeepOnGuardianSwitch(
+  bindings: Readonly<Record<string, LabelBindingState>>,
+  prevProposals: ReadonlyArray<LabelledProposal>,
+  nextProposals: ReadonlyArray<LabelledProposal>,
+  sameGuardian: boolean,
+  checkedLabels?: ReadonlyMap<string, string | undefined>,
+): Record<string, LabelBindingState> {
+  if (sameGuardian) {
+    return bindingsToKeepAfterSync(bindings, { prevProposals, nextProposals, checkedLabels });
+  }
+  const prevRaw = new Map<string, string | undefined>();
+  for (const p of prevProposals) prevRaw.set(normalizeProposalId(p.id), p.metadata.rawProposalType);
+  const nextRaw = new Map<string, string | undefined>();
+  for (const p of nextProposals) nextRaw.set(normalizeProposalId(p.id), p.metadata.rawProposalType);
+  const kept: Record<string, LabelBindingState> = {};
+  for (const [id, binding] of Object.entries(bindings)) {
+    if (binding.status !== 'mismatch' && binding.status !== 'unreadable') continue;
+    const key = normalizeProposalId(id);
+    if (nextRaw.has(key)) {
+      const hasBaseline = checkedLabels?.has(key) || prevRaw.has(key);
+      const baseline = checkedLabels?.has(key) ? checkedLabels.get(key) : prevRaw.get(key);
+      if (!hasBaseline || nextRaw.get(key) !== baseline) continue;
+    }
+    const prev = kept[key];
+    if (!prev || (BINDING_PRECEDENCE[binding.status] ?? -1) > (BINDING_PRECEDENCE[prev.status] ?? -1)) {
+      kept[key] = binding;
+    }
+  }
+  return kept;
+}
+
+/**
+ * Decides what to do with a background `verifyAdminLabel` result when it completes:
+ * - `'drop'` if the account or generation changed meanwhile;
+ * - `'retry'` if a nonce-dependent non-verified result raced with a nonce advance (static `'unreadable'` always stores);
+ * - `'store'` otherwise.
+ */
+export function resolveBackgroundLabelResult(args: {
+  startGen: number;
+  currentGen: number;
+  startScope: string | null;
+  currentScope: string | null;
+  startNonce: bigint | null;
+  currentNonce: bigint | null;
+  status: LabelBinding['status'];
+}): 'drop' | 'retry' | 'store' {
+  if (args.startGen !== args.currentGen || args.startScope !== args.currentScope) return 'drop';
+  if (args.status !== 'verified' && args.status !== 'unreadable' && args.startNonce !== args.currentNonce) return 'retry';
+  return 'store';
+}

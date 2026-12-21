@@ -184,3 +184,30 @@ describe('a recipe built without a configured fee faucet', () => {
     expect(isAdminRecipe({ ...r, feeFaucetId: undefined })).toBe(false);
   });
 });
+
+function rawBase32(input: string): string {
+  const alphabet = 'abcdefghijklmnopqrstuvwxyz234567';
+  const bytes = Buffer.from(input, 'utf-8');
+  let bits = 0;
+  let value = 0;
+  let out = '';
+  for (const byte of bytes) {
+    value = (value << 8) | byte;
+    bits += 8;
+    while (bits >= 5) {
+      out += alphabet[(value >>> (bits - 5)) & 31];
+      bits -= 5;
+    }
+  }
+  if (bits > 0) out += alphabet[(value << (5 - bits)) & 31];
+  return out;
+}
+
+describe('untrusted noteIdHex in labels', () => {
+  it('rejects a label carrying noteIdHex even though isAdminRecipe still allows localStorage noteIdHex', () => {
+    const withNoteId = { ...r, noteIdHex: '0xdeadbeef' };
+    expect(isAdminRecipe(withNoteId)).toBe(true);
+    const forged = 'usdcx_v1_' + rawBase32(JSON.stringify(withNoteId));
+    expect(decodeRecipeLabel(forged)).toBeNull();
+  });
+});

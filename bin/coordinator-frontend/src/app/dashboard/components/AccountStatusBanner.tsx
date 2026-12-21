@@ -5,6 +5,7 @@ import { msUntilUnlockable } from "@/lib/pendingCandidate";
 import { ledgerNotice } from "@/lib/ledgerNotice";
 import { fundsOnRegistration } from "@/lib/midenNetwork";
 import { MIDEN_NETWORK } from "@/config/psm";
+import { createSubmitGuard } from "@/lib/proposalActions";
 import type { AccountLock, MultisigContextValue } from "@/contexts/MultisigContext";
 import { useMultisig } from "@/contexts/MultisigContext";
 
@@ -42,11 +43,12 @@ const AccountStatusBanner = () => {
     undeliveredNotes,
     retryPrivateDeliveries,
     privateNoteGuard,
+    accountOperationBusy,
   } = useMultisig();
 
   // Node registration and the funding wait run in the background and do not
   // conflict with anything else, so they never disable unrelated Retry/Unlock buttons.
-  const busy = loadingAccount || registeringOnGuardian || syncingState || releasingCandidate || Boolean(executingProposal);
+  const busy = accountOperationBusy || loadingAccount || registeringOnGuardian || syncingState || releasingCandidate || Boolean(executingProposal);
   const funds = fundsOnRegistration(MIDEN_NETWORK);
   const configMissing = Boolean(multisig) && !detectedConfig && !busy;
   // Auto-load skips Ledger and an unplug unloads the account, so a Ledger user
@@ -94,8 +96,9 @@ const AccountStatusBanner = () => {
           </div>
           <button
             type="button"
+            disabled={busy}
             onClick={() => void retryPrivateDeliveries()}
-            className="min-h-8 shrink-0 rounded-[6px] bg-amber-600 px-3 text-[12px] font-[500] text-white hover:bg-amber-700"
+            className="min-h-8 shrink-0 rounded-[6px] bg-amber-600 px-3 text-[12px] font-[500] text-white hover:bg-amber-700 disabled:opacity-50 disabled:cursor-not-allowed"
           >
             Check again
           </button>
@@ -121,8 +124,9 @@ const AccountStatusBanner = () => {
           </div>
           <button
             type="button"
+            disabled={busy}
             onClick={() => void retryPrivateDeliveries()}
-            className="min-h-8 shrink-0 rounded-[6px] bg-amber-600 px-3 text-[12px] font-[500] text-white hover:bg-amber-700"
+            className="min-h-8 shrink-0 rounded-[6px] bg-amber-600 px-3 text-[12px] font-[500] text-white hover:bg-amber-700 disabled:opacity-50 disabled:cursor-not-allowed"
           >
             Retry delivery
           </button>
@@ -130,7 +134,7 @@ const AccountStatusBanner = () => {
       )}
 
       {ledgerNeeded && (
-        <LedgerNotice ledger={ledger} accountLoaded={Boolean(multisig)} loading={loadingAccount} onLoad={handleLoad} />
+        <LedgerNotice ledger={ledger} accountLoaded={Boolean(multisig)} loading={loadingAccount} disabled={busy} onLoad={handleLoad} />
       )}
 
       {accountFunding.phase !== "idle" && (
@@ -237,14 +241,17 @@ const AccountStatusBanner = () => {
 function InvitationCodeForm({ busy, onRegister }: { busy: boolean; onRegister: (code: string) => Promise<void> }) {
   const [code, setCode] = useState("");
   const [registering, setRegistering] = useState(false);
+  const [registerGuard] = useState(() => createSubmitGuard());
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
-    setRegistering(true);
-    try {
-      await onRegister(code);
-    } finally {
-      setRegistering(false);
-    }
+    await registerGuard.run(async () => {
+      setRegistering(true);
+      try {
+        await onRegister(code);
+      } finally {
+        setRegistering(false);
+      }
+    });
   };
   return (
     <form onSubmit={(event) => void submit(event)} className="flex shrink-0 flex-row items-center gap-2">
@@ -267,10 +274,11 @@ function InvitationCodeForm({ busy, onRegister }: { busy: boolean; onRegister: (
   );
 }
 
-function LedgerNotice({ ledger, accountLoaded, loading, onLoad }: {
+function LedgerNotice({ ledger, accountLoaded, loading, disabled = false, onLoad }: {
   ledger: MultisigContextValue["ledger"];
   accountLoaded: boolean;
   loading: boolean;
+  disabled?: boolean;
   onLoad: MultisigContextValue["handleLoad"];
 }) {
   const [savedId] = useState(() => {
@@ -305,7 +313,7 @@ function LedgerNotice({ ledger, accountLoaded, loading, onLoad }: {
         <button
           type="button"
           onClick={run[action]}
-          disabled={loading || ledger.busy}
+          disabled={disabled || loading || ledger.busy}
           className="min-h-8 shrink-0 rounded-[6px] bg-[#FF5500] px-3 text-[12px] font-[500] text-white hover:bg-[#E64A00] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FF5500] disabled:cursor-not-allowed disabled:opacity-60"
         >
           {label}

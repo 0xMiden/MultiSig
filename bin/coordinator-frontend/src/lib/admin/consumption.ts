@@ -9,6 +9,8 @@ import {
 import type { Proposal } from '@openzeppelin/miden-multisig-client';
 
 import { MIDEN_RPC_URL } from '@/config/psm';
+import { DEFAULT_RPC_TIMEOUT_MS, withTimeout } from '@/lib/withTimeout';
+import { lookupLabelBinding } from './labelBinding';
 import { buildAdminNoteBytes } from './noteBuilders';
 import type { AdminRecipe } from './recipe';
 
@@ -71,20 +73,27 @@ export function deriveStateFromProposal(
  * fee note alongside the admin note, at no guaranteed index -- so picking `[0]` (or any fixed
  * index) risks reporting the fee note's id as the admin note's.
  *
- * The note id is instead derived deterministically from the recipe itself: `noteIdHex` when the
- * proposer already computed and stored it (see `createAdminProposalWith`,
- * `src/lib/admin/adminRequest.ts`), or by rebuilding the same note bytes a co-signer would see
- * (`buildAdminNoteBytes`, which is itself deterministic in the recipe's salt) and reading
- * `Note.id()` off the result. Either path arrives at the same id, since `noteIdHex` is always
- * computed this same way when it is set.
+ * The note id is always derived deterministically from the recipe itself by
+ * rebuilding the note bytes a co-signer would see (`buildAdminNoteBytes`,
+ * deterministic in the recipe's salt) and reading `Note.id()` off the result,
+ * ignoring any `recipe.noteIdHex` so an untrusted label or stale cache entry
+ * can never redirect consumption checks to a different note.
  *
  * Requires the admin WASM module to already be initialized (`initAdminWasm()` /
- * `__setInitializedForTests()`) when `recipe.noteIdHex` is absent, since that path calls
- * `buildAdminNoteBytes`.
+ * `__setInitializedForTests()`).
  */
 export function resolveAdminNoteId(recipe: AdminRecipe): string {
-  if (recipe.noteIdHex) return recipe.noteIdHex;
-  return Note.deserialize(buildAdminNoteBytes(recipe)).id().toString();
+  const note = Note.deserialize(buildAdminNoteBytes(recipe));
+  try {
+    const noteId = note.id();
+    try {
+      return noteId.toString();
+    } finally {
+      try { noteId.free(); } catch { /* best-effort WASM cleanup */ }
+    }
+  } finally {
+    try { note.free(); } catch { /* best-effort WASM cleanup */ }
+  }
 }
 
 /**
@@ -151,15 +160,33 @@ function networkRpcClient(): RpcClient {
  */
 export async function getNetworkNoteConsumption(
   noteIdHex: string,
+  opts: {
+    timeoutMs?: number;
+    rpc?: Pick<RpcClient, 'getNetworkNoteStatus'>;
+  } = {},
 ): Promise<NetworkNoteConsumption | 'not_found'> {
+  const timeoutMs = opts.timeoutMs ?? DEFAULT_RPC_TIMEOUT_MS;
+  const rpc = opts.rpc ?? networkRpcClient();
   let info: NetworkNoteStatusInfo;
+  const noteId = NoteId.fromHex(noteIdHex);
   try {
-    info = await networkRpcClient().getNetworkNoteStatus(NoteId.fromHex(noteIdHex));
+    info = await withTimeout(
+      rpc.getNetworkNoteStatus(noteId),
+      timeoutMs,
+      `getNetworkNoteStatus timed out after ${timeoutMs}ms`,
+      (late) => late?.free(),
+    );
   } catch (err) {
     if (isNoteNotFound(err)) return 'not_found';
     throw err;
+  } finally {
+    try { noteId.free(); } catch { /* best-effort WASM cleanup */ }
   }
-  return consumptionFromNetworkStatus(info);
+  try {
+    return consumptionFromNetworkStatus(info);
+  } finally {
+    try { info.free(); } catch { /* best-effort WASM cleanup */ }
+  }
 }
 
 /**
@@ -197,7 +224,7 @@ export function noteRejection(
   return null;
 }
 
-const sameId = (a: string, b: string) => a.replace(/^0x/i, '').toLowerCase() === b.replace(/^0x/i, '').toLowerCase();
+const sameId = (a: string, b: string) => a.trim().replace(/^0x/i, '').toLowerCase() === b.trim().replace(/^0x/i, '').toLowerCase();
 
 /**
  * Guardian never canonicalizes a custom proposal: after it executes, Guardian still lists it as
@@ -241,16 +268,39 @@ export function canRetryExecution(state: ConsumptionState): boolean {
  * With the account nonce unknown, nothing is: the proposals are then not known to be loaded either,
  * and a proposal missing from an empty list is not one Guardian dropped.
  */
-export function acceptExecutedMatches<M extends { proposalId: string }>(
+export function acceptExecutedMatches<
+  M extends { proposalId: string; noteIdHex?: string; txNoteIds?: readonly string[]; nonce?: number; boundBlockNum?: number; blockNum?: number },
+  P extends { id: string; nonce: number } = { id: string; nonce: number },
+>(
   matches: readonly M[],
-  live: ReadonlyArray<{ id: string; nonce: number }>,
+  live: readonly P[],
   accountNonce: bigint | null,
+  labelBindings?: Readonly<Record<string, { status: string }>>,
+  extractTxOutputNoteIds?: (proposal: P) => string[] | undefined,
 ): M[] {
   if (accountNonce === null) return [];
   return matches.filter((m) => {
+    const labelStatus = lookupLabelBinding(labelBindings, m.proposalId)?.status;
+    if (labelStatus === 'mismatch' || labelStatus === 'unreadable') return false;
+    if (m.boundBlockNum !== undefined && m.boundBlockNum > 0 && (m.blockNum === undefined || m.blockNum < m.boundBlockNum)) {
+      return false;
+    }
     const listed = live.find((p) => sameId(p.id, m.proposalId));
-    if (!listed) return true;
-    return BigInt(listed.nonce) <= accountNonce;
+    // Fail closed for a live proposal when match note metadata is missing, its committed summary
+    // cannot be read, or any committed output note is missing from the matched transaction.
+    if (listed && extractTxOutputNoteIds) {
+      if (m.noteIdHex === undefined || m.txNoteIds === undefined) return false;
+      const committed = extractTxOutputNoteIds(listed);
+      if (
+        committed === undefined
+        || !committed.some((id) => sameId(id, m.noteIdHex!))
+        || !committed.every((id) => m.txNoteIds!.some((t) => sameId(t, id)))
+      ) {
+        return false;
+      }
+    }
+    const proposalNonce = listed?.nonce ?? m.nonce;
+    return proposalNonce !== undefined ? BigInt(proposalNonce) <= accountNonce : true;
   });
 }
 
@@ -261,6 +311,7 @@ export interface LoadedAccountView<P> {
   proposalsAccountId: string | null;
   proposals: readonly P[];
   accountNonce: bigint | null;
+  labelBindings?: Readonly<Record<string, { status: string }>>;
 }
 
 /**
@@ -268,13 +319,17 @@ export interface LoadedAccountView<P> {
  * and the nonce are in for that account: while it loads, the list is empty or another account's,
  * and every match would look like a proposal Guardian no longer lists.
  */
-export function executedMatchesToRecord<M extends { proposalId: string }, P extends { id: string; nonce: number }>(
+export function executedMatchesToRecord<
+  M extends { proposalId: string; noteIdHex?: string; txNoteIds?: readonly string[]; nonce?: number; boundBlockNum?: number; blockNum?: number },
+  P extends { id: string; nonce: number },
+>(
   matches: readonly M[],
   view: LoadedAccountView<P>,
+  extractTxOutputNoteIds?: (proposal: P) => string[] | undefined,
 ): M[] {
-  const { loadedAccountId, proposalsAccountId, proposals, accountNonce } = view;
+  const { loadedAccountId, proposalsAccountId, proposals, accountNonce, labelBindings } = view;
   if (!loadedAccountId || !proposalsAccountId || !sameId(loadedAccountId, proposalsAccountId)) return [];
-  return acceptExecutedMatches(matches, proposals, accountNonce);
+  return acceptExecutedMatches(matches, proposals, accountNonce, labelBindings, extractTxOutputNoteIds);
 }
 
 /**

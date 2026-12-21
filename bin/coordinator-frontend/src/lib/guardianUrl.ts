@@ -69,3 +69,22 @@ export function switchGuardianProblem(proposal: { metadata?: { proposalType?: st
   const problem = deployedGuardianUrlProblem(md.newGuardianEndpoint);
   return problem && `This proposal switches to ${md.newGuardianEndpoint}, which this app cannot reach. ${problem}`;
 }
+
+/** Routes a `GuardianConnectResult` to UI feedback without treating committed warnings as unchanged. */
+export function applyGuardianConnectResult(
+  result: { ok: true; warning?: string } | { ok: false; error: string },
+  handlers: {
+    onSuccess: () => void;
+    onWarning: (warning: string) => void;
+    onError: (error: string) => void;
+    onClose: () => void;
+  },
+): void {
+  if (!result.ok) {
+    handlers.onError(result.error);
+    return;
+  }
+  handlers.onClose();
+  if (result.warning) handlers.onWarning(result.warning);
+  else handlers.onSuccess();
+}

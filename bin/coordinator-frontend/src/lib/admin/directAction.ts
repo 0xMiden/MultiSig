@@ -79,7 +79,13 @@ export async function buildDirectAdminTransactionRequest(
   const full: AdminRecipe = { ...recipe, saltHex, boundBlockNum: 0 };
 
   const note = Note.deserialize(buildAdminNoteBytes(full));
-  const noteIdHex = note.id().toString();
+  const noteId = note.id();
+  let noteIdHex: string;
+  try {
+    noteIdHex = noteId.toString();
+  } finally {
+    try { noteId.free(); } catch { /* best-effort WASM cleanup */ }
+  }
 
   const faucetForeign = ForeignAccount.public(AccountId.fromHex(full.faucetId), new AccountStorageRequirements());
   const request = new TransactionRequestBuilder()

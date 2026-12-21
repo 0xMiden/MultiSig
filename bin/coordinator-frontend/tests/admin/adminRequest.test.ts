@@ -85,3 +85,81 @@ describe('createAdminProposalWith', () => {
     expect(loadRecipe('p1')).toBeNull();
   });
 });
+
+describe('deriveAdminCommitment WASM handle cleanup', () => {
+  async function loadWithSummary(executeForSummaryAtTip: () => Promise<unknown>) {
+    vi.resetModules();
+    vi.doMock('@miden-sdk/miden-sdk', () => ({
+      AccountId: { fromHex: () => ({}) },
+      AccountStorageRequirements: class {},
+      ForeignAccount: { public: () => ({}) },
+      ForeignAccountArray: class {},
+      Note: { deserialize: () => ({}) },
+      NoteArray: class {},
+      Word: class {
+        static fromHex(hex: string) { return { toHex: () => hex }; }
+        constructor() {}
+      },
+    }));
+    vi.doMock('@openzeppelin/miden-multisig-client', () => ({
+      executeForSummaryAtTip,
+      requestBoundBlockNum: () => 42,
+      requestSaltHex: () => '0x' + '1'.repeat(64),
+    }));
+    vi.doMock('@/lib/admin/noteBuilders', () => ({
+      initAdminWasm: async () => {},
+      buildAdminNoteBytes: () => new Uint8Array([1]),
+    }));
+    return import('@/lib/admin/adminRequest');
+  }
+
+  afterEach(() => {
+    vi.doUnmock('@miden-sdk/miden-sdk');
+    vi.doUnmock('@openzeppelin/miden-multisig-client');
+    vi.doUnmock('@/lib/admin/noteBuilders');
+  });
+
+  const fakeClient = {
+    sync: async () => {},
+    feeAwareTransactionRequestBuilder: async () => ({
+      withForeignAccounts() { return this; },
+      withOwnOutputNotes() { return this; },
+      build() { return {}; },
+    }),
+  };
+
+  it('frees summary and commitment on success, inner throws, and accepts plain mocks', async () => {
+    const summaryFree = vi.fn();
+    const commitmentFree = vi.fn();
+    const okMod = await loadWithSummary(async () => ({
+      toCommitment: () => ({ toHex: () => '0xcommit', free: commitmentFree }),
+      free: summaryFree,
+    }));
+    await expect(okMod.deriveAdminCommitment(fakeClient as never, '0xabc', recipe)).resolves.toBe('0xcommit');
+    expect(commitmentFree).toHaveBeenCalledTimes(1);
+    expect(summaryFree).toHaveBeenCalledTimes(1);
+
+    const sFree2 = vi.fn();
+    const throwCommitMod = await loadWithSummary(async () => ({
+      toCommitment: () => { throw new Error('commit failed'); },
+      free: sFree2,
+    }));
+    await expect(throwCommitMod.deriveAdminCommitment(fakeClient as never, '0xabc', recipe)).rejects.toThrow('commit failed');
+    expect(sFree2).toHaveBeenCalledTimes(1);
+
+    const sFree3 = vi.fn();
+    const cFree3 = vi.fn();
+    const throwHexMod = await loadWithSummary(async () => ({
+      toCommitment: () => ({ toHex: () => { throw new Error('hex failed'); }, free: cFree3 }),
+      free: sFree3,
+    }));
+    await expect(throwHexMod.deriveAdminCommitment(fakeClient as never, '0xabc', recipe)).rejects.toThrow('hex failed');
+    expect(cFree3).toHaveBeenCalledTimes(1);
+    expect(sFree3).toHaveBeenCalledTimes(1);
+
+    const plainMod = await loadWithSummary(async () => ({
+      toCommitment: () => ({ toHex: () => '0xplain' }),
+    }));
+    await expect(plainMod.deriveAdminCommitment(fakeClient as never, '0xabc', recipe)).resolves.toBe('0xplain');
+  });
+});

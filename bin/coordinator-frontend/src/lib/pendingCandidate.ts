@@ -47,7 +47,17 @@ interface DeltaReader {
 
 /** A proposal's id is its transaction summary's commitment. */
 function summaryCommitment(txSummaryBase64: string): string {
-  return TransactionSummary.deserialize(base64ToBytes(txSummaryBase64)).toCommitment().toHex();
+  const summary = TransactionSummary.deserialize(base64ToBytes(txSummaryBase64));
+  try {
+    const commitment = summary.toCommitment();
+    try {
+      return commitment.toHex();
+    } finally {
+      try { commitment.free(); } catch { /* best-effort WASM cleanup */ }
+    }
+  } finally {
+    try { summary.free(); } catch { /* best-effort WASM cleanup */ }
+  }
 }
 
 const sameWord = (a: string, b: string) => a.replace(/^0x/i, '').toLowerCase() === b.replace(/^0x/i, '').toLowerCase();

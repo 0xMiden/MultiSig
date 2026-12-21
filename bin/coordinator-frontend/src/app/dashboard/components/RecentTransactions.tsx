@@ -27,7 +27,7 @@ function GroupLabel({ children }: { children: React.ReactNode }) {
  */
 const RecentTransactions: React.FC<RecentTransactionsProps> = ({ fixedHeight = false }) => {
   const router = useRouter();
-  const { proposals: live, handleCancelProposal, cancelingProposal, handleExecuteProposal, executingProposal, accountNonce } = useMultisig();
+  const { proposals: live, handleCancelProposal, cancelingProposal, handleExecuteProposal, executingProposal, accountNonce, accountOperationBusy } = useMultisig();
   const { transactions, proposals, discarded, loading, error } = useActivity();
   const [showDiscarded, setShowDiscarded] = useState(false);
 
@@ -115,7 +115,7 @@ const RecentTransactions: React.FC<RecentTransactionsProps> = ({ fixedHeight = f
                       <button
                         type="button"
                         onClick={() => handleExecuteProposal(p.id).catch(() => {})}
-                        disabled={isRetrying || isDiscarding}
+                        disabled={accountOperationBusy || isRetrying || isDiscarding}
                         title="Retry: re-sync and re-execute this proposal at the current chain tip"
                         className="text-[10px] font-[500] text-[#FF5500] hover:text-[#cc4400] disabled:opacity-50 cursor-pointer"
                       >
@@ -125,7 +125,7 @@ const RecentTransactions: React.FC<RecentTransactionsProps> = ({ fixedHeight = f
                     <button
                       type="button"
                       onClick={() => handleCancelProposal(p.id)}
-                      disabled={isDiscarding || isRetrying}
+                      disabled={accountOperationBusy || isDiscarding || isRetrying}
                       title="Discard: mark this proposal terminal and release any account lock (this browser only — Guardian cannot propagate a discard to other signers)"
                       className="text-[10px] font-[500] text-red-600 hover:text-red-700 disabled:opacity-50 cursor-pointer"
                     >

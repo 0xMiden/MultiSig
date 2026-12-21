@@ -1,10 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest';
-import { Note } from '@miden-sdk/miden-sdk';
+import { Note, NoteId } from '@miden-sdk/miden-sdk';
 import type { Proposal } from '@openzeppelin/miden-multisig-client';
 import { initSync } from '@/lib/usdcxAdminWasm/usdcx_admin_notes';
 import { __setInitializedForTests, buildAdminNoteBytes } from '@/lib/admin/noteBuilders';
-import { canRetryExecution, consumptionFromNetworkStatus, deriveStateFromProposal, markExecutedCustomProposals, noteRejection, resolveAdminNoteId } from '@/lib/admin/consumption';
+import { canRetryExecution, consumptionFromNetworkStatus, deriveStateFromProposal, getNetworkNoteConsumption, markExecutedCustomProposals, noteRejection, resolveAdminNoteId } from '@/lib/admin/consumption';
 import type { AdminRecipe } from '@/lib/admin/recipe';
 
 // Wraps the real `buildAdminNoteBytes` in a `vi.fn` (delegating to the actual implementation, so
@@ -121,9 +121,11 @@ describe('deriveStateFromProposal', () => {
 });
 
 describe('resolveAdminNoteId', () => {
-  it('returns recipe.noteIdHex verbatim when present', () => {
+  it('ignores recipe.noteIdHex and derives the real note id from the recipe', () => {
     const r = recipe({ noteIdHex: '0xdeadbeef' });
-    expect(resolveAdminNoteId(r)).toBe('0xdeadbeef');
+    const expected = Note.deserialize(buildAdminNoteBytes(r)).id().toString();
+    expect(resolveAdminNoteId(r)).toBe(expected);
+    expect(resolveAdminNoteId(r)).not.toBe('0xdeadbeef');
   });
 
   it('rebuilds the note id from the recipe when noteIdHex is absent', () => {
@@ -160,13 +162,12 @@ describe('resolveAdminNoteId', () => {
     expect(resolveAdminNoteId(r)).not.toBe('0xFEEFEEFEE');
   });
 
-  it('never calls the note builder when noteIdHex is already present', () => {
+  it('still calls the note builder when noteIdHex is already present', () => {
     const r = recipe({ noteIdHex: '0xdeadbeef' });
-    expect(resolveAdminNoteId(r)).toBe('0xdeadbeef');
-    // Genuine observation of the builder itself (`buildAdminNoteBytes` is a `vi.fn` spy wrapping
-    // the real implementation -- see the `vi.mock` above), not an inference from the return
-    // value: resolveAdminNoteId must short-circuit entirely on the noteIdHex path.
-    expect(buildAdminNoteBytes).not.toHaveBeenCalled();
+    const id = resolveAdminNoteId(r);
+    expect(buildAdminNoteBytes).toHaveBeenCalledTimes(1);
+    expect(buildAdminNoteBytes).toHaveBeenCalledWith(r);
+    expect(id).toBe(Note.deserialize(vi.mocked(buildAdminNoteBytes).mock.results[0].value).id().toString());
   });
 
   it('calls the note builder when noteIdHex is absent (contrasting case)', () => {
@@ -212,6 +213,7 @@ describe('markExecutedCustomProposals', () => {
 
   it('compares ids whatever their hex spelling', () => {
     expect(markExecutedCustomProposals([custom('0xAB')], [entry('ab', 'executed')], 9n)[0].status).toBe('finalized');
+    expect(markExecutedCustomProposals([custom(' 0xAB ')], [entry('ab', 'executed')], 9n)[0].status).toBe('finalized');
   });
 });
 
@@ -252,5 +254,77 @@ describe('how a rejected admin note is worded', () => {
   it('shows nothing for a note not rejected', () => {
     expect(noteRejection('USDCx faucet', { state: 'awaiting_consumption' })).toBeNull();
     expect(noteRejection('USDCx faucet', { state: 'applied' })).toBeNull();
+  });
+});
+
+describe('getNetworkNoteConsumption timeout', () => {
+  it('rejects with a timeout error that does not match /not found/i when getNetworkNoteStatus hangs', async () => {
+    const hangingRpc = { getNetworkNoteStatus: () => new Promise<never>(() => {}) };
+    const noteIdHex = '0x' + '1'.repeat(64);
+    await expect(
+      Promise.race([
+        getNetworkNoteConsumption(noteIdHex, { timeoutMs: 20, rpc: hangingRpc }),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('test guard: call hung')), 200)),
+      ]),
+    ).rejects.toSatisfy((err: unknown) => {
+      const msg = err instanceof Error ? err.message : String(err);
+      return /timed out/i.test(msg) && !/not\s*found/i.test(msg);
+    });
+  });
+
+  it('frees noteId on normal/not_found/error, frees info on normal return, and frees late info on post-timeout resolve', async () => {
+    const noteIdFree = vi.fn();
+    const fromHexSpy = vi.spyOn(NoteId, 'fromHex').mockImplementation(() => ({ free: noteIdFree } as unknown as NoteId));
+    try {
+      const infoFree = vi.fn();
+      const ok = await getNetworkNoteConsumption('0x' + '1'.repeat(64), {
+        timeoutMs: 100,
+        rpc: { getNetworkNoteStatus: () => Promise.resolve({ status: 'NullifierCommitted', free: infoFree } as never) },
+      });
+      expect(ok).toEqual({ state: 'applied' });
+      expect(infoFree).toHaveBeenCalledTimes(1);
+      expect(noteIdFree).toHaveBeenCalledTimes(1);
+
+      const nf = await getNetworkNoteConsumption('0x' + '1'.repeat(64), {
+        timeoutMs: 100,
+        rpc: { getNetworkNoteStatus: () => Promise.reject(new Error('not found')) },
+      });
+      expect(nf).toBe('not_found');
+      expect(noteIdFree).toHaveBeenCalledTimes(2);
+
+      await expect(getNetworkNoteConsumption('0x' + '1'.repeat(64), {
+        timeoutMs: 100,
+        rpc: { getNetworkNoteStatus: () => Promise.reject(new Error('boom')) },
+      })).rejects.toThrow('boom');
+      expect(noteIdFree).toHaveBeenCalledTimes(3);
+
+      let resolveLate!: (v: unknown) => void;
+      const lateFree = vi.fn();
+      await expect(getNetworkNoteConsumption('0x' + '1'.repeat(64), {
+        timeoutMs: 20,
+        rpc: { getNetworkNoteStatus: () => new Promise((res) => { resolveLate = res; }) as never },
+      })).rejects.toThrow(/timed out/i);
+      expect(noteIdFree).toHaveBeenCalledTimes(4);
+      resolveLate({ status: 'Pending', free: lateFree });
+      await new Promise((r) => setTimeout(r, 10));
+      expect(lateFree).toHaveBeenCalledTimes(1);
+
+      // Throwing .free() in finally must not mask 'not_found', RPC errors, or resolved status.
+      fromHexSpy.mockImplementation(() => ({ free: () => { throw new Error('noteId free boom'); } } as unknown as NoteId));
+      await expect(getNetworkNoteConsumption('0x' + '1'.repeat(64), {
+        timeoutMs: 100,
+        rpc: { getNetworkNoteStatus: () => Promise.reject(new Error('not found')) },
+      })).resolves.toBe('not_found');
+      await expect(getNetworkNoteConsumption('0x' + '1'.repeat(64), {
+        timeoutMs: 100,
+        rpc: { getNetworkNoteStatus: () => Promise.reject(new Error('rpc boom')) },
+      })).rejects.toThrow('rpc boom');
+      await expect(getNetworkNoteConsumption('0x' + '1'.repeat(64), {
+        timeoutMs: 100,
+        rpc: { getNetworkNoteStatus: () => Promise.resolve({ status: 'NullifierCommitted', free: () => { throw new Error('info free boom'); } } as never) },
+      })).resolves.toEqual({ state: 'applied' });
+    } finally {
+      fromHexSpy.mockRestore();
+    }
   });
 });

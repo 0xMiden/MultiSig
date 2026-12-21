@@ -8,7 +8,8 @@ import type { AdminAction, AdminActionArgs, AdminRecipe } from '@/lib/admin/reci
 import { describeAdminRecipe } from '@/lib/admin/describe';
 import { runGuardrails, type GuardrailResult } from '@/lib/admin/guardrails';
 import { ValidationError } from '@/lib/admin/validation';
-import { describeExecutionError } from '@/lib/errors';
+import { executionErrorMessage } from '@/lib/errors';
+import { createSubmitGuard } from '@/lib/proposalActions';
 import { accountIdHexFromBech32, currentSenderAccountId, recipeSenderChanged, stepAfterGuardrails, type ActionSender } from '@/lib/admin/directAction';
 import { shortFaucetId } from '@/lib/tokenAmounts';
 import type { FaucetBytesState } from '@/hooks/useAdminTargets';
@@ -57,7 +58,7 @@ export function AdminActionCard({
   children,
   sender = 'multisig',
 }: AdminActionCardProps) {
-  const { multisig, midenWalletSession, handleCreateAdminProposal, handleDirectAdminAction } = useMultisig();
+  const { multisig, midenWalletSession, handleCreateAdminProposal, handleDirectAdminAction, accountOperationBusy } = useMultisig();
   const { active } = useAdminTarget();
   const direct = sender === 'bread';
   const breadAddress = midenWalletSession.connected ? (midenWalletSession.address ?? null) : null;
@@ -76,6 +77,7 @@ export function AdminActionCard({
   const [warnConfirmText, setWarnConfirmText] = useState('');
   const [checkingGuardrails, setCheckingGuardrails] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [submitGuard] = useState(() => createSubmitGuard());
 
   const reset = () => {
     setStep('form');
@@ -101,6 +103,7 @@ export function AdminActionCard({
     if (!senderChanged || submitting) return;
     // A guardrail check still running was for the recipe dropped here.
     continueRun.current += 1;
+    setCheckingGuardrails(false);
     setStep('form');
     setGuardrail(null);
     setRecipe(null);
@@ -179,32 +182,34 @@ export function AdminActionCard({
       if (run !== continueRun.current || recipeSenderChanged(draft, senderNow.current)) return;
       setFieldError(err instanceof Error ? err.message : 'Could not evaluate guardrails');
     } finally {
-      setCheckingGuardrails(false);
+      if (run === continueRun.current) setCheckingGuardrails(false);
     }
   };
 
   const handleSubmit = async () => {
     if (!recipe || senderChanged) return;
-    setSubmitting(true);
-    try {
-      if (direct) {
-        const txId = await handleDirectAdminAction(recipe);
-        toast.success(`${title}: submitted by Bread (tx ${shortFaucetId(txId)}). The ${active?.target.labels.contractNoun ?? 'contract'} applies it in a few blocks.`);
-      } else {
-        await handleCreateAdminProposal(recipe);
+    await submitGuard.run(async () => {
+      setSubmitting(true);
+      try {
+        if (direct) {
+          const txId = await handleDirectAdminAction(recipe);
+          toast.success(`${title}: submitted by Bread (tx ${shortFaucetId(txId)}). The ${active?.target.labels.contractNoun ?? 'contract'} applies it in a few blocks.`);
+        } else {
+          await handleCreateAdminProposal(recipe);
+        }
+        reset();
+        onSubmitted?.();
+      } catch (err) {
+        toast.error(
+          executionErrorMessage(
+            err,
+            direct ? `Failed to ${title.toLowerCase()} via Bread` : `Failed to create the ${title.toLowerCase()} proposal`,
+          ),
+        );
+      } finally {
+        setSubmitting(false);
       }
-      reset();
-      onSubmitted?.();
-    } catch (err) {
-      toast.error(
-        describeExecutionError(
-          err,
-          direct ? `Failed to ${title.toLowerCase()} via Bread` : `Failed to create the ${title.toLowerCase()} proposal`,
-        ),
-      );
-    } finally {
-      setSubmitting(false);
-    }
+    });
   };
 
   const blocked = guardrail?.level === 'block';
@@ -243,7 +248,7 @@ export function AdminActionCard({
           <button
             type="button"
             onClick={() => void handleContinue()}
-            disabled={checkingGuardrails}
+            disabled={checkingGuardrails || accountOperationBusy}
             className="h-10 rounded-[8px] bg-[#FF5500] hover:bg-[#E64A00] text-white text-[13px] font-[500] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
           >
             {checkingGuardrails ? 'Checking…' : (submitLabel ?? 'Continue')}
@@ -302,7 +307,7 @@ export function AdminActionCard({
             <button
               type="button"
               onClick={reset}
-              disabled={submitting}
+              disabled={submitting || accountOperationBusy}
               className="flex-1 h-10 rounded-[8px] border border-[rgba(0,0,0,0.08)] text-[13px] font-[500] text-[rgba(0,0,0,0.6)] hover:bg-gray-50 transition-colors disabled:opacity-40"
             >
               Cancel
@@ -310,7 +315,7 @@ export function AdminActionCard({
             <button
               type="button"
               onClick={() => void handleSubmit()}
-              disabled={submitting}
+              disabled={submitting || accountOperationBusy}
               className="flex-[2] h-10 rounded-[8px] bg-[#28A857] hover:bg-[#239E4C] text-white text-[13px] font-[500] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
             >
               {direct ? (submitting ? 'Waiting for Bread…' : 'Sign with Bread') : submitting ? 'Creating…' : 'Create Proposal'}

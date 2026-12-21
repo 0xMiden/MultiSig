@@ -31,6 +31,7 @@ import type { SignerInfo } from '@/types/psm';
 import type { WalletSource } from '@/wallets/types';
 import { normalizeCommitment } from '@/lib/helpers';
 import { LOCAL_KEYS_ENABLED, PARA_ENABLED, MIDEN_NETWORK, MIDEN_REGISTRATION_CODE, MIDEN_RPC_URL } from '@/config/psm';
+import { DEFAULT_RPC_TIMEOUT_MS } from '@/lib/withTimeout';
 import { base64ToBytes } from './base64';
 import { diagnosticError, diagnosticLog, instrumentMultisig } from './midenDiagnostics';
 import { registerNodeAccount } from './nodeRegistration';
@@ -138,15 +139,52 @@ export function createSigner(
  * already runs internally on every syncProposals().
  */
 export function getOutputNotesFromTxSummary(txSummaryBase64: string): Note[] {
+  const freeSafe = (handle: { free?: () => void } | undefined) => {
+    try { handle?.free?.(); } catch { /* best-effort WASM cleanup */ }
+  };
   const summary = TransactionSummary.deserialize(base64ToBytes(txSummaryBase64));
-  return summary
-    .outputNotes()
-    .notes()
-    .map((note) => note.intoFull())
-    .filter(
-      (note): note is Note =>
-        note !== undefined && note.metadata().noteType() === NoteType.Private,
-    );
+  try {
+    const outputNotes = summary.outputNotes();
+    try {
+      const rawNotes = outputNotes.notes();
+      const privateNotes: Note[] = [];
+      let freedFrom = 0;
+      try {
+        for (let i = 0; i < rawNotes.length; i += 1) {
+          const outNote = rawNotes[i];
+          let full: Note | undefined;
+          try {
+            full = outNote.intoFull();
+            if (full !== undefined) {
+              const meta = full.metadata();
+              let isPrivate = false;
+              try {
+                isPrivate = meta.noteType() === NoteType.Private;
+              } finally {
+                freeSafe(meta);
+              }
+              if (isPrivate) privateNotes.push(full);
+              else freeSafe(full);
+            }
+          } catch (err) {
+            if (full !== undefined && !privateNotes.includes(full)) freeSafe(full);
+            for (const kept of privateNotes) freeSafe(kept);
+            throw err;
+          } finally {
+            freedFrom = i + 1;
+            freeSafe(outNote);
+          }
+        }
+        return privateNotes;
+      } finally {
+        for (let i = freedFrom; i < rawNotes.length; i += 1) freeSafe(rawNotes[i]);
+      }
+    } finally {
+      freeSafe(outputNotes);
+    }
+  } finally {
+    freeSafe(summary);
+  }
 }
 
 /**
@@ -154,12 +192,43 @@ export function getOutputNotesFromTxSummary(txSummaryBase64: string): Note[] {
  * target account's suffix, then prefix); undefined for any other note script.
  */
 export function p2idRecipient(note: Note): string | undefined {
+  const freeSafe = (handle: { free?: () => void } | undefined) => {
+    try { handle?.free?.(); } catch { /* best-effort WASM cleanup */ }
+  };
   const recipient = note.recipient();
-  if (recipient.script().root().toHex() !== NoteScript.p2id().root().toHex()) return undefined;
-  const [suffix, prefix] = recipient.storage().items().map((felt) => felt.asInt().toString(16).padStart(16, '0'));
-  if (!suffix || !prefix) return undefined;
-  // The suffix felt carries the ID's last 7 bytes followed by a zero byte.
-  return `0x${prefix}${suffix.slice(0, 14)}`;
+  try {
+    const script = recipient.script();
+    const p2idScript = NoteScript.p2id();
+    try {
+      const root = script.root();
+      const p2idRoot = p2idScript.root();
+      try {
+        if (root.toHex() !== p2idRoot.toHex()) return undefined;
+      } finally {
+        freeSafe(p2idRoot);
+        freeSafe(root);
+      }
+    } finally {
+      freeSafe(p2idScript);
+      freeSafe(script);
+    }
+    const storage = recipient.storage();
+    try {
+      const items = storage.items();
+      try {
+        const [suffix, prefix] = items.map((felt) => felt.asInt().toString(16).padStart(16, '0'));
+        if (!suffix || !prefix) return undefined;
+        // The suffix felt carries the ID's last 7 bytes followed by a zero byte.
+        return `0x${prefix}${suffix.slice(0, 14)}`;
+      } finally {
+        for (const felt of items) freeSafe(felt);
+      }
+    } finally {
+      freeSafe(storage);
+    }
+  } finally {
+    freeSafe(recipient);
+  }
 }
 
 /**
@@ -238,18 +307,35 @@ export async function latestCanonicalPrivateNotes(
   if (typeof txSummary !== 'string') {
     throw new Error("Guardian's record of the latest transaction has no transaction summary, so its private notes cannot be checked.");
   }
-  const notes = readNotes(txSummary).map((note) => ({
-    id: note.id().toString(),
-    recipientId: p2idRecipient(note),
-    note,
-  }));
-  // Never report "clear" on fewer notes than Guardian lists.
-  if (notes.length < listedPrivate) {
-    throw new Error(
-      `Guardian lists ${listedPrivate} private note(s) in the latest transaction, but only ${notes.length} could be read, so they cannot be checked.`,
-    );
+  const rawNotes = readNotes(txSummary);
+  const notes: Array<{ id: string; recipientId: string | undefined; note: Note }> = [];
+  let keepNotes = false;
+  try {
+    for (const note of rawNotes) {
+      const noteId = note.id();
+      let id: string;
+      try {
+        id = noteId.toString();
+      } finally {
+        try { (noteId as { free?: () => void } | undefined)?.free?.(); } catch { /* best-effort WASM cleanup */ }
+      }
+      notes.push({ id, recipientId: p2idRecipient(note), note });
+    }
+    // Never report "clear" on fewer notes than Guardian lists.
+    if (notes.length < listedPrivate) {
+      throw new Error(
+        `Guardian lists ${listedPrivate} private note(s) in the latest transaction, but only ${notes.length} could be read, so they cannot be checked.`,
+      );
+    }
+    keepNotes = true;
+    return notes;
+  } finally {
+    if (!keepNotes) {
+      for (const note of rawNotes) {
+        try { (note as { free?: () => void } | undefined)?.free?.(); } catch { /* best-effort WASM cleanup */ }
+      }
+    }
   }
-  return notes;
 }
 
 /**
@@ -273,47 +359,179 @@ export type NoteChainChecks = ReturnType<typeof noteChainChecks>;
  * was committed, whether it has been consumed, and its inclusion proof.
  * `free()` releases the connection.
  */
-export function noteChainChecks(rpcUrl: string = MIDEN_RPC_URL) {
+export function noteChainChecks(
+  rpcUrl: string = MIDEN_RPC_URL,
+  opts: {
+    timeoutMs?: number;
+    createClient?: (url: string) => Pick<RpcClient, 'getNotesById' | 'getNullifierCommitHeight' | 'free'>;
+  } = {},
+) {
+  const timeoutMs = opts.timeoutMs ?? DEFAULT_RPC_TIMEOUT_MS;
+  const createClient = opts.createClient ?? ((url: string) => new RpcClient(new Endpoint(url)));
   // Built on the first lookup: most checks have nothing to look up.
-  let client: RpcClient | undefined;
-  const rpc = () => (client ??= new RpcClient(new Endpoint(rpcUrl)));
-  const fetchProofById = async (noteId: NoteId): Promise<NoteInclusionProof | undefined> => {
-    const fetched = await rpc().getNotesById([noteId]);
-    try {
-      return fetched[0]?.inclusionProof;
-    } finally {
-      for (const entry of fetched) entry.free();
+  let client: Pick<RpcClient, 'getNotesById' | 'getNullifierCommitHeight' | 'free'> | undefined;
+  let freed = false;
+  let inFlight = 0;
+  const maybeFreeClient = () => {
+    if (freed && inFlight === 0 && client) {
+      const toFree = client;
+      client = undefined;
+      try {
+        toFree.free();
+      } catch {
+        // Best-effort WASM cleanup.
+      }
     }
+  };
+  const rpc = () => {
+    if (freed) throw new Error('NoteChainChecks is already closed');
+    return (client ??= createClient(rpcUrl));
+  };
+  const freeEntries = (
+    entries: ReadonlyArray<{ inclusionProof?: { free(): void }; free(): void }>,
+    keepFirstProof: boolean,
+  ) => {
+    entries.forEach((entry, index) => {
+      try {
+        if (!keepFirstProof || index > 0) entry.inclusionProof?.free();
+      } catch {
+        // Continue freeing remaining handles even if one WASM free throws.
+      } finally {
+        try {
+          entry.free();
+        } catch {
+          // Continue freeing remaining handles even if one WASM free throws.
+        }
+      }
+    });
+  };
+  const runTracked = <T, R>(
+    raw: Promise<T>,
+    label: string,
+    use: (value: T) => R,
+    onLateResolve?: (value: T) => void,
+  ): Promise<R> => {
+    inFlight += 1;
+    const onDone = () => {
+      inFlight -= 1;
+      maybeFreeClient();
+    };
+    return new Promise<R>((resolve, reject) => {
+      let timedOut = false;
+      const timer = setTimeout(() => {
+        timedOut = true;
+        reject(new Error(`${label} timed out after ${timeoutMs}ms`));
+      }, timeoutMs);
+      // Gate cleanup on timeout (never on `freed`) so a pre-timeout free() leaves
+      // `use` to release handles once, a post-timeout resolve frees immediately even
+      // while `checks` stays open, and `client.free()` waits until `use` finishes.
+      raw.then(
+        (value) => {
+          clearTimeout(timer);
+          if (timedOut) {
+            try {
+              onLateResolve?.(value);
+            } catch {
+              // Detached post-timeout cleanup must not surface an unhandled rejection.
+            } finally {
+              onDone();
+            }
+            return;
+          }
+          try {
+            resolve(use(value));
+          } catch (err) {
+            reject(err);
+          } finally {
+            onDone();
+          }
+        },
+        (err: unknown) => {
+          clearTimeout(timer);
+          onDone();
+          if (!timedOut) reject(err);
+        },
+      );
+    });
+  };
+  const fetchProofById = async (noteId: NoteId): Promise<NoteInclusionProof | undefined> => {
+    const activeClient = rpc();
+    return runTracked(
+      activeClient.getNotesById([noteId]),
+      'getNotesById',
+      (fetched) => {
+        const keepProof = !freed;
+        const proof = fetched[0]?.inclusionProof;
+        freeEntries(fetched, keepProof);
+        return keepProof ? proof : undefined;
+      },
+      (entries) => freeEntries(entries, false),
+    );
   };
   // The proof committedAt read, kept for the delivery that follows it. Handed
   // out once: sending a note consumes its proof.
   const proofs = new Map<string, NoteInclusionProof>();
+  const freeProofSafe = (proof: { free(): void } | undefined) => {
+    try {
+      proof?.free();
+    } catch {
+      // Best-effort WASM cleanup.
+    }
+  };
   const fetchProof = async (note: Note): Promise<NoteInclusionProof | undefined> => {
-    const key = note.id().toString();
-    const kept = proofs.get(key);
-    if (!kept) return fetchProofById(note.id());
-    proofs.delete(key);
-    return kept;
+    if (freed) throw new Error('NoteChainChecks is already closed');
+    const noteId = note.id();
+    try {
+      const key = noteId.toString();
+      const kept = proofs.get(key);
+      if (!kept) return await fetchProofById(noteId);
+      proofs.delete(key);
+      return kept;
+    } finally {
+      freeProofSafe(noteId);
+    }
   };
   return {
     fetchProof,
     fetchProofById,
     async committedAt(note: Note): Promise<number | undefined> {
-      const proof = await fetchProofById(note.id());
+      const noteId = note.id();
+      let proof: NoteInclusionProof | undefined;
+      let key: string;
+      try {
+        key = noteId.toString();
+        proof = await fetchProofById(noteId);
+      } finally {
+        freeProofSafe(noteId);
+      }
       if (!proof) return undefined;
-      const key = note.id().toString();
-      proofs.get(key)?.free();
+      if (freed) {
+        freeProofSafe(proof);
+        return undefined;
+      }
+      freeProofSafe(proofs.get(key));
       proofs.set(key, proof);
-      return proof.location().blockNum();
+      const location = proof.location();
+      try {
+        return location.blockNum();
+      } finally {
+        freeProofSafe(location);
+      }
     },
     async isConsumed(note: Note, fromBlock: number): Promise<boolean> {
-      return (await rpc().getNullifierCommitHeight(note.nullifier(), fromBlock)) !== undefined;
+      const activeClient = rpc();
+      const nullifier = note.nullifier();
+      try {
+        return (await runTracked(activeClient.getNullifierCommitHeight(nullifier, fromBlock), 'getNullifierCommitHeight', (h) => h)) !== undefined;
+      } finally {
+        freeProofSafe(nullifier);
+      }
     },
     free: () => {
-      for (const proof of proofs.values()) proof.free();
+      freed = true;
+      for (const proof of proofs.values()) freeProofSafe(proof);
       proofs.clear();
-      client?.free();
-      client = undefined;
+      maybeFreeClient();
     },
   };
 }

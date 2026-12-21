@@ -9,7 +9,7 @@ import { decodeRecipeLabel, recipeContractStatus } from '@/lib/admin/recipe';
 import { isAdminMode } from '@/config/appMode';
 import { getAdminTargets } from '@/config/adminConfig';
 import { describeAdminRecipe } from '@/lib/admin/describe';
-import { labelBindingDue, shownDescription } from '@/lib/admin/labelBinding';
+import { labelBindingDue, lookupLabelBinding, shownDescription } from '@/lib/admin/labelBinding';
 
 /**
  * What a proposal does, from its metadata. The SDK checks the metadata against
@@ -87,7 +87,7 @@ export function ProposalDetails({ proposal }: { proposal: Proposal }) {
     case 'custom': {
       // The label is written by the proposer and is not covered by the SDK's verification:
       // it is shown as what the proposal does only once it was rebuilt into this transaction.
-      const display = shownDescription(labelBindings[proposal.id], labelBindingDue(proposal, accountNonce));
+      const display = shownDescription(lookupLabelBinding(labelBindings, proposal.id), labelBindingDue(proposal, accountNonce));
       const recipe = display.show ? decodeRecipeLabel(md.rawProposalType) : null;
       const noteTone = { ok: '', muted: 'text-gray-500', warn: 'text-amber-700', danger: 'text-red-700 font-[600]' }[display.tone];
       const note = display.note && <div role={display.tone === 'danger' ? 'alert' : undefined} className={noteTone}>{display.note}</div>;

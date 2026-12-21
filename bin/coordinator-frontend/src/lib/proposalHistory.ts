@@ -1,5 +1,6 @@
 import type { Proposal, ProposalType } from '@openzeppelin/miden-multisig-client';
 import { decodeRecipeLabel } from '@/lib/admin/recipe';
+import { normalizeProposalId } from '@/lib/admin/labelBinding';
 import { describeAdminRecipe } from '@/lib/admin/describe';
 
 /**
@@ -39,6 +40,12 @@ export interface ProposalHistoryEntry {
   updatedAt: number;
   /** Execution transaction id, when known. */
   txId?: string;
+  /** Proposal nonce Slot, when observed live. */
+  nonce?: number;
+  /** Anchor block height decoded from a custom recipe label, when present. */
+  boundBlockNum?: number;
+  /** Output note IDs committed to by `txSummary` (`[]` if summary was invalid/mismatched). */
+  txOutputNoteIds?: string[];
 }
 
 export interface HistoryStats {
@@ -91,7 +98,7 @@ export function describeProposal(proposal: Proposal, { labelVerified = false }: 
       return 'Switch Guardian';
     case 'custom': {
       if (!labelVerified) return UNCHECKED_ADMIN_TITLE;
-      const recipe = decodeRecipeLabel(md.rawProposalType);
+      const recipe = typeof md.rawProposalType === 'string' ? decodeRecipeLabel(md.rawProposalType) : null;
       if (!recipe) return 'Admin action';
       try {
         return describeAdminRecipe(recipe).title;
@@ -111,8 +118,30 @@ export function loadHistory(accountId: string | null | undefined): HistoryMap {
     const raw = window.localStorage.getItem(storageKey(accountId));
     if (!raw) return {};
     const parsed = JSON.parse(raw) as unknown;
-    if (!parsed || typeof parsed !== 'object') return {};
-    return parsed as HistoryMap;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const out: HistoryMap = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!v || typeof v !== 'object' || Array.isArray(v)) continue;
+      const entry = { ...(v as Record<string, unknown>) };
+      if (typeof entry.id !== 'string' || !entry.id) continue;
+      if (typeof entry.rawProposalType !== 'string' || !entry.rawProposalType) {
+        delete entry.rawProposalType;
+        delete entry.boundBlockNum;
+      } else if ('boundBlockNum' in entry && (!Number.isSafeInteger(entry.boundBlockNum) || (entry.boundBlockNum as number) < 0)) {
+        delete entry.boundBlockNum;
+      }
+      if ('nonce' in entry && (!Number.isSafeInteger(entry.nonce) || (entry.nonce as number) < 0)) {
+        delete entry.nonce;
+      }
+      if (
+        'txOutputNoteIds' in entry
+        && (!Array.isArray(entry.txOutputNoteIds) || !entry.txOutputNoteIds.every((id) => typeof id === 'string'))
+      ) {
+        delete entry.txOutputNoteIds;
+      }
+      out[k] = entry as unknown as ProposalHistoryEntry;
+    }
+    return out;
   } catch {
     return {};
   }
@@ -139,24 +168,91 @@ function saveHistory(accountId: string, map: HistoryMap): void {
  *
  * Returns the merged map without mutating the input.
  */
+const STATUS_RANK: Readonly<Record<HistoryStatus, number>> = {
+  pending: 0,
+  discarded: 1,
+  executed: 2,
+};
+
+function findAndMergeMatching(
+  map: HistoryMap,
+  proposalId: string,
+): { key: string; entry: ProposalHistoryEntry; duplicates: string[] } | undefined {
+  const norm = normalizeProposalId(proposalId);
+  const matches = Object.entries(map).filter(([k]) => normalizeProposalId(k) === norm);
+  if (matches.length === 0) return undefined;
+  matches.sort(([, a], [, b]) => STATUS_RANK[b.status] - STATUS_RANK[a.status]);
+  const [key, primary] = matches[0];
+  let merged: ProposalHistoryEntry = { ...primary };
+  const duplicates: string[] = [];
+  for (let i = 1; i < matches.length; i += 1) {
+    const [dupKey, dup] = matches[i];
+    duplicates.push(dupKey);
+    const nonce = merged.nonce ?? dup.nonce;
+    const txOutputNoteIds = merged.txOutputNoteIds ?? dup.txOutputNoteIds;
+    const adoptDupLabel = merged.description === UNCHECKED_ADMIN_TITLE && dup.description !== UNCHECKED_ADMIN_TITLE;
+    const { boundBlockNum: _oldMergedBound, rawProposalType: _oldMergedRaw, ...mergedBase } = merged;
+    void _oldMergedBound;
+    void _oldMergedRaw;
+    let nextDescription = merged.description;
+    let nextRawProposalType = merged.rawProposalType;
+    let nextBoundBlockNum = merged.boundBlockNum;
+    if (adoptDupLabel) {
+      nextDescription = dup.description;
+      nextRawProposalType = dup.rawProposalType;
+      nextBoundBlockNum = dup.boundBlockNum;
+    } else if (merged.description === UNCHECKED_ADMIN_TITLE && merged.rawProposalType === undefined && dup.rawProposalType !== undefined) {
+      nextRawProposalType = dup.rawProposalType;
+      nextBoundBlockNum = dup.boundBlockNum;
+    }
+    merged = {
+      ...mergedBase,
+      txId: merged.txId ?? dup.txId,
+      description: nextDescription,
+      signatureCount:
+        merged.status === 'pending' ? Math.max(merged.signatureCount, dup.signatureCount) : merged.signatureCount,
+      createdAt: Math.min(merged.createdAt, dup.createdAt),
+      updatedAt: Math.max(merged.updatedAt, dup.updatedAt),
+      ...(nextRawProposalType !== undefined ? { rawProposalType: nextRawProposalType } : {}),
+      ...(nonce !== undefined ? { nonce } : {}),
+      ...(nextBoundBlockNum !== undefined ? { boundBlockNum: nextBoundBlockNum } : {}),
+      ...(txOutputNoteIds !== undefined ? { txOutputNoteIds } : {}),
+    };
+  }
+  return { key, entry: merged, duplicates };
+}
+
 export function recordObserved(
   accountId: string | null | undefined,
   proposals: readonly Proposal[],
   now: number = Date.now(),
   /** Ids of custom proposals whose label was verified; the others are recorded under a generic title. */
   verified: ReadonlySet<string> = new Set(),
+  /** Optional WASM-side extractor for committed output note IDs (keeps this module WASM-free). */
+  extractTxOutputNoteIds?: (proposal: Proposal) => string[] | undefined,
 ): HistoryMap {
   if (!accountId) return {};
   const map: HistoryMap = { ...loadHistory(accountId) };
+  const verifiedNorm = new Set([...verified].map(normalizeProposalId));
   for (const p of proposals) {
-    const existing = map[p.id];
-    const labelVerified = verified.has(p.id);
+    const matched = findAndMergeMatching(map, p.id);
+    if (matched) {
+      for (const dupKey of matched.duplicates) delete map[dupKey];
+    }
+    const existing = matched?.entry;
+    const targetKey = matched?.key ?? p.id;
+    const labelVerified = verifiedNorm.has(normalizeProposalId(p.id));
     const description = describeProposal(p, { labelVerified });
     const signatureCount = p.signatures?.length ?? 0;
     const requiredSignatures = p.metadata.requiredSignatures ?? existing?.requiredSignatures ?? 0;
-    const rawProposalType = p.metadata.proposalType === 'custom' ? p.metadata.rawProposalType : undefined;
+    const rawProposalType = p.metadata.proposalType === 'custom' && typeof p.metadata.rawProposalType === 'string'
+      ? p.metadata.rawProposalType
+      : undefined;
+    const nonce = typeof p.nonce === 'number' ? p.nonce : undefined;
+    const boundBlockNum = rawProposalType ? decodeRecipeLabel(rawProposalType)?.boundBlockNum : undefined;
     if (!existing) {
-      map[p.id] = {
+      const txOutputNoteIds = extractTxOutputNoteIds?.(p);
+      map[targetKey] = {
         id: p.id,
         proposalType: p.metadata.proposalType,
         rawProposalType,
@@ -166,21 +262,57 @@ export function recordObserved(
         status: p.status === 'finalized' ? 'executed' : 'pending',
         createdAt: now,
         updatedAt: now,
+        ...(nonce !== undefined ? { nonce } : {}),
+        ...(boundBlockNum !== undefined ? { boundBlockNum } : {}),
+        ...(txOutputNoteIds !== undefined ? { txOutputNoteIds } : {}),
       };
       continue;
     }
-    // Keep a recorded terminal status; only refresh live fields while pending.
-    const nextStatus: HistoryStatus =
-      existing.status === 'pending' && p.status === 'finalized' ? 'executed' : existing.status;
-    map[p.id] = {
-      ...existing,
-      // A checked title is kept; an unchecked custom one never replaces it.
-      description: p.metadata.proposalType === 'custom' && !labelVerified ? existing.description : description,
-      rawProposalType: rawProposalType ?? existing.rawProposalType,
+    const nextNonce = existing.nonce ?? nonce;
+    const nextTxOutputNoteIds = existing.txOutputNoteIds ?? extractTxOutputNoteIds?.(p);
+    // Keep a recorded terminal entry immutable; only backfill missing nonce/output-note ids.
+    if (existing.status !== 'pending') {
+      map[targetKey] = {
+        ...existing,
+        updatedAt: now,
+        ...(nextNonce !== undefined ? { nonce: nextNonce } : {}),
+        ...(nextTxOutputNoteIds !== undefined ? { txOutputNoteIds: nextTxOutputNoteIds } : {}),
+      };
+      continue;
+    }
+    const { boundBlockNum: _oldExistingBound, rawProposalType: _oldExistingRaw, ...existingBase } = existing;
+    void _oldExistingBound;
+    void _oldExistingRaw;
+    const isCustom = p.metadata.proposalType === 'custom';
+    let nextDescription = existing.description;
+    let nextRawProposalType = existing.rawProposalType;
+    let nextBoundBlockNum = existing.boundBlockNum;
+    if (!isCustom) {
+      nextDescription = description;
+      nextRawProposalType = undefined;
+      nextBoundBlockNum = undefined;
+    } else if (labelVerified) {
+      nextDescription = description;
+      nextRawProposalType = rawProposalType;
+      nextBoundBlockNum = boundBlockNum;
+    } else if (existing.description === UNCHECKED_ADMIN_TITLE && existing.rawProposalType === undefined && rawProposalType !== undefined) {
+      nextRawProposalType = rawProposalType;
+      nextBoundBlockNum = boundBlockNum;
+    }
+    const nextStatus: HistoryStatus = p.status === 'finalized' ? 'executed' : existing.status;
+    map[targetKey] = {
+      ...existingBase,
+      proposalType: p.metadata.proposalType,
+      // Keep label-derived (description, rawProposalType, boundBlockNum) as one atomic triple.
+      description: nextDescription,
       requiredSignatures,
-      signatureCount: existing.status === 'pending' ? signatureCount : existing.signatureCount,
+      signatureCount,
       status: nextStatus,
       updatedAt: now,
+      ...(nextRawProposalType !== undefined ? { rawProposalType: nextRawProposalType } : {}),
+      ...(nextNonce !== undefined ? { nonce: nextNonce } : {}),
+      ...(nextBoundBlockNum !== undefined ? { boundBlockNum: nextBoundBlockNum } : {}),
+      ...(nextTxOutputNoteIds !== undefined ? { txOutputNoteIds: nextTxOutputNoteIds } : {}),
     };
   }
   saveHistory(accountId, map);
@@ -194,7 +326,12 @@ export function recordExecuted(
   txId?: string,
   now: number = Date.now(),
 ): HistoryMap {
-  return patchEntry(accountId, proposalId, { status: 'executed', txId }, now);
+  return patchEntry(
+    accountId,
+    proposalId,
+    txId !== undefined ? { status: 'executed', txId } : { status: 'executed' },
+    now,
+  );
 }
 
 /** Marks a proposal `discarded` (locally cancelled / abandoned) and persists. */
@@ -214,10 +351,16 @@ function patchEntry(
 ): HistoryMap {
   if (!accountId) return {};
   const map: HistoryMap = { ...loadHistory(accountId) };
-  const existing = map[proposalId];
+  const matched = findAndMergeMatching(map, proposalId);
+  if (!matched) return map;
+  for (const dupKey of matched.duplicates) delete map[dupKey];
+  const existing = matched.entry;
   // An execution is final: a later discard of the same proposal does not undo it.
-  if (existing && !(existing.status === 'executed' && patch.status === 'discarded')) {
-    map[proposalId] = { ...existing, ...patch, updatedAt: now };
+  if (!(existing.status === 'executed' && patch.status === 'discarded')) {
+    map[matched.key] = { ...existing, ...patch, updatedAt: now };
+    saveHistory(accountId, map);
+  } else if (matched.duplicates.length > 0) {
+    map[matched.key] = existing;
     saveHistory(accountId, map);
   }
   return map;

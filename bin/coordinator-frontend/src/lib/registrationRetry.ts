@@ -44,3 +44,56 @@ export async function runRegistrationRetry(steps: RegistrationRetrySteps): Promi
     return { registered: true, error };
   }
 }
+
+export interface PostRegistrationRecoverySteps {
+  wasRegistrationRequired: boolean;
+  hasAccountId: boolean;
+  isCurrent(): boolean;
+  readNonce(): Promise<bigint | null>;
+  requestFunding(): void;
+  syncChain(): Promise<void>;
+  fetchPrivateNotes(): Promise<void>;
+}
+
+/** Label for the target Guardian relative to the currently active one. */
+export function guardianTargetLabel(sameGuardian: boolean): string {
+  return sameGuardian ? 'Guardian' : 'new Guardian';
+}
+
+/**
+ * Best-effort recovery after a Guardian reconnect clears a pending registration:
+ * fund only when local state is still nonce 0 or missing, then sync chain state
+ * and fetch private notes. Never throws or lets an earlier failure block later steps.
+ */
+export async function runPostRegistrationRecovery(steps: PostRegistrationRecoverySteps): Promise<void> {
+  if (!steps.wasRegistrationRequired) return;
+  let shouldFund = false;
+  if (steps.hasAccountId) {
+    try {
+      const nonce = await steps.readNonce();
+      shouldFund = nonce === null || nonce === 0n;
+    } catch {
+      shouldFund = false;
+    }
+  }
+  if (!steps.isCurrent()) return;
+  if (shouldFund) {
+    try {
+      steps.requestFunding();
+    } catch {
+      // Funding failures are shown separately and can be retried.
+    }
+  }
+  if (!steps.isCurrent()) return;
+  try {
+    await steps.syncChain();
+  } catch {
+    // Chain sync failures are non-fatal during post-registration recovery.
+  }
+  if (!steps.isCurrent()) return;
+  try {
+    await steps.fetchPrivateNotes();
+  } catch {
+    // Private note fetch failures are non-fatal during post-registration recovery.
+  }
+}

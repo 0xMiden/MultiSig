@@ -10,7 +10,7 @@ import { useAdminNoteConsumption } from '@/hooks/useAdminNoteConsumption';
 import { useMultisig } from '@/contexts/MultisigContext';
 import { useAdminTarget } from '@/contexts/AdminTargetContext';
 import { adminRowAction, canRetryExecution, noteRejection, type ConsumptionState } from '@/lib/admin/consumption';
-import { labelBindingDue, shownDescription } from '@/lib/admin/labelBinding';
+import { labelBindingDue, lookupLabelBinding, shownDescription } from '@/lib/admin/labelBinding';
 
 const STATE_LABELS: Record<ConsumptionState, string> = {
   created: 'Created',
@@ -46,13 +46,15 @@ function AdminProposalRow({ proposal, contractNoun }: { proposal: Proposal; cont
   // not `proposal.id`, which eslint correctly flags as redundant: each row is one component
   // instance per id via the list's `key`, so `proposal.id` never changes within it).
   const recipe = useMemo(() => (rawProposalType ? decodeRecipeLabel(rawProposalType) : null), [rawProposalType]);
-  const consumption = useAdminNoteConsumption(proposal, recipe);
+  const { handleCancelProposal, handleHideProposal, cancelingProposal, handleExecuteProposal, executingProposal, labelBindings, accountNonce, accountOperationBusy } = useMultisig();
+  const binding = lookupLabelBinding(labelBindings, proposal.id);
+  const consumptionRecipe = binding?.status === 'mismatch' || binding?.status === 'unreadable' ? null : recipe;
+  const consumption = useAdminNoteConsumption(proposal, consumptionRecipe, binding?.status);
   const { state } = consumption;
-  const { handleCancelProposal, handleHideProposal, cancelingProposal, handleExecuteProposal, executingProposal, labelBindings, accountNonce } = useMultisig();
   const rowAction = adminRowAction(state);
   const rejection = noteRejection(contractNoun, consumption);
   // The label is the proposer's word until it was rebuilt into this proposal's transaction.
-  const display = shownDescription(labelBindings[proposal.id], labelBindingDue(proposal, accountNonce));
+  const display = shownDescription(binding, labelBindingDue(proposal, accountNonce));
   const { configured } = useAdminTarget();
   const unknownContract = recipe !== null && recipeContractStatus(recipe, configured) === 'unknown_contract';
 
@@ -98,7 +100,7 @@ function AdminProposalRow({ proposal, contractNoun }: { proposal: Proposal; cont
             <button
               type="button"
               onClick={() => handleExecuteProposal(proposal.id).catch(() => {})}
-              disabled={isRetrying || cancelingProposal === proposal.id}
+              disabled={accountOperationBusy || isRetrying || cancelingProposal === proposal.id}
               title="Retry: re-sync and re-execute this fully-signed proposal at the current chain tip"
               className="text-[11px] font-[500] text-[#FF5500] hover:text-[#cc4400] disabled:opacity-50 cursor-pointer"
             >
@@ -119,7 +121,7 @@ function AdminProposalRow({ proposal, contractNoun }: { proposal: Proposal; cont
             <button
               type="button"
               onClick={() => handleCancelProposal(proposal.id)}
-              disabled={cancelingProposal === proposal.id || isRetrying}
+              disabled={accountOperationBusy || cancelingProposal === proposal.id || isRetrying}
               title="Discard this request: release any account lock and record it as discarded (this browser only — Guardian cannot propagate a discard to other signers)"
               className="text-[11px] font-[500] text-red-600 hover:text-red-700 disabled:opacity-50 cursor-pointer"
             >

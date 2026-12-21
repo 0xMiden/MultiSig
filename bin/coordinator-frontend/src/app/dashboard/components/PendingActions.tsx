@@ -20,6 +20,7 @@ const PendingActions: React.FC<PendingActionsProps> = ({ threshold, fixedHeight 
     handleCancelProposal,
     cancelingProposal,
     dismissedProposalIds,
+    accountOperationBusy,
   } = useMultisig();
 
   // Filter to only show pending (not yet executed) proposals, excluding ones the user cancelled.
@@ -139,7 +140,7 @@ const PendingActions: React.FC<PendingActionsProps> = ({ threshold, fixedHeight 
                 <button
                   type="button"
                   onClick={() => handleCancelProposal(proposal.id)}
-                  disabled={cancelingProposal === proposal.id}
+                  disabled={accountOperationBusy || cancelingProposal === proposal.id}
                   title="Cancel this request: release any account lock and hide it"
                   className="mx-1 w-[10%] px-1 py-1 text-[10px] font-[500] text-red-600 hover:text-red-700 disabled:opacity-50 cursor-pointer"
                 >

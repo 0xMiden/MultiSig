@@ -1,7 +1,7 @@
 import React, { type ReactElement, type ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import AccountStatusBanner from '../../src/app/dashboard/components/AccountStatusBanner';
-import { runRegistrationRetry } from '../../src/lib/registrationRetry';
+import { guardianTargetLabel, runPostRegistrationRecovery, runRegistrationRetry } from '../../src/lib/registrationRetry';
 
 const context = vi.hoisted(() => ({
   error: 'Account not found on Guardian',
@@ -151,5 +151,94 @@ describe('runRegistrationRetry', () => {
     const failure = new Error('sync failed');
     s.sync.mockRejectedValue(failure);
     expect(await runRegistrationRetry(s)).toEqual({ registered: true, error: failure });
+  });
+});
+
+describe('runPostRegistrationRecovery and guardianTargetLabel', () => {
+  const recoverySteps = () => ({
+    wasRegistrationRequired: true,
+    hasAccountId: true,
+    isCurrent: vi.fn(() => true),
+    readNonce: vi.fn(async (): Promise<bigint | null> => 0n),
+    requestFunding: vi.fn(() => {}),
+    syncChain: vi.fn(async () => {}),
+    fetchPrivateNotes: vi.fn(async () => {}),
+  });
+
+  it('distinguishes same-Guardian recovery from switching to a new Guardian', () => {
+    expect(guardianTargetLabel(true)).toBe('Guardian');
+    expect(guardianTargetLabel(false)).toBe('new Guardian');
+  });
+
+  it('requests funding non-blockingly for nonce 0 or missing local state, then syncs and fetches private notes', async () => {
+    for (const nonce of [0n, null] as const) {
+      const s = recoverySteps();
+      s.readNonce.mockResolvedValue(nonce);
+      await runPostRegistrationRecovery(s);
+      expect(s.readNonce).toHaveBeenCalledTimes(1);
+      expect(s.requestFunding).toHaveBeenCalledTimes(1);
+      expect(s.syncChain).toHaveBeenCalledTimes(1);
+      expect(s.fetchPrivateNotes).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('skips everything when registration was not required', async () => {
+    const s = recoverySteps();
+    s.wasRegistrationRequired = false;
+    await runPostRegistrationRecovery(s);
+    expect(s.readNonce).not.toHaveBeenCalled();
+    expect(s.requestFunding).not.toHaveBeenCalled();
+    expect(s.syncChain).not.toHaveBeenCalled();
+    expect(s.fetchPrivateNotes).not.toHaveBeenCalled();
+  });
+
+  it('skips funding when nonce > 0n or accountId is missing, while still syncing and fetching private notes', async () => {
+    const funded = recoverySteps();
+    funded.readNonce.mockResolvedValue(2n);
+    await runPostRegistrationRecovery(funded);
+    expect(funded.requestFunding).not.toHaveBeenCalled();
+    expect(funded.syncChain).toHaveBeenCalledTimes(1);
+    expect(funded.fetchPrivateNotes).toHaveBeenCalledTimes(1);
+
+    const noId = recoverySteps();
+    noId.hasAccountId = false;
+    await runPostRegistrationRecovery(noId);
+    expect(noId.readNonce).not.toHaveBeenCalled();
+    expect(noId.requestFunding).not.toHaveBeenCalled();
+    expect(noId.syncChain).toHaveBeenCalledTimes(1);
+    expect(noId.fetchPrivateNotes).toHaveBeenCalledTimes(1);
+  });
+
+  it('skips funding without rejecting and still syncs/fetches private notes when readNonce or syncChain throws', async () => {
+    const s = recoverySteps();
+    s.readNonce.mockRejectedValue(new Error('store read failed'));
+    s.syncChain.mockRejectedValue(new Error('node busy'));
+    await expect(runPostRegistrationRecovery(s)).resolves.toBeUndefined();
+    expect(s.requestFunding).not.toHaveBeenCalled();
+    expect(s.syncChain).toHaveBeenCalledTimes(1);
+    expect(s.fetchPrivateNotes).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops when the account or signer stops being current between steps', async () => {
+    const s = recoverySteps();
+    s.isCurrent.mockReturnValueOnce(false);
+    await runPostRegistrationRecovery(s);
+    expect(s.requestFunding).not.toHaveBeenCalled();
+    expect(s.syncChain).not.toHaveBeenCalled();
+    expect(s.fetchPrivateNotes).not.toHaveBeenCalled();
+
+    const s2 = recoverySteps();
+    s2.isCurrent.mockReturnValueOnce(true).mockReturnValueOnce(false);
+    await runPostRegistrationRecovery(s2);
+    expect(s2.requestFunding).toHaveBeenCalledTimes(1);
+    expect(s2.syncChain).not.toHaveBeenCalled();
+    expect(s2.fetchPrivateNotes).not.toHaveBeenCalled();
+
+    const s3 = recoverySteps();
+    s3.isCurrent.mockReturnValueOnce(true).mockReturnValueOnce(true).mockReturnValueOnce(false);
+    await runPostRegistrationRecovery(s3);
+    expect(s3.requestFunding).toHaveBeenCalledTimes(1);
+    expect(s3.syncChain).toHaveBeenCalledTimes(1);
+    expect(s3.fetchPrivateNotes).not.toHaveBeenCalled();
   });
 });

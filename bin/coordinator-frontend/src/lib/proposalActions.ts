@@ -216,10 +216,13 @@ export interface OperationLock {
   tryAcquire(id: string): boolean;
   /** Releases the lock if `id` holds it. */
   release(id: string): void;
+  /** Resolves once the lock is currently free (or after the active holder releases it). */
+  waitUntilFree(): Promise<void>;
 }
 
 export function createOperationLock(): OperationLock {
   let holder: string | null = null;
+  let waiters: Array<() => void> = [];
   return {
     get holder() {
       return holder;
@@ -230,7 +233,56 @@ export function createOperationLock(): OperationLock {
       return true;
     },
     release(id) {
-      if (holder === id) holder = null;
+      if (holder !== id) return;
+      holder = null;
+      const pending = waiters;
+      waiters = [];
+      for (const wake of pending) wake();
+    },
+    waitUntilFree() {
+      if (holder === null) return Promise.resolve();
+      return new Promise<void>((resolve) => {
+        waiters.push(resolve);
+      });
+    },
+  };
+}
+
+/**
+ * Waits until `lock` is free after all intervening holders release.
+ * Returns `false` if `isCancelled` becomes true before returning control.
+ */
+export async function waitUntilLockFree(
+  lock: OperationLock,
+  isCancelled?: () => boolean,
+): Promise<boolean> {
+  while (lock.holder !== null) {
+    await lock.waitUntilFree();
+    if (isCancelled?.()) return false;
+  }
+  return !isCancelled?.();
+}
+
+/** Synchronous single-flight guard for async submit handlers before React commits `disabled`. */
+export interface SubmitGuard {
+  readonly active: boolean;
+  run<T>(fn: () => Promise<T>): Promise<{ ran: true; value: T } | { ran: false }>;
+}
+
+export function createSubmitGuard(): SubmitGuard {
+  let active = false;
+  return {
+    get active() {
+      return active;
+    },
+    async run(fn) {
+      if (active) return { ran: false };
+      active = true;
+      try {
+        return { ran: true, value: await fn() };
+      } finally {
+        active = false;
+      }
     },
   };
 }

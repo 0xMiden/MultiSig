@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { canExecute, createOperationLock, getProposalActionState, liveProposals, singleSignerReceivePending, proposalButtonBusy, proposalsToVerify } from '../../src/lib/proposalActions';
+import { canExecute, createOperationLock, createSubmitGuard, getProposalActionState, liveProposals, singleSignerReceivePending, proposalButtonBusy, proposalsToVerify, waitUntilLockFree } from '../../src/lib/proposalActions';
+import { shouldRunStartupGuardianConnect } from '../../src/lib/clientStartup';
 
 const SIGNER = `0x${'1'.repeat(64)}`;
 const config = { threshold: 2, signerCommitments: [SIGNER], procedureThresholds: [] } as never;
@@ -77,6 +78,71 @@ describe('signing is one operation at a time (Ledger, WASM and Guardian calls mu
     expect(lock.holder).toBeNull();
     expect(lock.tryAcquire('0xb')).toBe(true);
   });
+  it('resolves waitUntilFree immediately when free and wakes all waiters only when the holder releases', async () => {
+    const lock = createOperationLock();
+    await expect(lock.waitUntilFree()).resolves.toBeUndefined();
+
+    expect(lock.tryAcquire('connect-wallet')).toBe(true);
+    let woken = 0;
+    const w1 = lock.waitUntilFree().then(() => { woken += 1; });
+    const w2 = lock.waitUntilFree().then(() => { woken += 1; });
+
+    lock.release('wrong-holder');
+    await Promise.resolve();
+    expect(woken).toBe(0);
+
+    lock.release('connect-wallet');
+    await Promise.all([w1, w2]);
+    expect(woken).toBe(2);
+
+  });
+  it('waitUntilLockFree handles sequential holders acquiring before resumption and supports cancellation', async () => {
+    const base = createOperationLock();
+    let waitCount = 0;
+    const lock = {
+      get holder() { return base.holder; },
+      tryAcquire: (id: string) => base.tryAcquire(id),
+      release: (id: string) => base.release(id),
+      waitUntilFree: () => {
+        waitCount += 1;
+        return base.waitUntilFree();
+      },
+    };
+
+    expect(lock.tryAcquire('connect-wallet')).toBe(true);
+    let settled = false;
+    // Register a preempting waiter first so holder-2 acquires synchronously before waitUntilLockFree resumes.
+    const preempt = base.waitUntilFree().then(() => {
+      expect(lock.tryAcquire('create')).toBe(true);
+    });
+    const waiting = waitUntilLockFree(lock).then((done) => {
+      settled = true;
+      return done;
+    });
+
+    lock.release('connect-wallet');
+    await preempt;
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(settled).toBe(false);
+    expect(waitCount).toBe(2);
+
+    lock.release('create');
+    await expect(waiting).resolves.toBe(true);
+
+    // Cancellation stops waiting immediately after the active holder releases.
+    expect(lock.tryAcquire('load')).toBe(true);
+    let cancelled = false;
+    const cancelledWait = waitUntilLockFree(lock, () => cancelled);
+    cancelled = true;
+    lock.release('load');
+    await expect(cancelledWait).resolves.toBe(false);
+
+    expect(shouldRunStartupGuardianConnect({ hasClientParts: false, hasActiveAccount: false })).toBe(true);
+    expect(shouldRunStartupGuardianConnect({ hasClientParts: true, hasActiveAccount: false })).toBe(false);
+    expect(shouldRunStartupGuardianConnect({ hasClientParts: false, hasActiveAccount: true })).toBe(false);
+    expect(shouldRunStartupGuardianConnect({ hasClientParts: true, hasActiveAccount: true })).toBe(false);
+  });
 
   const idle = { signingProposal: null, executingProposal: null, releasingCandidate: false, accountOperationBusy: false, retrySyncing: false };
   it('disables every proposal\'s button while any proposal signs, labelling only the one signing', () => {
@@ -95,7 +161,7 @@ describe('signing is one operation at a time (Ledger, WASM and Guardian calls mu
 });
 
 describe('liveProposals (what background work and single-purpose checks consider)', () => {
-  const p = (id: string, status: string, nonce: number, verification: object = { status: 'verified' }) => ({ id, status, nonce, verification });
+  const p = (id: string, status: string, nonce: number, verification: { status: string; retryable?: boolean } = { status: 'verified' }) => ({ id, status, nonce, verification });
   const list = [
     p('open', 'pending', 6), p('ready', 'ready', 7), p('done', 'finalized', 4), p('gone', 'pending', 8),
     p('outdated', 'pending', 5), p('broken', 'ready', 9, { status: 'failed', retryable: false }),
@@ -130,5 +196,35 @@ describe('singleSignerReceivePending (whether asking for single-signer receive a
   it('ignores other threshold proposals', () => {
     const other = { ...ask('a', 6), metadata: { proposalType: 'update_procedure_threshold', targetProcedure: 'receive_asset', targetThreshold: 2 } };
     expect(singleSignerReceivePending([other], new Set(), 5n)).toBe(false);
+  });
+});
+
+describe('createSubmitGuard (same-tick double clicks before React disables the button)', () => {
+  it('runs one async submission at a time and resets after resolve or reject', async () => {
+    const guard = createSubmitGuard();
+    let release!: () => void;
+    let calls = 0;
+    const first = guard.run(async () => {
+      calls += 1;
+      await new Promise<void>((resolve) => { release = resolve; });
+      return 'ok';
+    });
+    const second = guard.run(async () => {
+      calls += 1;
+      return 'dup';
+    });
+
+    expect(calls).toBe(1);
+    expect(guard.active).toBe(true);
+    expect(await second).toEqual({ ran: false });
+    expect(guard.active).toBe(true);
+
+    release();
+    expect(await first).toEqual({ ran: true, value: 'ok' });
+    expect(guard.active).toBe(false);
+
+    await expect(guard.run(() => Promise.reject(new Error('boom')))).rejects.toThrow('boom');
+    expect(guard.active).toBe(false);
+    expect(await guard.run(async () => 'retry')).toEqual({ ran: true, value: 'retry' });
   });
 });
