@@ -236,7 +236,7 @@ describe('Bread requests through the released MidenWalletSigner', () => {
     const provider = bread();
     const signer = signerOver(provider, { omitPublicKey: true });
     provider.requestGuardianAuth.mockImplementationOnce(async (request: { digest: string }) => ({
-      signature: await rawSignature(request.digest, otherKey),
+      signature: (await rawSignature(request.digest, otherKey)).slice(0, 64),
       scheme: 'ecdsa',
       publicKey: fromHex(otherKey.publicKey),
       signedCommitment: fromHex(request.digest),

@@ -37,12 +37,17 @@ function stringField(obj: object, key: string): string {
   return typeof value === 'string' ? value : '';
 }
 
+/** Whether `err` or any wrapped `.error` / `.cause` object in its bounded chain is a `GuardianHttpError`. */
+export function hasGuardianHttpError(err: unknown): boolean {
+  return err !== null && typeof err === 'object' && errorChain(err).some((cur) => cur instanceof GuardianHttpError);
+}
+
 /**
  * What a thrown value says. A wallet extension rejects with objects of its own realm, which are
  * not `instanceof Error` on this page: their `message` (and `code`) is read all the same.
  */
 export function errorText(err: unknown): string | null {
-  if (typeof err === 'string') return err;
+  if (typeof err === 'string') return err.trim() ? err : null;
   if (err === null || typeof err !== 'object') return null;
   if (err instanceof Error && err.message.trim()) return err.message;
   for (const cur of errorChain(err)) {
@@ -103,19 +108,31 @@ export function breadCannotSign(err: unknown, breadLacksDedicatedRequests: boole
   return false;
 }
 
+/**
+ * Like `breadCannotSign`, but also logs the original error once before callers
+ * replace it with `BREAD_CANNOT_SIGN`.
+ */
+export function breadCannotSignMessage(err: unknown, breadLacksDedicatedRequests: boolean): string | null {
+  if (!breadCannotSign(err, breadLacksDedicatedRequests)) return null;
+  console.warn('Bread cannot sign for a multisig:', err);
+  return BREAD_CANNOT_SIGN;
+}
+
 export function classifyWalletError(
   err: unknown,
   options: { breadLacksDedicatedRequests?: boolean } = {},
 ): string {
-  if (breadCannotSign(err, options.breadLacksDedicatedRequests ?? false)) {
-    console.warn('Bread cannot sign for a multisig:', err);
-    return BREAD_CANNOT_SIGN;
-  }
+  const breadMessage = breadCannotSignMessage(err, options.breadLacksDedicatedRequests ?? false);
+  if (breadMessage) return breadMessage;
   const msg = errorText(err) ?? (err !== null && typeof err === 'object' ? '' : String(err));
   const chain = err !== null && typeof err === 'object' ? errorChain(err) : [];
+  const texts = [
+    msg,
+    ...chain.flatMap((cur) => [stringField(cur, 'message'), stringField(cur, 'name')]),
+  ];
   const names = chain.map((cur) => stringField(cur, 'name')).filter(Boolean);
   const name = names[0] ?? '';
-  const lower = (msg + ' ' + names.join(' ')).toLowerCase();
+  const lower = texts.join(' ').toLowerCase();
 
   if (lower.includes('user cancelled') || lower.includes('user rejected') || lower.includes('user denied')) {
     return 'Signing was cancelled';

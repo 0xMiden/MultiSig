@@ -16,7 +16,7 @@ export function isPendingCandidateError(error: unknown): boolean {
   if (error instanceof GuardianHttpError && error.code === 'conflict_pending_delta') {
     return true;
   }
-  const message = error instanceof Error ? error.message : String(error);
+  const message = errorText(error) ?? (error !== null && typeof error === 'object' ? '' : String(error));
   // Pre-0.18 Guardian wording, kept for older deployments.
   return message.includes('non-canonical delta pending') || message.includes('ConflictPendingDelta');
 }
@@ -111,7 +111,7 @@ export async function findLockedCandidate(
       return { kind: 'found', candidate: { proposalId, nonce: proposal.nonce, lockedAt } };
     } catch (error) {
       if (error instanceof GuardianHttpError && error.code === 'delta_not_found') continue;
-      failure = error instanceof Error ? error.message : String(error);
+      failure = errorText(error) ?? (error !== null && typeof error === 'object' ? 'Unknown error' : String(error));
     }
   }
   return failure ? { kind: 'unknown', reason: failure } : { kind: 'none' };

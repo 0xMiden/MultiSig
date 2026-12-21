@@ -131,6 +131,8 @@ export function hasBreadRequest(
  */
 export function breadRequestProvider(adapter: unknown, win: BreadWindow | undefined = pageWindow()): unknown {
   if (offersARequest(adapter)) return adapter;
+  if (offersARequest(win?.midenWallet)) return win?.midenWallet;
+  if (offersARequest(win?.miden)) return win?.miden;
   const injected = win?.midenWallet ?? win?.miden;
   return injected === null || injected === undefined ? undefined : injected;
 }

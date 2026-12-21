@@ -148,9 +148,10 @@ describe('Bread dedicated requests: which provider', () => {
     expect(breadRequestProvider(null, { midenWallet: null })).toBeUndefined();
   });
 
-  it('falls back to window.miden when window.midenWallet is absent', () => {
+  it('falls back to window.miden when window.midenWallet is absent or lacks dedicated requests', () => {
     const injected = { requestGuardianAuth: vi.fn() };
     expect(breadRequestProvider({ signBytes: vi.fn() }, { miden: injected })).toBe(injected);
+    expect(breadRequestProvider({ signBytes: vi.fn() }, { midenWallet: {}, miden: injected })).toBe(injected);
     expect(breadRequestProviders({ signBytes: vi.fn() }, { miden: injected })).toEqual([{ signBytes: expect.any(Function) }, injected]);
     expect(hasBreadRequest({ signBytes: vi.fn() }, 'requestGuardianAuth', { miden: injected })).toBe(true);
     expect(hasBreadRequest({ signBytes: vi.fn() }, 'requestMultisigProposalApproval', { miden: injected })).toBe(false);
