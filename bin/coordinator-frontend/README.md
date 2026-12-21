@@ -8,9 +8,9 @@ The versions are pinned together because Guardian proposal serialization must ma
 
 | Package group | Version |
 | --- | --- |
-| `@openzeppelin/guardian-client` | `0.21.0` |
-| `@openzeppelin/miden-multisig-client` | `0.21.0`, the release built for SDK 0.19.0. Checked against Guardian 0.20.0 servers: the app runs `self_executed`, so it never sends the request envelope whose 0.19 protocol line a 0.20 server refuses |
-| `@miden-sdk/miden-sdk` | `0.19.2`, forced for every package via `overrides` (one SDK copy: the app and the multisig client share WASM objects); `miden-multisig-client` 0.21.0 pins 0.19.0, which the override raises to 0.19.2. `tests/ledger/procedure-roots.test.ts` checks the client's hard-coded procedure roots still match. |
+| `@openzeppelin/guardian-client` | `0.22.0` |
+| `@openzeppelin/miden-multisig-client` | `0.22.0`, the release built for SDK 0.19.2; it and `guardian-client` move together. The app runs `self_executed`, and for that 0.22.0 sends Guardian the same requests as 0.21.0: what it adds is Bread's dedicated requests in `MidenWalletSigner` (see [Signers](#signers)) and local bookkeeping for proposals Guardian executes, which the app does not use. 0.21.0 was checked against Guardian 0.20.0 servers: a `self_executed` app never sends the request envelope whose 0.19 protocol line a 0.20 server refuses |
+| `@miden-sdk/miden-sdk` | `0.19.2`, forced for every package via `overrides` (one SDK copy: the app and the multisig client share WASM objects); `miden-multisig-client` 0.22.0 pins 0.19.2 itself, and the override keeps it on the app's copy when either pin moves. `tests/ledger/procedure-roots.test.ts` checks the client's hard-coded procedure roots still match. |
 | other `@miden-sdk/*` | `0.19.2` |
 | `@getpara/*` | `3.32.0` |
 
@@ -262,6 +262,21 @@ Proposal rows show `signed/required` directly. Actions are derived from Guardian
 - a non-retryable invalid proposal exposes **Create again** with editable values;
 - an **Outdated** proposal (labelled at or below the account's nonce: another transaction took its slot, Guardian 0.18.1) exposes **Create again** instead of collecting signatures;
 - completed proposals have no action.
+
+## Signers
+
+The app signs with a local development key, Para, Ledger (ECDSA accounts), or the Miden Wallet extension (Bread).
+
+**Bread signs for a multisig from Bread 1.19.6.** Since Bread 1.18.1 the raw-word signature the app used before is gone: Bread refuses it for Guardian accounts and signs a domain-separated commitment for single-key accounts, which Guardian answers with 401. Bread 1.19.6 added two dedicated requests, `requestGuardianAuth` and `requestMultisigProposalApproval` (0xMiden/wallet#2679), and `MidenWalletSigner` of `@openzeppelin/miden-multisig-client` 0.22.0 signs through them (OpenZeppelin/guardian#649). With both, a Bread account logs in to Guardian, loads a multisig and signs proposals:
+
+- every Guardian authentication (an account request, the key lookup, a session grant, ending the sessions) goes through `requestGuardianAuth`, and a proposal is approved through `requestMultisigProposalApproval` with its transaction summary, which Bread reads itself. `signBytes` is not used;
+- the signer checks each answer: the scheme, that the commitment signed is the one requested and, for ECDSA, that the signature is by the key Bread connected with. It hands Guardian an ECDSA signature as 65 bytes `r||s||v`;
+- each request names the Guardian of the client that sends it, so after a Guardian switch it names the new one. A Guardian URL Bread does not accept (plain `http://` outside localhost) is left out of the request;
+- Bread shows a session grant itself, so the app does not ask for it a second time with its own confirmation.
+
+The app passes Bread's requests to the signer in `createSigner`; `src/lib/breadRequests.ts` finds them on the wallet adapter or on Bread's injected `window.midenWallet` and turns Bread's byte answers into the hex the signer expects. `tests/ledger/bread-wallet-signer.test.ts` runs this against the installed signer with a stand-in for Bread.
+
+**With an older Bread** (before 1.19.6) the requests are missing and the signer asks for a raw word through `signBytes`. Bread 1.18.1 and later refuses it, and an earlier one signs something Guardian answers with 401. Creating, loading or signing then fails with: "This Bread version cannot sign for a multisig. Update Bread, or use Ledger."
 
 ## Key files
 

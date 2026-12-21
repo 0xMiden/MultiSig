@@ -11,6 +11,7 @@ import { MIDEN_NETWORK, MIDEN_REGISTRATION_CODE } from "@/config/psm";
 import { defaultInvitationCode, invitationCodeRequired } from "@/lib/midenNetwork";
 import { createSubmitGuard } from "@/lib/proposalActions";
 import { networkName, restorableFormFields } from "@/lib/networkBadge";
+import { errorText } from "@/lib/errors";
 
 // Force dynamic rendering to avoid WASM loading issues during build
 export const dynamic = 'force-dynamic';
@@ -224,7 +225,7 @@ const CreateNewAccount = () => {
         router.push("/dashboard/home");
       } catch (error) {
         setCreationError(
-          error instanceof Error ? error.message : "Failed to create wallet"
+          errorText(error) ?? "Failed to create wallet"
         );
       } finally {
         setIsCreating(false);

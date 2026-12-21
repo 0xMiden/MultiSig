@@ -2,6 +2,7 @@ import { TransactionSummary } from '@miden-sdk/miden-sdk';
 import { GuardianHttpError, type AbandonStatus } from '@openzeppelin/guardian-client';
 import type { Multisig } from '@openzeppelin/miden-multisig-client';
 import { base64ToBytes } from './base64';
+import { errorTextOrFallback } from './errors';
 
 /**
  * Execute pushes the delta to Guardian, which co-signs it and records it as
@@ -15,7 +16,7 @@ export function isPendingCandidateError(error: unknown): boolean {
   if (error instanceof GuardianHttpError && error.code === 'conflict_pending_delta') {
     return true;
   }
-  const message = error instanceof Error ? error.message : String(error);
+  const message = errorTextOrFallback(error, '');
   // Pre-0.18 Guardian wording, kept for older deployments.
   return message.includes('non-canonical delta pending') || message.includes('ConflictPendingDelta');
 }
@@ -110,7 +111,7 @@ export async function findLockedCandidate(
       return { kind: 'found', candidate: { proposalId, nonce: proposal.nonce, lockedAt } };
     } catch (error) {
       if (error instanceof GuardianHttpError && error.code === 'delta_not_found') continue;
-      failure = error instanceof Error ? error.message : String(error);
+      failure = errorTextOrFallback(error, 'Unknown error');
     }
   }
   return failure ? { kind: 'unknown', reason: failure } : { kind: 'none' };
@@ -213,7 +214,10 @@ export type CancelDecision =
  * transaction landed or may still land. `result` is {@link releasePendingCandidate}'s outcome, or
  * the error it threw.
  */
-export function cancelDecision(result: { outcome: ReleaseOutcome } | { error: unknown }): CancelDecision {
+export function cancelDecision(
+  result: { outcome: ReleaseOutcome } | { error: unknown },
+  options: { classifyError?: (error: unknown) => string | null } = {},
+): CancelDecision {
   if ('outcome' in result) {
     if (result.outcome === 'abandoned') return { kind: 'discard' };
     if (result.outcome === 'landed') {
@@ -226,7 +230,9 @@ export function cancelDecision(result: { outcome: ReleaseOutcome } | { error: un
   }
   // Guardian holds no execution for this proposal: there is nothing to release.
   if (result.error instanceof GuardianHttpError && result.error.code === 'delta_not_found') return { kind: 'discard' };
-  const reason = result.error instanceof Error ? result.error.message : String(result.error);
+  const classified = options.classifyError?.(result.error);
+  if (classified) return { kind: 'unresolved', message: classified };
+  const reason = errorTextOrFallback(result.error, 'Unknown error');
   return {
     kind: 'unresolved',
     message: `Guardian could not be asked whether this proposal is being executed (${reason}). It was not discarded; try again.`,

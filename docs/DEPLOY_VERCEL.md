@@ -11,7 +11,8 @@ one network.
 Versions this build runs (see `bin/coordinator-frontend/README.md`):
 `@miden-sdk/*` 0.19.2, and the Guardian packages
 (`@openzeppelin/guardian-client`, `@openzeppelin/miden-multisig-client`)
-0.21.0, checked against Guardian 0.20.0 servers.
+0.22.0. For this app they send Guardian the same requests as 0.21.0,
+which was checked against Guardian 0.20.0 servers.
 
 ## Project setup
 

@@ -40,7 +40,7 @@ Replace the Guardian placeholder with a reachable **0.20.0** instance with
 ECDSA support on the same Miden network (production runs on testnet with
 `https://guardian-testnet.openzeppelin.com`). Use the registration code
 accepted by that deployment. The Miden SDK is pinned to **0.19.2** for every
-package and the Guardian clients to **0.21.0** (see
+package and the Guardian clients to **0.22.0** (see
 `bin/coordinator-frontend/README.md`); keep the lockfile versions together.
 The root Docker Compose stack runs only the frontend;
 Guardian, RPC and note transport must be provided separately.

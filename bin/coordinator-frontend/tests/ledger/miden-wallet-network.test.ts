@@ -27,4 +27,17 @@ describe('walletConnectErrorMessage', () => {
     const unnamed = Object.assign(new Error(''), { name: 'WalletConnectionError' });
     expect(walletConnectErrorMessage(unnamed, 'testnet')).toBe('WalletConnectionError');
   });
+
+  it('handles cross-realm, wrapped, and blank connection errors', () => {
+    expect(walletConnectErrorMessage({ message: 'Access denied', code: 'NETWORK_NOT_GRANTED' }, 'testnet')).toBe(
+      'Your Miden Wallet is not on testnet. Switch it to testnet and connect again.',
+    );
+    expect(walletConnectErrorMessage({ error: { code: 'NETWORK_NOT_GRANTED', message: 'rejected' } }, 'mainnet')).toBe(
+      'Your Miden Wallet is not on mainnet. Switch it to mainnet and connect again.',
+    );
+    expect(walletConnectErrorMessage({ message: '   ' }, 'testnet')).toBe('Unknown wallet error');
+    expect(walletConnectErrorMessage({ name: '   ', cause: { name: 'WalletConnectionError' } }, 'testnet')).toBe('WalletConnectionError');
+    expect(walletConnectErrorMessage({ error: { name: 'WalletConnectionError' } }, 'testnet')).toBe('WalletConnectionError');
+    expect(walletConnectErrorMessage({ name: '   ' }, 'testnet')).toBe('Unknown wallet error');
+  });
 });

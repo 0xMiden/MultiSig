@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GuardianSessionsUnsupportedError, SessionGrantDeclinedError } from '@openzeppelin/miden-multisig-client';
 import { GuardianHttpError } from '@openzeppelin/guardian-client';
+import { copySignerCapabilities, getSignerCapabilities, rememberSignerCapabilities } from '../../src/lib/breadRequests';
 import {
   GUARDIAN_NOT_COSIGNER_MESSAGE,
   GuardianSessionManager,
@@ -76,6 +77,98 @@ describe('GuardianSessionManager', () => {
     await sessions.setWallet('ledger|0xabc|https://g');
     await sessions.ensure(guardian() as never, signer('eip712'));
     expect(deps.start).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.objectContaining({ confirm: deps.confirm }));
+  });
+
+  it('does not ask again when the wallet itself shows the grant (Bread with its dedicated requests)', async () => {
+    const { sessions, deps } = manager();
+    const bread = signer();
+    const walletShowsGrant = vi.fn((s: unknown) => s === bread);
+    Object.assign(deps, { walletShowsGrant });
+    await sessions.setWallet('miden-wallet|0xabc|https://g');
+    await sessions.ensure(guardian() as never, bread);
+    const options = (deps.start.mock.calls[0] as unknown[])[2] as { confirm: (grant: unknown) => boolean | Promise<boolean> };
+    expect(options.confirm).not.toBe(deps.confirm);
+    expect(await options.confirm({})).toBe(true);
+    expect(deps.confirm).not.toHaveBeenCalled();
+    expect(walletShowsGrant).toHaveBeenCalledWith(bread);
+
+    // Another signer of that wallet source keeps the app's confirmation.
+    const other = manager();
+    Object.assign(other.deps, { walletShowsGrant });
+    await other.sessions.setWallet('miden-wallet|0xabc|https://g');
+    await other.sessions.ensure(guardian() as never, signer());
+    expect(other.deps.start).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.objectContaining({ confirm: other.deps.confirm }));
+  });
+
+  it('uses classifyError to surface BREAD_CANNOT_SIGN when session start fails on an older Bread', async () => {
+    const refusal = new Error('This wallet signs only arbitrary signing inputs');
+    const bread = signer();
+    const classifyError = vi.fn((err: unknown, failingSigner: unknown) =>
+      err === refusal && failingSigner === bread
+        ? 'This Bread version cannot sign for a multisig. Update Bread, or use Ledger.'
+        : null,
+    );
+    const { sessions, deps, states } = manager({ start: async () => { throw refusal; } });
+    Object.assign(deps, { classifyError });
+    await sessions.setWallet('miden-wallet|0xabc|https://g');
+    await sessions.ensure(guardian() as never, bread);
+    expect(classifyError).toHaveBeenCalledWith(refusal, bread);
+    expect(states.at(-1)).toEqual({
+      phase: 'failed',
+      message: 'This Bread version cannot sign for a multisig. Update Bread, or use Ledger.',
+    });
+  });
+
+  it('copies signer capabilities onto guardian only when a session is installed', async () => {
+    const client = guardian();
+    const initial = signer();
+    rememberSignerCapabilities(initial, { auth: false, proposal: false });
+    copySignerCapabilities(initial, client);
+    const replacement = signer();
+    rememberSignerCapabilities(replacement, { auth: true, proposal: false });
+
+    const failing = manager({ start: async () => { throw new Error('declined'); } });
+    await failing.sessions.setWallet('miden-wallet|0xabc|https://g');
+    await failing.sessions.ensure(client as never, replacement);
+    expect(getSignerCapabilities(client)).toEqual({ auth: false, proposal: false });
+
+    let finishStale!: (value: unknown) => void;
+    let startedStale!: () => void;
+    const staleStarted = new Promise<void>((resolve) => { startedStale = resolve; });
+    let startCalls = 0;
+    const stale = manager({
+      start: () => {
+        startCalls += 1;
+        if (startCalls === 1) {
+          startedStale();
+          return new Promise((resolve) => { finishStale = resolve; });
+        }
+        return Promise.resolve(session('newer'));
+      },
+    });
+    await stale.sessions.setWallet('miden-wallet|0xabc|https://g');
+    const pendingStale = stale.sessions.ensure(client as never, replacement);
+    await staleStarted;
+    await stale.sessions.endAll();
+    const newer = signer();
+    rememberSignerCapabilities(newer, { auth: false, proposal: true });
+    await stale.sessions.setWallet('miden-wallet|0xdef|https://g');
+    await stale.sessions.ensure(client as never, newer);
+    expect(getSignerCapabilities(client)).toEqual({ auth: false, proposal: true });
+    finishStale(session('stale'));
+    await pendingStale;
+    expect(getSignerCapabilities(client)).toEqual({ auth: false, proposal: true });
+
+    const ok = manager({ start: async () => session('a') });
+    await ok.sessions.setWallet('miden-wallet|0xabc|https://g');
+    await ok.sessions.ensure(client as never, replacement);
+    expect(getSignerCapabilities(client)).toEqual({ auth: true, proposal: false });
+
+    const resumedClient = guardian();
+    const resumed = manager({ stored: session('b') });
+    await resumed.sessions.setWallet('miden-wallet|0xabc|https://g');
+    await resumed.sessions.resume(resumedClient as never, replacement);
+    expect(getSignerCapabilities(resumedClient)).toEqual({ auth: true, proposal: false });
   });
 
   it('resume never prompts', async () => {

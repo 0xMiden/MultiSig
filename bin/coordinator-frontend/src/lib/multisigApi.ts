@@ -28,6 +28,7 @@ import {
   type MidenClient,
 } from '@miden-sdk/miden-sdk';
 import type { SignerInfo } from '@/types/psm';
+import { copySignerCapabilities, rememberSignerCapabilities, rememberSignerShowsSessionGrant } from './breadRequests';
 import type { WalletSource } from '@/wallets/types';
 import { normalizeCommitment } from '@/lib/helpers';
 import { LOCAL_KEYS_ENABLED, PARA_ENABLED, MIDEN_NETWORK, MIDEN_REGISTRATION_CODE, MIDEN_RPC_URL } from '@/config/psm';
@@ -97,6 +98,13 @@ export interface ExternalSignerParams {
   walletSource: WalletSource;
   ledgerSigner?: Signer;
   paraContext?: { para: ParaSigningContext; walletId: string; commitment: string; publicKey: string };
+  /**
+   * Bread. `wallet` holds `signBytes` and, from a Bread that has them, its
+   * dedicated requests: `MidenWalletSigner` then signs every Guardian
+   * authentication and proposal approval through those and never asks for a
+   * raw word. No Guardian is given here: each request names the Guardian of
+   * the client that asked for it, so a signer cannot name one the app left.
+   */
   midenWalletContext?: { wallet: WalletSigningContext; commitment: string; scheme: SignatureScheme; publicKey?: string };
 }
 
@@ -117,7 +125,14 @@ export function createSigner(
 
   if (external?.walletSource === 'miden-wallet' && external.midenWalletContext) {
     const ctx = external.midenWalletContext;
-    return new MidenWalletSigner(ctx.wallet, ctx.commitment, ctx.scheme, undefined, ctx.publicKey);
+    const signer = new MidenWalletSigner(ctx.wallet, ctx.commitment, ctx.scheme, undefined, ctx.publicKey);
+    rememberSignerCapabilities(signer, {
+      auth: Boolean(ctx.wallet.requestGuardianAuth),
+      proposal: Boolean(ctx.wallet.requestProposalApproval),
+    });
+    // Bread shows a session grant itself when it signs it through its dedicated request.
+    if (ctx.wallet.requestGuardianAuth) rememberSignerShowsSessionGrant(signer);
+    return signer;
   }
 
   // Only the explicit "local keys" source reaches this point; every external
@@ -603,6 +618,8 @@ export async function createMultisigAccount(
     signatureScheme,
   };
   const multisig = await multisigClient.create(config, signer);
+  copySignerCapabilities(signer, multisig);
+  copySignerCapabilities(signer, multisigGuardian(multisig));
   instrumentMultisig(multisig, multisigClient);
   return prepareMultisig(multisig);
 }
@@ -613,6 +630,8 @@ export async function loadMultisigAccount(
   signer: Signer,
 ): Promise<Multisig> {
   const multisig = await multisigClient.load(accountId, signer);
+  copySignerCapabilities(signer, multisig);
+  copySignerCapabilities(signer, multisigGuardian(multisig));
   instrumentMultisig(multisig, multisigClient);
   return prepareMultisig(multisig);
 }
@@ -649,6 +668,8 @@ export async function loadPendingMultisigAccount(
   };
   guardian.setSigner(signer);
   const multisig = new Multisig(account, config, guardian, signer, midenClient, accountId, MIDEN_RPC_URL);
+  copySignerCapabilities(signer, multisig);
+  copySignerCapabilities(signer, guardian);
   instrumentMultisig(multisig, multisigClient);
   return prepareMultisig(multisig);
 }

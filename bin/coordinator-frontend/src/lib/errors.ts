@@ -1,3 +1,5 @@
+import { GuardianHttpError } from '@openzeppelin/guardian-client';
+
 /**
  * An error whose message is written for the user: handlers show it as it is,
  * never reworded into a wallet or network error.
@@ -6,34 +8,171 @@ export class UserFacingError extends Error {
   override name = 'UserFacingError';
 }
 
+const MAX_ERROR_CHAIN_NODES = 8;
+
+/** Walk an error and any wrapped `.error` / `.cause` objects (cycle-safe, bounded BFS). */
+export function errorChain(err: unknown): object[] {
+  const seen = new Set<object>();
+  const queue: unknown[] = [err];
+  const chain: object[] = [];
+  while (queue.length > 0 && chain.length < MAX_ERROR_CHAIN_NODES) {
+    const cur = queue.shift();
+    if (cur === null || typeof cur !== 'object' || seen.has(cur)) continue;
+    seen.add(cur);
+    chain.push(cur);
+    const wrapped: unknown = Reflect.get(cur, 'error');
+    const cause: unknown = Reflect.get(cur, 'cause');
+    if (wrapped !== null && typeof wrapped === 'object' && !seen.has(wrapped)) {
+      queue.push(wrapped);
+    }
+    if (cause !== null && typeof cause === 'object' && !seen.has(cause)) {
+      queue.push(cause);
+    }
+  }
+  return chain;
+}
+
+function stringField(obj: object, key: string): string {
+  const value: unknown = Reflect.get(obj, key);
+  return typeof value === 'string' ? value : '';
+}
+
+/** Whether `err` or any wrapped `.error` / `.cause` object in its bounded chain is a `GuardianHttpError`. */
+export function hasGuardianHttpError(err: unknown): boolean {
+  return err !== null && typeof err === 'object' && errorChain(err).some((cur) => cur instanceof GuardianHttpError);
+}
+
+/**
+ * What a thrown value says. A wallet extension rejects with objects of its own realm, which are
+ * not `instanceof Error` on this page: their `message` (and `code`) is read all the same.
+ */
+export function errorText(err: unknown): string | null {
+  if (typeof err === 'string') return err.trim() ? err : null;
+  if (err === null || typeof err !== 'object') return null;
+  if (err instanceof Error && err.message.trim()) return err.message;
+  for (const cur of errorChain(err)) {
+    const message = stringField(cur, 'message');
+    if (!message.trim()) continue;
+    const code = stringField(cur, 'code');
+    return code.trim() ? `${message} (${code})` : message;
+  }
+  return null;
+}
+
+/** First non-empty trimmed `name` on `err` or its bounded `.error` / `.cause` chain. */
+export function firstErrorName(err: unknown, chain?: object[]): string {
+  if (err === null || typeof err !== 'object') return '';
+  const top = stringField(err, 'name').trim();
+  if (top) return top;
+  for (const cur of chain ?? errorChain(err)) {
+    const name = stringField(cur, 'name').trim();
+    if (name) return name;
+  }
+  return '';
+}
+
+/** Return `errorText(err)`, or `fallback` when empty/blank, nullish, or object-like. */
+export function errorTextOrFallback(err: unknown, fallback: string): string {
+  return errorText(err) ?? (err == null || typeof err === 'string' || typeof err === 'object' ? fallback : String(err));
+}
+
 export function formatError(err: unknown, prefix?: string): string {
-  const message =
-    err instanceof Error
-      ? err.message
-      : typeof err === 'string'
-        ? err
-        : 'Unknown error';
+  const message = errorText(err) ?? 'Unknown error';
   return prefix ? `${prefix}: ${message}` : message;
 }
 
-export function classifyWalletError(err: unknown): string {
-  const msg = err instanceof Error ? err.message : String(err);
-  const name = err instanceof Error ? err.name : '';
-  const lower = (msg + ' ' + name).toLowerCase();
+export const BREAD_CANNOT_SIGN =
+  'This Bread version cannot sign for a multisig. Update Bread, or use Ledger.';
 
-  if (lower.includes('user cancelled') || lower.includes('user rejected') || lower.includes('user denied')) {
+function guardianAuthFailed401(err: GuardianHttpError): boolean {
+  if (err.status !== 401) return false;
+  if (err.code === 'authentication_failed') return true;
+  if (err.code !== null || err.rawCode !== null) return false;
+  try {
+    const parsed: unknown = JSON.parse(err.body);
+    if (parsed !== null && typeof parsed === 'object') {
+      return stringField(parsed, 'code').trim().toLowerCase() === 'authentication_failed';
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
+const dedicatedRequestErrors = new WeakSet<object>();
+
+/** Record that an error came from a dedicated Bread request (not raw `signBytes`). */
+export function markDedicatedRequestError(err: unknown): void {
+  if (err !== null && typeof err === 'object') dedicatedRequestErrors.add(err);
+}
+
+/**
+ * Whether `err` is how a Bread without the dedicated multisig requests fails:
+ * it refuses the raw word (INVALID_PARAMS, "signs only arbitrary signing
+ * inputs"), or signs a domain-separated commitment that Guardian answers with
+ * 401 `authentication_failed`. Only meaningful when that Bread lacks the requests.
+ */
+export function breadCannotSign(err: unknown, breadLacksDedicatedRequests: boolean): boolean {
+  if (!breadLacksDedicatedRequests || err === null || typeof err !== 'object') return false;
+  const chain = errorChain(err);
+  if (chain.some((cur) => dedicatedRequestErrors.has(cur))) return false;
+  for (const cur of chain) {
+    if (cur instanceof GuardianHttpError && guardianAuthFailed401(cur)) {
+      return true;
+    }
+    const message = stringField(cur, 'message').toLowerCase();
+    if (message.includes('signs only arbitrary signing inputs')) return true;
+    const name = stringField(cur, 'name').trim().toLowerCase();
+    const code = stringField(cur, 'code').trim().toLowerCase();
+    if (name === 'invalid_params' || code === 'invalid_params') {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Like `breadCannotSign`, but also logs the original error once before callers
+ * replace it with `BREAD_CANNOT_SIGN`.
+ */
+export function breadCannotSignMessage(err: unknown, breadLacksDedicatedRequests: boolean): string | null {
+  if (!breadCannotSign(err, breadLacksDedicatedRequests)) return null;
+  console.warn('Bread cannot sign for a multisig:', err);
+  return BREAD_CANNOT_SIGN;
+}
+
+export function classifyWalletError(
+  err: unknown,
+  options: { breadLacksDedicatedRequests?: boolean } = {},
+): string {
+  const breadMessage = breadCannotSignMessage(err, options.breadLacksDedicatedRequests ?? false);
+  if (breadMessage) return breadMessage;
+  const msg = errorTextOrFallback(err, '');
+  const chain = err !== null && typeof err === 'object' ? errorChain(err) : [];
+  const walletChain = chain.filter((cur) => !(cur instanceof GuardianHttpError));
+  const fallbackName = firstErrorName(err, chain);
+  const walletLower = typeof err === 'string'
+    ? msg.toLowerCase()
+    : walletChain.flatMap((cur) => [stringField(cur, 'message'), stringField(cur, 'name')]).join(' ').toLowerCase();
+
+  if (walletLower.includes('user cancelled') || walletLower.includes('user rejected') || walletLower.includes('user denied')) {
     return 'Signing was cancelled';
   }
-  if (lower.includes('walletnotready') || lower.includes('not detected') || lower.includes('not found') || lower.includes('not installed')) {
+  if (
+    walletLower.includes('walletnotready')
+    || walletLower.includes('not detected')
+    || walletLower.includes('not found')
+    || walletLower.includes('not installed')
+  ) {
     return 'Wallet extension not detected. Please install the Bread browser extension.';
   }
-  if (lower.includes('not connected') || lower.includes('no wallet')) {
+  if (walletLower.includes('not connected') || walletLower.includes('no wallet')) {
     return 'Wallet is not connected';
   }
-  if (lower.includes('invalid signature') || lower.includes('signature format')) {
+  if (walletLower.includes('invalid signature') || walletLower.includes('signature format')) {
     return 'Invalid signature format';
   }
-  return msg || name || 'Unknown wallet error';
+  return msg || fallbackName || 'Unknown wallet error';
 }
 
 /**
@@ -43,7 +182,7 @@ export function classifyWalletError(err: unknown): string {
  */
 export function describeExecutionError(err: unknown, prefix: string): string {
   console.error(`${prefix}:`, err);
-  const raw = err instanceof Error ? err.message : String(err);
+  const raw = errorTextOrFallback(err, '');
   const lower = raw.toLowerCase();
 
   if (lower.includes('transaction expired')) {
