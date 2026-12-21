@@ -1,5 +1,5 @@
 import type { WalletAdapterNetwork } from '@miden-sdk/miden-wallet-adapter-base';
-import { errorChain, errorTextOrFallback } from './errors';
+import { errorChain, errorTextOrFallback, firstErrorName } from './errors';
 import type { MidenNetwork } from './midenNetwork';
 
 /**
@@ -29,11 +29,11 @@ const NETWORK_NOT_GRANTED = 'NETWORK_NOT_GRANTED';
 
 /** A Miden Wallet connection error as the user should read it. */
 export function walletConnectErrorMessage(err: unknown, network: MidenNetwork): string {
-  const rawName = err !== null && typeof err === 'object' ? Reflect.get(err, 'name') : undefined;
-  const fallbackName = typeof rawName === 'string' ? rawName.trim() : '';
+  const chain = err !== null && typeof err === 'object' ? errorChain(err) : [];
+  const fallbackName = firstErrorName(err, chain);
   const message = errorTextOrFallback(err, '') || fallbackName || 'Unknown wallet error';
-  const chainText = err !== null && typeof err === 'object'
-    ? errorChain(err)
+  const chainText = chain.length > 0
+    ? chain
       .flatMap((cur) => [Reflect.get(cur, 'message'), Reflect.get(cur, 'code'), Reflect.get(cur, 'name')])
       .filter((value): value is string => typeof value === 'string')
       .join(' ')

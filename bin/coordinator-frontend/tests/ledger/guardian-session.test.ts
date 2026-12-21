@@ -101,12 +101,17 @@ describe('GuardianSessionManager', () => {
 
   it('uses classifyError to surface BREAD_CANNOT_SIGN when session start fails on an older Bread', async () => {
     const refusal = new Error('This wallet signs only arbitrary signing inputs');
+    const bread = signer();
+    const classifyError = vi.fn((err: unknown, failingSigner: unknown) =>
+      err === refusal && failingSigner === bread
+        ? 'This Bread version cannot sign for a multisig. Update Bread, or use Ledger.'
+        : null,
+    );
     const { sessions, deps, states } = manager({ start: async () => { throw refusal; } });
-    Object.assign(deps, {
-      classifyError: (err: unknown) => (err === refusal ? 'This Bread version cannot sign for a multisig. Update Bread, or use Ledger.' : null),
-    });
+    Object.assign(deps, { classifyError });
     await sessions.setWallet('miden-wallet|0xabc|https://g');
-    await sessions.ensure(guardian() as never, signer());
+    await sessions.ensure(guardian() as never, bread);
+    expect(classifyError).toHaveBeenCalledWith(refusal, bread);
     expect(states.at(-1)).toEqual({
       phase: 'failed',
       message: 'This Bread version cannot sign for a multisig. Update Bread, or use Ledger.',

@@ -57,7 +57,7 @@ function hasDisabledJsxProp(openingTag: string): boolean {
 }
 
 describe('signEach', () => {
-  it('reads cross-realm rejection objects via errorText instead of [object Object]', async () => {
+  it('reads cross-realm rejection objects via errorTextOrFallback instead of [object Object]', async () => {
     const result = await signEach(['a', 'b', 'c', 'd', 'e', 'f'], async (id) => {
       if (id === 'a') throw { message: 'User rejected the request', code: 'USER_REJECTED' };
       if (id === 'b') throw {};
@@ -357,7 +357,7 @@ describe('MultisigContext and login page session guards', () => {
     expect(ctx).toMatch(/const myLoadRun = \+\+loadRun\.current;\s*let lockAcquired = false;\s*commitLoadingAccount\(true\);\s*try \{[\s\S]{0,400}if \(accountStartRun\.current !== myStartRun\) return false;/);
     expect(ctx).toMatch(/finally \{\s*if \(lockAcquired\) opLock\.current\.release\("load"\);\s*if \(loadRun\.current === myLoadRun\) commitLoadingAccount\(false\);\s*\}/);
     expect(ctx).toMatch(/if \(staleConnect\(\)\) return \{ ok: false, error: "Account changed while connecting to Guardian\." \};\s*if \(ledgerChanged\(\)\) return fail\("Ledger session changed; load the account again\."\);\s*await activeMs\.preservePreSwitchProposalNotes\(\);/);
-    expect(ctx).toMatch(/if \(staleConnect\(\)\) return \{ ok: false, error: "Account changed while connecting to Guardian\." \};\s*const breadMsg = breadCannotSignMessage\(registerErr, lacksBreadAuth\);\s*if \(breadMsg\) return fail\(breadMsg\);\s*return fail\(`Failed to register account on \$\{guardianTargetLabel\(!switchingGuardian\)\}:/);
+    expect(ctx).toMatch(/if \(staleConnect\(\)\) return \{ ok: false, error: "Account changed while connecting to Guardian\." \};\s*const breadMsg = breadCannotSignMessage\(registerErr, activeMsLacksBreadAuth\);\s*if \(breadMsg\) return fail\(breadMsg\);\s*return fail\(`Failed to register account on \$\{guardianTargetLabel\(!switchingGuardian\)\}:/);
     const fundingRefDecl = ctx.indexOf('const requestAccountFundingRef = useRef<');
     const connectDecl = ctx.indexOf('const connectToGuardian = useCallback(');
     const fundingDecl = ctx.indexOf('const requestAccountFunding = useCallback(');
@@ -483,9 +483,9 @@ describe('MultisigContext and login page session guards', () => {
     expect(reloadCommittedBlock).not.toContain('return fail("Ledger session changed;');
     expect(activeMsBlock).toContain('const warnLedgerChanged = (): GuardianConnectResult => {');
     expect(activeMsBlock).toContain('if (reloadedStale()) return { ok: true };');
-    expect(ctx).toMatch(/if \(staleConnect\(\)\) return \{ ok: false, error: "Account changed while connecting to Guardian\." \};\s*const breadMsg = breadCannotSignMessage\(prepErr, lacksBreadAuth\);\s*if \(breadMsg\) return fail\(breadMsg\);\s*return fail\(`Failed to load account from Guardian:/);
-    expect(ctx).toMatch(/if \(staleConnect\(\)\) return \{ ok: false, error: "Account changed while connecting to Guardian\." \};\s*const breadMsg = breadCannotSignMessage\(loadErr, lacksBreadAuth\);\s*if \(breadMsg\) return fail\(breadMsg\);\s*return fail\(`Failed to load account from Guardian:/);
-    expect(ctx).toMatch(/if \(staleConnect\(\)\) return \{ ok: false, error: "Account changed while connecting to Guardian\." \};\s*const breadMsg = breadCannotSignMessage\(postLoadErr, lacksBreadAuth\);\s*if \(breadMsg\) return fail\(breadMsg\);\s*return fail\(`Failed to load account from Guardian:/);
+    expect(ctx).toMatch(/if \(staleConnect\(\)\) return \{ ok: false, error: "Account changed while connecting to Guardian\." \};\s*const breadMsg = breadCannotSignMessage\(prepErr, clientSignerLacksBreadAuth\);\s*if \(breadMsg\) return fail\(breadMsg\);\s*return fail\(`Failed to load account from Guardian:/);
+    expect(ctx).toMatch(/if \(staleConnect\(\)\) return \{ ok: false, error: "Account changed while connecting to Guardian\." \};\s*const breadMsg = breadCannotSignMessage\(loadErr, clientSignerLacksBreadAuth\);\s*if \(breadMsg\) return fail\(breadMsg\);\s*return fail\(`Failed to load account from Guardian:/);
+    expect(ctx).toMatch(/if \(staleConnect\(\)\) return \{ ok: false, error: "Account changed while connecting to Guardian\." \};\s*const breadMsg = breadCannotSignMessage\(postLoadErr, clientSignerLacksBreadAuth\);\s*if \(breadMsg\) return fail\(breadMsg\);\s*return fail\(`Failed to load account from Guardian:/);
     expect(ctx).toContain('restoreConnecting();');
     expect(ctx).toContain('if (multisigRef.current !== ms) throw new UserFacingError("Account changed while signing; proposal was not signed.");');
     expect(ctx).toMatch(/await retryIfSessionDied\(\(\) => ms\.syncState\(\)\);\s*if \(multisigRef\.current !== ms\) return;/);

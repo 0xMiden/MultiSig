@@ -2,7 +2,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { AuthSecretKey } from '@miden-sdk/miden-sdk';
 import { GuardianHttpClient, RequestAuthPayload, type SessionGrantFields } from '@openzeppelin/guardian-client';
 import { EcdsaSigner, MidenWalletSigner } from '@openzeppelin/miden-multisig-client';
-import { breadDedicatedRequests, signerShowsSessionGrant } from '../../src/lib/breadRequests';
+import { breadDedicatedRequests, getSignerCapabilities, signerShowsSessionGrant } from '../../src/lib/breadRequests';
 import { BREAD_CANNOT_SIGN, classifyWalletError } from '../../src/lib/errors';
 import { createSigner } from '../../src/lib/multisigApi';
 
@@ -257,6 +257,9 @@ describe('Bread requests through the released MidenWalletSigner', () => {
 
     expect(signer.signProposal).toBeUndefined();
     expect(signerShowsSessionGrant(signer)).toBe(false);
+    expect(getSignerCapabilities(signer)).toEqual({ auth: false, proposal: false });
+    const fullSigner = signerOver(bread());
+    expect(getSignerCapabilities(fullSigner)).toEqual({ auth: true, proposal: true });
     const payload = RequestAuthPayload.fromRequest({ account_id: ACCOUNT_ID });
     const failure = await signer.signRequest(ACCOUNT_ID, 1_700_000_000_000, payload, { guardianEndpoint: GUARDIAN })
       .then(() => undefined, (error: unknown) => error);

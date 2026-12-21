@@ -28,7 +28,7 @@ import {
   type MidenClient,
 } from '@miden-sdk/miden-sdk';
 import type { SignerInfo } from '@/types/psm';
-import { rememberSignerCapabilities, rememberSignerShowsSessionGrant } from './breadRequests';
+import { copySignerCapabilities, rememberSignerCapabilities, rememberSignerShowsSessionGrant } from './breadRequests';
 import type { WalletSource } from '@/wallets/types';
 import { normalizeCommitment } from '@/lib/helpers';
 import { LOCAL_KEYS_ENABLED, PARA_ENABLED, MIDEN_NETWORK, MIDEN_REGISTRATION_CODE, MIDEN_RPC_URL } from '@/config/psm';
@@ -618,6 +618,7 @@ export async function createMultisigAccount(
     signatureScheme,
   };
   const multisig = await multisigClient.create(config, signer);
+  copySignerCapabilities(signer, multisig);
   instrumentMultisig(multisig, multisigClient);
   return prepareMultisig(multisig);
 }
@@ -628,6 +629,7 @@ export async function loadMultisigAccount(
   signer: Signer,
 ): Promise<Multisig> {
   const multisig = await multisigClient.load(accountId, signer);
+  copySignerCapabilities(signer, multisig);
   instrumentMultisig(multisig, multisigClient);
   return prepareMultisig(multisig);
 }
@@ -664,6 +666,7 @@ export async function loadPendingMultisigAccount(
   };
   guardian.setSigner(signer);
   const multisig = new Multisig(account, config, guardian, signer, midenClient, accountId, MIDEN_RPC_URL);
+  copySignerCapabilities(signer, multisig);
   instrumentMultisig(multisig, multisigClient);
   return prepareMultisig(multisig);
 }

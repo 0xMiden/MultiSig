@@ -99,24 +99,35 @@ describe('MultisigContext wiring for Bread', () => {
     expect(handleLoadBody).toContain('if (olderBreadMsg) return olderBreadMsg;');
     expect(handleLoadBody).toContain('throw olderBreadMsg && !(err instanceof UserFacingError) ? new UserFacingError(olderBreadMsg) : err;');
 
-    expect(source).toContain('classifyError: (err) => breadCannotSignMessage(err, breadLacksAuthRef.current())');
+    expect(source).toContain('classifyError: (err, sessionSigner) => breadCannotSignMessage(err, breadLacksAuthRef.current(sessionSigner)),');
 
     const retryBody = sliceBetween('const retryGuardianRegistration = useCallback(', 'const retryProposalVerification = useCallback(');
     expect(retryBody).toMatch(/setError\(\s*breadCannotSignMessage\(result\.error, breadLacksDedicatedRequests\("auth", ms\)\)\s*\?\?/);
 
-    const connectBody = sliceBetween('let lacksBreadAuth = breadLacksDedicatedRequests("auth", activeMs);', 'let refreshed:');
-    expect(connectBody).toContain('lacksBreadAuth = breadLacksDedicatedRequests("auth", clientSigner);');
-    expect(connectBody).toMatch(/const breadMsg = breadCannotSignMessage\(prepErr, lacksBreadAuth\);\s*if \(breadMsg\) return fail\(breadMsg\);/);
-    expect(connectBody).toMatch(/const breadMsg = breadCannotSignMessage\(registerErr, lacksBreadAuth\);\s*if \(breadMsg\) return fail\(breadMsg\);/);
-    expect(connectBody).toMatch(/const breadMsg = breadCannotSignMessage\(loadErr, lacksBreadAuth\);\s*if \(breadMsg\) return fail\(breadMsg\);/);
-    expect(connectBody).toMatch(/const warning = breadCannotSignMessage\(postCommitErr, lacksBreadAuth\)\s*\?\?/);
-    expect(connectBody).toMatch(/const warning = breadCannotSignMessage\(refreshErr, lacksBreadAuth\)\s*\?\?/);
+    const connectBody = sliceBetween('const activeMsLacksBreadAuth = breadLacksDedicatedRequests("auth", activeMs);', 'let refreshed:');
+    expect(connectBody).toContain('clientSignerLacksBreadAuth = breadLacksDedicatedRequests("auth", clientSigner);');
+    expect(connectBody).toMatch(/const breadMsg = breadCannotSignMessage\(prepErr, clientSignerLacksBreadAuth\);\s*if \(breadMsg\) return fail\(breadMsg\);/);
+    expect(connectBody).toMatch(/const breadMsg = breadCannotSignMessage\(registerErr, activeMsLacksBreadAuth\);\s*if \(breadMsg\) return fail\(breadMsg\);/);
+    expect(connectBody).toMatch(/const breadMsg = breadCannotSignMessage\(loadErr, clientSignerLacksBreadAuth\);\s*if \(breadMsg\) return fail\(breadMsg\);/);
+    expect(connectBody).toMatch(/postCommitLacksBreadAuth = clientSignerLacksBreadAuth;\s*await openGuardianSession\(msClient\.guardianClient, clientSigner, url\);\s*postCommitLacksBreadAuth = activeMsLacksBreadAuth;/);
+    expect(connectBody).toMatch(/const warning = breadCannotSignMessage\(postCommitErr, postCommitLacksBreadAuth\)\s*\?\?/);
+    expect(connectBody).toMatch(/const warning = breadCannotSignMessage\(refreshErr, activeMsLacksBreadAuth\)\s*\?\?/);
 
     const connectPostLoad = sliceBetween('} catch (postLoadErr) {', 'const reloadedStale =');
-    expect(connectPostLoad).toMatch(/const breadMsg = breadCannotSignMessage\(postLoadErr, lacksBreadAuth\);\s*if \(breadMsg\) return fail\(breadMsg\);/);
+    expect(connectPostLoad).toMatch(/const breadMsg = breadCannotSignMessage\(postLoadErr, clientSignerLacksBreadAuth\);\s*if \(breadMsg\) return fail\(breadMsg\);/);
 
     const connectPostCommit2 = sliceBetween('toast.success("Account loaded from Guardian");', '} finally {');
-    expect(connectPostCommit2).toMatch(/const warning = breadCannotSignMessage\(postCommitErr, lacksBreadAuth\)\s*\?\?/);
+    expect(connectPostCommit2).toMatch(/const warning = breadCannotSignMessage\(postCommitErr, clientSignerLacksBreadAuth\)\s*\?\?/);
+
+    const apiSource = readFileSync(new URL('../../src/lib/multisigApi.ts', import.meta.url), 'utf8');
+    expect(apiSource).toContain('rememberSignerCapabilities(signer,');
+    for (const fn of ['createMultisigAccount(', 'loadMultisigAccount(', 'loadPendingMultisigAccount(']) {
+      const start = apiSource.indexOf(`export async function ${fn}`);
+      expect(start, `missing ${fn}`).toBeGreaterThan(-1);
+      const end = apiSource.indexOf('return prepareMultisig(multisig);', start);
+      expect(end, `missing return in ${fn}`).toBeGreaterThan(start);
+      expect(apiSource.slice(start, end)).toContain('copySignerCapabilities(signer, multisig);');
+    }
 
     const syncBody = sliceBetween('const syncAccount = useCallback(', 'const handleSync = useCallback(');
     expect(syncBody).toMatch(/setError\(\s*breadCannotSignMessage\(err, breadLacksDedicatedRequests\("auth", ms\)\)\s*\?\?/);
@@ -146,7 +157,7 @@ describe('MultisigContext wiring for Bread', () => {
     expect(offlineBody).toContain('classifyWalletError(e, { breadLacksDedicatedRequests: breadLacksDedicatedRequests("proposal", ms) })');
 
     const checkNotesBody = sliceBetween('latestPrivateNotes: () =>', 'committedAt:');
-    expect(checkNotesBody).toMatch(/const breadMsg = breadCannotSignMessage\(err, breadLacksAuthRef\.current\(\)\);\s*if \(breadMsg\) throw new UserFacingError\(breadMsg\);/);
+    expect(checkNotesBody).toMatch(/const breadMsg = breadCannotSignMessage\(err, breadLacksAuthRef\.current\(ms\)\);\s*if \(breadMsg\) throw new UserFacingError\(breadMsg\);/);
     const checkNotesDeps = sliceBetween('const checkPrivateNotes = useCallback(', 'ensurePrivateNotesClearRef.current =');
     expect(checkNotesDeps).toContain('[deliverPendingNotes],');
 

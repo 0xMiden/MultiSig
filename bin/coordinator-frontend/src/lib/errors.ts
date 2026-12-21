@@ -59,6 +59,18 @@ export function errorText(err: unknown): string | null {
   return null;
 }
 
+/** First non-empty trimmed `name` on `err` or its bounded `.error` / `.cause` chain. */
+export function firstErrorName(err: unknown, chain?: object[]): string {
+  if (err === null || typeof err !== 'object') return '';
+  const top = stringField(err, 'name').trim();
+  if (top) return top;
+  for (const cur of chain ?? errorChain(err)) {
+    const name = stringField(cur, 'name').trim();
+    if (name) return name;
+  }
+  return '';
+}
+
 /** Return `errorText(err)`, or `fallback` when empty/blank, nullish, or object-like. */
 export function errorTextOrFallback(err: unknown, fallback: string): string {
   return errorText(err) ?? (err == null || typeof err === 'string' || typeof err === 'object' ? fallback : String(err));
@@ -138,8 +150,7 @@ export function classifyWalletError(
   const msg = errorTextOrFallback(err, '');
   const chain = err !== null && typeof err === 'object' ? errorChain(err) : [];
   const walletChain = chain.filter((cur) => !(cur instanceof GuardianHttpError));
-  const allNames = chain.map((cur) => stringField(cur, 'name').trim()).filter(Boolean);
-  const fallbackName = err !== null && typeof err === 'object' ? stringField(err, 'name').trim() || (allNames[0] ?? '') : '';
+  const fallbackName = firstErrorName(err, chain);
   const walletLower = typeof err === 'string'
     ? msg.toLowerCase()
     : walletChain.flatMap((cur) => [stringField(cur, 'message'), stringField(cur, 'name')]).join(' ').toLowerCase();

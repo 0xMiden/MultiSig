@@ -36,5 +36,8 @@ describe('walletConnectErrorMessage', () => {
       'Your Miden Wallet is not on mainnet. Switch it to mainnet and connect again.',
     );
     expect(walletConnectErrorMessage({ message: '   ' }, 'testnet')).toBe('Unknown wallet error');
+    expect(walletConnectErrorMessage({ name: '   ', cause: { name: 'WalletConnectionError' } }, 'testnet')).toBe('WalletConnectionError');
+    expect(walletConnectErrorMessage({ error: { name: 'WalletConnectionError' } }, 'testnet')).toBe('WalletConnectionError');
+    expect(walletConnectErrorMessage({ name: '   ' }, 'testnet')).toBe('Unknown wallet error');
   });
 });

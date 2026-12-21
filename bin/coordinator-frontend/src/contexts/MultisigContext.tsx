@@ -59,7 +59,7 @@ import {
 import { formatError, errorText, classifyWalletError, describeExecutionError, operationErrorMessage, UserFacingError, breadCannotSignMessage, hasGuardianHttpError } from "@/lib/errors";
 import { createWalletConnectController } from "@/lib/midenWalletConnect";
 import { withTimeout } from "@/lib/withTimeout";
-import { breadDedicatedRequests, breadRequestProviders, copySignerCapabilities, getSignerCapabilities, hasBreadRequest, signerShowsSessionGrant } from "@/lib/breadRequests";
+import { breadDedicatedRequests, breadRequestProviders, getSignerCapabilities, hasBreadRequest, signerShowsSessionGrant } from "@/lib/breadRequests";
 import {
   createMidenClient,
   initializeSigner as initSigner,
@@ -979,8 +979,8 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
     },
     [walletSource, midenWalletAdapter],
   );
-  const breadLacksAuthRef = useRef<() => boolean>(() => false);
-  breadLacksAuthRef.current = () => breadLacksDedicatedRequests("auth", multisigRef.current);
+  const breadLacksAuthRef = useRef<(target?: object | null) => boolean>(() => false);
+  breadLacksAuthRef.current = (target) => breadLacksDedicatedRequests("auth", target);
 
   // Guardian sessions (guardianSession.ts): one approval, then Guardian reads
   // and proposal requests stop prompting. The manager holds every session of
@@ -1020,7 +1020,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
     confirm: confirmSessionGrant,
     // Bread with its dedicated request shows the grant itself.
     walletShowsGrant: signerShowsSessionGrant,
-    classifyError: (err) => breadCannotSignMessage(err, breadLacksAuthRef.current()),
+    classifyError: (err, sessionSigner) => breadCannotSignMessage(err, breadLacksAuthRef.current(sessionSigner)),
     cancelConfirm: cancelSessionGrant,
     onState: commitGuardianSession,
   }));
@@ -1200,7 +1200,8 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
               repointedActiveMs = false;
             }
           };
-          let lacksBreadAuth = breadLacksDedicatedRequests("auth", activeMs);
+          const activeMsLacksBreadAuth = breadLacksDedicatedRequests("auth", activeMs);
+          let clientSignerLacksBreadAuth = activeMsLacksBreadAuth;
           setRegisteringOnGuardian(true);
           try {
             try {
@@ -1209,7 +1210,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
                 walletSource === "ledger" ? "ecdsa" : signer?.activeScheme ?? activeScheme,
                 buildExternalParams(),
               );
-              lacksBreadAuth = breadLacksDedicatedRequests("auth", clientSigner);
+              clientSignerLacksBreadAuth = breadLacksDedicatedRequests("auth", clientSigner);
               // A session on this Guardian before reloading the account on it.
               // When switching Guardians or completing pending registration, defer until
               // after commit so a failed load/register never revokes the previous Guardian's
@@ -1224,7 +1225,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
               }
             } catch (prepErr) {
               if (staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
-              const breadMsg = breadCannotSignMessage(prepErr, lacksBreadAuth);
+              const breadMsg = breadCannotSignMessage(prepErr, clientSignerLacksBreadAuth);
               if (breadMsg) return fail(breadMsg);
               return fail(`Failed to load account from Guardian: ${formatError(prepErr)}`);
             }
@@ -1275,7 +1276,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
                 } catch (registerErr) {
                   rollbackActiveMs();
                   if (staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
-                  const breadMsg = breadCannotSignMessage(registerErr, lacksBreadAuth);
+                  const breadMsg = breadCannotSignMessage(registerErr, activeMsLacksBreadAuth);
                   if (breadMsg) return fail(breadMsg);
                   return fail(`Failed to register account on ${guardianTargetLabel(!switchingGuardian)}: ${formatError(registerErr)}`);
                 }
@@ -1293,6 +1294,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
                 committed = true;
                 labelCheckGen.current += 1;
                 setGuardianRegistrationRequired(false);
+                let postCommitLacksBreadAuth = activeMsLacksBreadAuth;
                 try {
                   if (deferSession || (registeredOnNewGuardian && preLoadCosignerRejected)) {
                     if (staleConnect()) {
@@ -1304,7 +1306,9 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
                       return warnLedgerChanged();
                     }
                     if (clientSigner) {
+                      postCommitLacksBreadAuth = clientSignerLacksBreadAuth;
                       await openGuardianSession(msClient.guardianClient, clientSigner, url);
+                      postCommitLacksBreadAuth = activeMsLacksBreadAuth;
                     }
                     if (staleConnect()) {
                       prunePreSwitchLabels();
@@ -1350,7 +1354,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
                   prunePreSwitchLabels();
                   if (staleConnect()) return { ok: true };
                   if (ledgerChanged()) return warnLedgerChanged();
-                  const warning = breadCannotSignMessage(postCommitErr, lacksBreadAuth)
+                  const warning = breadCannotSignMessage(postCommitErr, postCommitLacksBreadAuth)
                     ?? `Account registered on ${guardianTargetLabel(!switchingGuardian)}, but failed to finish setup: ${formatError(postCommitErr)}`;
                   setError(warning);
                   return { ok: true, warning };
@@ -1389,14 +1393,14 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
                   prunePreSwitchLabels();
                   if (staleConnect()) return { ok: true };
                   if (ledgerChanged()) return warnLedgerChanged();
-                  const warning = breadCannotSignMessage(refreshErr, lacksBreadAuth)
+                  const warning = breadCannotSignMessage(refreshErr, activeMsLacksBreadAuth)
                     ?? `Account registered on ${guardianTargetLabel(!switchingGuardian)}, but failed to refresh: ${formatError(refreshErr)}`;
                   setError(warning);
                   return { ok: true, warning };
                 }
               } else {
                 if (staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
-                const breadMsg = breadCannotSignMessage(loadErr, lacksBreadAuth);
+                const breadMsg = breadCannotSignMessage(loadErr, clientSignerLacksBreadAuth);
                 if (breadMsg) return fail(breadMsg);
                 return fail(`Failed to load account from Guardian: ${formatError(loadErr)}`);
               }
@@ -1409,7 +1413,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
               refreshed = await refreshAccount(reloadedMs, undefined, { isCurrent: () => !staleConnect() && !ledgerChanged() });
             } catch (postLoadErr) {
               if (staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
-              const breadMsg = breadCannotSignMessage(postLoadErr, lacksBreadAuth);
+              const breadMsg = breadCannotSignMessage(postLoadErr, clientSignerLacksBreadAuth);
               if (breadMsg) return fail(breadMsg);
               return fail(`Failed to load account from Guardian: ${formatError(postLoadErr)}`);
             }
@@ -1473,7 +1477,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
             } catch (postCommitErr) {
               if (reloadedStale()) return { ok: true };
               if (ledgerChanged()) return warnLedgerChanged();
-              const warning = breadCannotSignMessage(postCommitErr, lacksBreadAuth)
+              const warning = breadCannotSignMessage(postCommitErr, clientSignerLacksBreadAuth)
                 ?? `Account loaded from Guardian, but failed to finish setup: ${formatError(postCommitErr)}`;
               setError(warning);
               return { ok: true, warning };
@@ -1845,7 +1849,6 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
           procedureThresholds,
           signatureScheme,
         );
-        copySignerCapabilities(clientSigner, ms);
         const sessionChanged = accountSessionRun.current !== run;
         const ledgerChanged = walletSource === "ledger" && clientSigner !== latestLedgerSigner.current;
         if (sessionChanged || ledgerChanged) {
@@ -2022,7 +2025,6 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         });
         if (accountSessionRun.current !== run) return false;
         if (walletSource === "ledger" && createdSigner !== latestLedgerSigner.current) throw new Error("Ledger session changed; load the account again.");
-        copySignerCapabilities(createdSigner, ms);
         commitMultisig(ms);
 
         // Persist account ID so middleware allows dashboard access
@@ -3073,7 +3075,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
           // executed by another signer, on another device, or before a reload.
           await ensureLatestPrivateNotesDelivered<LatestPrivateNote>({
             latestPrivateNotes: () => retryIfSessionDied(() => latestCanonicalPrivateNotes(ms)).catch((err: unknown) => {
-              const breadMsg = breadCannotSignMessage(err, breadLacksAuthRef.current());
+              const breadMsg = breadCannotSignMessage(err, breadLacksAuthRef.current(ms));
               if (breadMsg) throw new UserFacingError(breadMsg);
               throw new Error(`Could not read the last transaction from Guardian: ${formatError(err)}`);
             }),
