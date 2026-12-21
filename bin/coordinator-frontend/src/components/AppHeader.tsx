@@ -8,6 +8,7 @@ import { copyToClipboard, truncateHex, toBech32Address } from '@/lib/helpers';
 import { toast } from 'sonner';
 import { applyGuardianConnectResult } from '@/lib/guardianUrl';
 import { SignerChip } from '@/components/SignerChip';
+import { NetworkBadge } from '@/components/NetworkBadge';
 
 export function AppHeader() {
   const {
@@ -73,7 +74,10 @@ export function AppHeader() {
 
   return (
     <header className="flex items-center justify-between py-3 px-6 border-b border-[#00000019] bg-white font-dmmono">
-      <div className="text-[14px] font-[500] uppercase">Miden Multisig</div>
+      <div className="flex items-center gap-3">
+        <div className="text-[14px] font-[500] uppercase">Miden Multisig</div>
+        <NetworkBadge />
+      </div>
 
       <div className="flex items-center gap-2">
         {/* Wallet Source Selector */}
