@@ -16,6 +16,7 @@ import {
   type Signer,
 } from '@openzeppelin/guardian-client';
 import type { WalletSource } from '@/wallets/types';
+import { copySignerCapabilities } from './breadRequests';
 import { formatError } from './errors';
 
 /**
@@ -240,6 +241,7 @@ export class GuardianSessionManager {
       if (current()) this.deps.onState(failure(error, this.deps.classifyError, signer));
       return;
     }
+    if (session) copySignerCapabilities(signer, guardian);
     if (!current()) {
       // The wallet changed (or logout) while this ran: never keep it.
       if (session) {

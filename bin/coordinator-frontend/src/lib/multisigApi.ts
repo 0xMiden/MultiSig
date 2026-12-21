@@ -619,6 +619,7 @@ export async function createMultisigAccount(
   };
   const multisig = await multisigClient.create(config, signer);
   copySignerCapabilities(signer, multisig);
+  copySignerCapabilities(signer, multisigGuardian(multisig));
   instrumentMultisig(multisig, multisigClient);
   return prepareMultisig(multisig);
 }
@@ -630,6 +631,7 @@ export async function loadMultisigAccount(
 ): Promise<Multisig> {
   const multisig = await multisigClient.load(accountId, signer);
   copySignerCapabilities(signer, multisig);
+  copySignerCapabilities(signer, multisigGuardian(multisig));
   instrumentMultisig(multisig, multisigClient);
   return prepareMultisig(multisig);
 }
@@ -667,6 +669,7 @@ export async function loadPendingMultisigAccount(
   guardian.setSigner(signer);
   const multisig = new Multisig(account, config, guardian, signer, midenClient, accountId, MIDEN_RPC_URL);
   copySignerCapabilities(signer, multisig);
+  copySignerCapabilities(signer, guardian);
   instrumentMultisig(multisig, multisigClient);
   return prepareMultisig(multisig);
 }

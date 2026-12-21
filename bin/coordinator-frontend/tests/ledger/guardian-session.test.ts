@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GuardianSessionsUnsupportedError, SessionGrantDeclinedError } from '@openzeppelin/miden-multisig-client';
 import { GuardianHttpError } from '@openzeppelin/guardian-client';
+import { getSignerCapabilities, rememberSignerCapabilities } from '../../src/lib/breadRequests';
 import {
   GUARDIAN_NOT_COSIGNER_MESSAGE,
   GuardianSessionManager,
@@ -116,6 +117,30 @@ describe('GuardianSessionManager', () => {
       phase: 'failed',
       message: 'This Bread version cannot sign for a multisig. Update Bread, or use Ledger.',
     });
+  });
+
+  it('copies signer capabilities onto guardian only when a session is installed', async () => {
+    const client = guardian();
+    const initial = signer();
+    rememberSignerCapabilities(initial, { auth: false, proposal: false });
+    const replacement = signer();
+    rememberSignerCapabilities(replacement, { auth: true, proposal: false });
+
+    const failing = manager({ start: async () => { throw new Error('declined'); } });
+    await failing.sessions.setWallet('miden-wallet|0xabc|https://g');
+    await failing.sessions.ensure(client as never, replacement);
+    expect(getSignerCapabilities(client)).toBeUndefined();
+
+    const ok = manager({ start: async () => session('a') });
+    await ok.sessions.setWallet('miden-wallet|0xabc|https://g');
+    await ok.sessions.ensure(client as never, replacement);
+    expect(getSignerCapabilities(client)).toEqual({ auth: true, proposal: false });
+
+    const resumedClient = guardian();
+    const resumed = manager({ stored: session('b') });
+    await resumed.sessions.setWallet('miden-wallet|0xabc|https://g');
+    await resumed.sessions.resume(resumedClient as never, replacement);
+    expect(getSignerCapabilities(resumedClient)).toEqual({ auth: true, proposal: false });
   });
 
   it('resume never prompts', async () => {
