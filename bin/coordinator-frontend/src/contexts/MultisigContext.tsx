@@ -2363,6 +2363,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       setCreatingProposal(true);
       setError(null);
       setPendingCandidateWarning(null);
+      let authPhase: "auth" | "proposal" = "auth";
       try {
         await ensurePrivateNotesClearRef.current(ms);
         if (multisigRef.current !== ms) throw new UserFacingError("Account changed while creating proposal.");
@@ -2388,6 +2389,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         await retryIfSessionDied(() => ms.syncState());
         if (multisigRef.current !== ms) throw new UserFacingError("Account changed while creating proposal.");
         syncNonceAndLabelChecks(ms);
+        authPhase = "proposal";
         const created = await create(ms);
         if (multisigRef.current === ms) {
           setProposals({ accountId: ms.accountId, list: ms.listProposals() });
@@ -2398,7 +2400,9 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       } catch (err) {
         const pendingCandidate = isPendingCandidateError(err);
         const lacksAuth = breadLacksDedicatedRequests("auth");
-        const lacks = hasGuardianHttpError(err) ? lacksAuth : lacksAuth || breadLacksDedicatedRequests("proposal");
+        const lacks = authPhase === "auth" || hasGuardianHttpError(err)
+          ? lacksAuth
+          : lacksAuth || breadLacksDedicatedRequests("proposal");
         const olderBreadMsg = pendingCandidate || err instanceof UserFacingError
           ? null
           : breadCannotSignMessage(err, lacks);

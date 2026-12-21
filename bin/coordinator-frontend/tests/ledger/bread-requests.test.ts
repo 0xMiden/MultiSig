@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
+import { GuardianHttpError } from '@openzeppelin/guardian-client';
+import { breadCannotSign } from '../../src/lib/errors';
 import {
   breadDedicatedRequests,
   breadRequestProvider,
@@ -96,6 +98,31 @@ describe('Bread dedicated requests: calls and answers', () => {
       requestGuardianAuth: () => { throw boom; },
     });
     await expect(requests.requestGuardianAuth!(authRequest)).rejects.toBe(boom);
+  });
+
+  it('marks INVALID_PARAMS and 401 errors from dedicated requests so breadCannotSign ignores them', async () => {
+    const authInvalid = Object.assign(new Error('Invalid params'), { code: 'INVALID_PARAMS' });
+    const approvalInvalid = Object.assign(new Error('Invalid params'), { name: 'INVALID_PARAMS' });
+    const syncInvalid = Object.assign(new Error('Invalid params'), { code: 'INVALID_PARAMS' });
+    const approval401 = new GuardianHttpError(401, 'Unauthorized', '{"code":"authentication_failed","message":"bad sig","meta":{"retryable":false}}');
+    const requests = breadDedicatedRequests({
+      requestGuardianAuth: async () => { throw authInvalid; },
+      requestMultisigProposalApproval: async () => { throw approvalInvalid; },
+    });
+    const syncRequests = breadDedicatedRequests({
+      requestGuardianAuth: () => { throw syncInvalid; },
+      requestMultisigProposalApproval: () => { throw approval401; },
+    });
+
+    await expect(requests.requestGuardianAuth!(authRequest)).rejects.toBe(authInvalid);
+    await expect(requests.requestProposalApproval!(approvalRequest)).rejects.toBe(approvalInvalid);
+    await expect(syncRequests.requestGuardianAuth!(authRequest)).rejects.toBe(syncInvalid);
+    await expect(syncRequests.requestProposalApproval!(approvalRequest)).rejects.toBe(approval401);
+
+    expect(breadCannotSign(authInvalid, true)).toBe(false);
+    expect(breadCannotSign(approvalInvalid, true)).toBe(false);
+    expect(breadCannotSign(syncInvalid, true)).toBe(false);
+    expect(breadCannotSign(approval401, true)).toBe(false);
   });
 
   it('resolves each method independently across fallback providers', async () => {

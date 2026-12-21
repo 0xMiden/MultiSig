@@ -58,13 +58,17 @@ function hasDisabledJsxProp(openingTag: string): boolean {
 
 describe('signEach', () => {
   it('reads cross-realm rejection objects via errorText instead of [object Object]', async () => {
-    const result = await signEach(['a', 'b'], async (id) => {
+    const result = await signEach(['a', 'b', 'c', 'd'], async (id) => {
       if (id === 'a') throw { message: 'User rejected the request', code: 'USER_REJECTED' };
-      throw {};
+      if (id === 'b') throw {};
+      if (id === 'c') throw '';
+      throw '   ';
     });
     expect(result.failed).toEqual([
       { id: 'a', message: 'User rejected the request (USER_REJECTED)' },
       { id: 'b', message: 'Unknown error' },
+      { id: 'c', message: 'Unknown error' },
+      { id: 'd', message: 'Unknown error' },
     ]);
   });
 

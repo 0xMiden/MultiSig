@@ -97,14 +97,14 @@ export function markDedicatedRequestError(err: unknown): void {
  */
 export function breadCannotSign(err: unknown, breadLacksDedicatedRequests: boolean): boolean {
   if (!breadLacksDedicatedRequests || err === null || typeof err !== 'object') return false;
-  const fromDedicated = dedicatedRequestErrors.has(err);
-  for (const cur of errorChain(err)) {
+  const chain = errorChain(err);
+  if (chain.some((cur) => dedicatedRequestErrors.has(cur))) return false;
+  for (const cur of chain) {
     if (cur instanceof GuardianHttpError && guardianAuthFailed401(cur)) {
       return true;
     }
     const message = stringField(cur, 'message').toLowerCase();
     if (message.includes('signs only arbitrary signing inputs')) return true;
-    if (fromDedicated || dedicatedRequestErrors.has(cur)) continue;
     const name = stringField(cur, 'name').trim().toLowerCase();
     const code = stringField(cur, 'code').trim().toLowerCase();
     if (name === 'invalid_params' || code === 'invalid_params') {
@@ -132,32 +132,32 @@ export function classifyWalletError(
   if (breadMessage) return breadMessage;
   const msg = errorText(err) ?? (typeof err === 'string' || (err !== null && typeof err === 'object') ? '' : String(err));
   const chain = err !== null && typeof err === 'object' ? errorChain(err) : [];
-  const names = chain.map((cur) => stringField(cur, 'name')).filter(Boolean);
-  const name = err !== null && typeof err === 'object' ? stringField(err, 'name') : '';
-  const topLower = (msg + ' ' + name).toLowerCase();
-  const chainLower = [
-    msg,
-    ...chain.flatMap((cur) => [stringField(cur, 'message'), stringField(cur, 'name')]),
-  ].join(' ').toLowerCase();
+  const walletChain = chain.filter((cur) => !(cur instanceof GuardianHttpError));
+  const walletNames = walletChain.map((cur) => stringField(cur, 'name')).filter(Boolean);
+  const allNames = chain.map((cur) => stringField(cur, 'name')).filter(Boolean);
+  const fallbackName = err !== null && typeof err === 'object' ? stringField(err, 'name') || (allNames[0] ?? '') : '';
+  const walletLower = typeof err === 'string'
+    ? msg.toLowerCase()
+    : walletChain.flatMap((cur) => [stringField(cur, 'message'), stringField(cur, 'name')]).join(' ').toLowerCase();
 
-  if (chainLower.includes('user cancelled') || chainLower.includes('user rejected') || chainLower.includes('user denied')) {
+  if (walletLower.includes('user cancelled') || walletLower.includes('user rejected') || walletLower.includes('user denied')) {
     return 'Signing was cancelled';
   }
   if (
-    names.some((n) => n.toLowerCase().includes('walletnotready'))
-    || topLower.includes('not detected')
-    || topLower.includes('not found')
-    || topLower.includes('not installed')
+    walletNames.some((n) => n.toLowerCase().includes('walletnotready'))
+    || walletLower.includes('not detected')
+    || walletLower.includes('not found')
+    || walletLower.includes('not installed')
   ) {
     return 'Wallet extension not detected. Please install the Bread browser extension.';
   }
-  if (topLower.includes('not connected') || topLower.includes('no wallet')) {
+  if (walletLower.includes('not connected') || walletLower.includes('no wallet')) {
     return 'Wallet is not connected';
   }
-  if (topLower.includes('invalid signature') || topLower.includes('signature format')) {
+  if (walletLower.includes('invalid signature') || walletLower.includes('signature format')) {
     return 'Invalid signature format';
   }
-  return msg || name || 'Unknown wallet error';
+  return msg || fallbackName || 'Unknown wallet error';
 }
 
 /**

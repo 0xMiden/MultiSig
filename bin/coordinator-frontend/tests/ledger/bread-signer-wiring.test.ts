@@ -120,7 +120,9 @@ describe('MultisigContext wiring for Bread', () => {
     expect(syncBody).toMatch(/setError\(\s*breadCannotSignMessage\(err, breadLacksDedicatedRequests\("auth"\)\)\s*\?\?/);
 
     const runCreateBody = sliceBetween('const runProposalCreation = useCallback(', 'const handleCreateAddSignerProposal = useCallback(');
-    expect(runCreateBody).toContain('hasGuardianHttpError(err) ? lacksAuth : lacksAuth || breadLacksDedicatedRequests("proposal")');
+    expect(runCreateBody).toContain('authPhase === "auth" || hasGuardianHttpError(err)');
+    expect(runCreateBody).toContain('? lacksAuth');
+    expect(runCreateBody).toContain(': lacksAuth || breadLacksDedicatedRequests("proposal")');
     expect(runCreateBody).toContain('pendingCandidate || err instanceof UserFacingError');
     expect(runCreateBody).toMatch(/olderBreadMsg \?\? describeExecutionError/);
 

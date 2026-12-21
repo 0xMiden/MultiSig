@@ -94,13 +94,36 @@ describe('classifyWalletError: a Bread that cannot sign for a multisig', () => {
     expect(errorText('   ')).toBeNull();
     expect(classifyWalletError('')).toBe('Unknown wallet error');
     expect(classifyWalletError('   ')).toBe('Unknown wallet error');
-    const wrappedNotFound = Object.assign(new Error('wrapper'), {
-      cause: new GuardianHttpError(404, 'Not Found', '{"code":"account_not_found","message":"Proposal not found","meta":{"retryable":false}}'),
-    });
+    const directNotFound = new GuardianHttpError(404, 'Not Found', '{"code":"account_not_found","message":"Proposal not found","meta":{"retryable":false}}');
+    expect(classifyWalletError(directNotFound)).not.toContain('extension not detected');
+    const blankWrappedNotFound = Object.assign(new Error(''), { cause: directNotFound });
+    expect(classifyWalletError(blankWrappedNotFound)).not.toContain('extension not detected');
+    const wrappedNotFound = Object.assign(new Error('wrapper'), { cause: directNotFound });
     expect(classifyWalletError(wrappedNotFound)).not.toContain('extension not detected');
+    const wrappedGuardianDenied = Object.assign(new Error('wrapper'), {
+      cause: new GuardianHttpError(403, 'Forbidden', '{"code":"forbidden","message":"user denied","meta":{"retryable":false}}'),
+    });
+    expect(classifyWalletError(wrappedGuardianDenied)).toBe('wrapper');
+    const wrappedNotConnected = Object.assign(new Error('outer'), {
+      error: { message: 'Wallet not connected' },
+    });
+    expect(classifyWalletError(wrappedNotConnected)).toBe('Wallet is not connected');
+    const wrappedBadSig = Object.assign(new Error('outer'), {
+      error: { message: 'Invalid signature' },
+    });
+    expect(classifyWalletError(wrappedBadSig)).toBe('Invalid signature format');
+    expect(classifyWalletError({ cause: { name: 'SomeWalletError' } })).toBe('SomeWalletError');
     const fromDedicated = Object.assign(new Error('Invalid params'), { code: 'INVALID_PARAMS' });
     markDedicatedRequestError(fromDedicated);
     expect(breadCannotSign(fromDedicated, true)).toBe(false);
+    const wrappedFromDedicated = Object.assign(new Error('Invalid params'), {
+      code: 'INVALID_PARAMS',
+      cause: fromDedicated,
+    });
+    expect(breadCannotSign(wrappedFromDedicated, true)).toBe(false);
+    const dedicated401 = new GuardianHttpError(401, 'Unauthorized', '{"code":"authentication_failed","message":"bad signature","meta":{"retryable":false}}');
+    markDedicatedRequestError(dedicated401);
+    expect(breadCannotSign(dedicated401, true)).toBe(false);
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
       expect(breadCannotSignMessage(wrappedInvalidParams, true)).toBe(BREAD_CANNOT_SIGN);
