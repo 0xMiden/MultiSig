@@ -87,4 +87,44 @@ describe('createWalletConnectController', () => {
     expect(ctrl.connecting).toBe(false);
     expect(states2).toEqual([true, false]);
   });
+  // A silent connect on page load holds the account lock: a wallet that never answers must not
+  // hold it forever.
+  it('gives up on an attempt that outlives timeoutMs, and ignores its late settlement', async () => {
+    vi.useFakeTimers();
+    try {
+      const ctrl = createWalletConnectController();
+      let rejectHung!: (err: unknown) => void;
+      const hung = new Promise<void>((_, reject) => { rejectHung = reject; });
+      const states: boolean[] = [];
+      const onError = vi.fn();
+      const attempt = ctrl.start(() => hung, { onStateChange: (c) => states.push(c), onError, timeoutMs: 30_000 });
+      await vi.advanceTimersByTimeAsync(29_999);
+      expect(ctrl.connecting).toBe(true);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await attempt).toBe('timeout');
+      expect(ctrl.connecting).toBe(false);
+      expect(states).toEqual([true, false]);
+      rejectHung(new Error('late'));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(onError).not.toHaveBeenCalled();
+      expect(ctrl.cancel()).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not time out an attempt that settles first, and leaves no timer behind', async () => {
+    vi.useFakeTimers();
+    try {
+      const ctrl = createWalletConnectController();
+      const states: boolean[] = [];
+      const attempt = ctrl.start(async () => {}, { onStateChange: (c) => states.push(c), timeoutMs: 30_000 });
+      expect(await attempt).toBe('done');
+      expect(vi.getTimerCount()).toBe(0);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(states).toEqual([true, false]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

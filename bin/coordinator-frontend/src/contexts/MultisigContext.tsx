@@ -89,6 +89,7 @@ import {
   deriveStartupState,
   postCreateSessionChange,
   resetStoreExclusively,
+  shouldReconnectLoadedAccountOnStart,
   shouldRunStartupGuardianConnect,
   startHoldingStoreLock,
   storeResetNotice,
@@ -223,6 +224,8 @@ export type PrivateNoteGuardState =
   | { phase: "unverified"; error: string };
 
 /** The message to show for an operation's error: a user-facing one as it is, anything else via `describe`. */
+/** How long the automatic Bread connect on page load may hold the account lock unanswered. */
+const SILENT_WALLET_CONNECT_TIMEOUT_MS = 30_000;
 const NOT_REGISTERED = "This account is not registered on the network yet, so its first transaction would be refused.";
 const CODE_NEEDED = "This account is not registered on the network yet. Enter its invitation code to register it.";
 const IDLE_PRIVATE_SEND: PrivateSendProgress = { step: "idle", totalNotes: 0, relayedNotes: 0 };
@@ -832,12 +835,20 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
   const startMidenWalletConnect = useCallback(async (opts: { silent: boolean }) => {
     await runAccountAction("connect-wallet", async () => {
       autoConnectAttempted.current = true;
-      await walletConnectCtrl.start(connectMidenWalletRaw, {
+      const outcome = await walletConnectCtrl.start(connectMidenWalletRaw, {
         onStateChange: setConnectingMidenWallet,
         onError: opts.silent ? undefined : (err) => toast.error(classifyWalletError(err)),
+        // The automatic connect shows nothing while it holds the account lock: a wallet that
+        // does not answer must not keep every other action disabled.
+        timeoutMs: opts.silent ? SILENT_WALLET_CONNECT_TIMEOUT_MS : undefined,
       });
+      if (outcome === "timeout") {
+        // As a cancelled connect: drop the attempt's adapter so a later connect starts clean.
+        void disconnectMidenWalletRaw().catch(() => {});
+        setMidenWalletAdapter(new MidenWalletAdapter({ appName: "Miden Multisig" }));
+      }
     }, opts);
-  }, [runAccountAction, walletConnectCtrl, connectMidenWalletRaw]);
+  }, [runAccountAction, walletConnectCtrl, connectMidenWalletRaw, disconnectMidenWalletRaw]);
 
   // Attempt to auto-connect external wallets once the Miden client exists. The
   // wallet's connect handler derives the key commitment with the SDK's WASM,
@@ -1539,6 +1550,13 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
           // After connecting, which clears the account error.
           else if (keyProblem) setError(keyProblem);
         }
+      } else if (shouldReconnectLoadedAccountOnStart({ hasClientParts: clientPartsRef.current !== null, hasActiveAccount: multisigRef.current !== null })) {
+        // A failed reconnect to the same endpoint left the account loaded without a Guardian.
+        const connected = await connectToGuardianRef.current(guardianUrlRef.current);
+        if (startupRunRef.current === run) {
+          if (!connected.ok) setStartupError(connected.error);
+          else if (keyProblem) setError(keyProblem);
+        }
       } else if (startupRunRef.current === run && keyProblem) {
         setError(keyProblem);
       }
@@ -2122,7 +2140,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       const message = err instanceof Error ? err.message : String(err);
       if (await handleLocalStateAhead(ms, message)) {
         setError(null);
-      } else {
+      } else if (multisigRef.current === ms) {
         setError(formatError(err, "Sync failed"));
       }
     } finally {

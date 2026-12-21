@@ -203,7 +203,10 @@ describe('MultisigContext and login page session guards', () => {
     expect(disconnectWalletFn).toMatch(/autoConnectAttempted\.current = true;\s*if \(opLock\.current\.holder === "connect-wallet"\) \{\s*if \(!walletConnectCtrl\.cancel\(\)\) return;\s*void disconnectMidenWalletRaw\(\)\.catch\([\s\S]{0,40}\);\s*setMidenWalletAdapter\(/);
     expect(disconnectWalletFn).toMatch(/runAccountAction\("disconnect-wallet", async \(\) => \{\s*try \{\s*await withTimeout\(disconnectMidenWalletRaw\(\), 2_000, "Bread disconnect timed out"\);\s*\} catch \(err\) \{\s*toast\.error\(classifyWalletError\(err\)\);\s*\} finally \{[\s\S]{0,220}setMidenWalletAdapter\(\s*new MidenWalletAdapter\(\{ appName: "Miden Multisig" \}\),\s*\);\s*\}\s*\}\);/);
     const startConnectFn = ctx.slice(ctx.indexOf('const startMidenWalletConnect = useCallback('), ctx.indexOf('const connectMidenWallet = useCallback('));
-    expect(startConnectFn).toMatch(/runAccountAction\("connect-wallet", async \(\) => \{\s*autoConnectAttempted\.current = true;\s*await walletConnectCtrl\.start\(connectMidenWalletRaw,/);
+    expect(startConnectFn).toMatch(/runAccountAction\("connect-wallet", async \(\) => \{\s*autoConnectAttempted\.current = true;\s*const outcome = await walletConnectCtrl\.start\(connectMidenWalletRaw,/);
+    // The silent connect is bounded, and a timed-out attempt's adapter is dropped like a cancelled one.
+    expect(startConnectFn).toMatch(/timeoutMs: opts\.silent \? SILENT_WALLET_CONNECT_TIMEOUT_MS : undefined,/);
+    expect(startConnectFn).toMatch(/if \(outcome === "timeout"\) \{[\s\S]{0,160}void disconnectMidenWalletRaw\(\)\.catch\([\s\S]{0,40}\);\s*setMidenWalletAdapter\(new MidenWalletAdapter\(/);
     expect(ctx).toMatch(/connectingMidenWallet:\s*boolean;/);
     expect(ctx.slice(ctx.indexOf('const value = useMemo('))).toMatch(/connectingMidenWallet,[\s\S]*\}\),\s*\[[\s\S]*connectingMidenWallet,/);
     const useMidenWalletSrc = readFileSync(new URL('../../src/hooks/useMidenWallet.ts', import.meta.url), 'utf8');

@@ -293,6 +293,18 @@ export function shouldRunStartupGuardianConnect({ hasClientParts, hasActiveAccou
 }
 
 /**
+ * Whether a start (the notice's Retry) must reconnect the loaded account's Guardian: a reconnect
+ * to the same endpoint that failed dropped the client parts but kept the account, and the
+ * start-up connect above does not run for a loaded account.
+ */
+export function shouldReconnectLoadedAccountOnStart({ hasClientParts, hasActiveAccount }: {
+  hasClientParts: boolean;
+  hasActiveAccount: boolean;
+}): boolean {
+  return !hasClientParts && hasActiveAccount;
+}
+
+/**
  * Waits until the client is ready and returns its current parts, instead of
  * failing a click that came in while it was still starting. Fails with the
  * real start-up error if start-up failed, or after `timeoutMs`.

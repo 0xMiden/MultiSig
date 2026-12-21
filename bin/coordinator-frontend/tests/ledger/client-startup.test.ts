@@ -7,6 +7,7 @@ import {
   deleteDatabase,
   deriveStartupState,
   holdStoreLock,
+  shouldReconnectLoadedAccountOnStart,
   postCreateSessionChange,
   resetStoreExclusively,
   startHoldingStoreLock,
@@ -502,5 +503,16 @@ describe('createMidenClient', () => {
       create.mockRestore();
       vi.unstubAllGlobals();
     }
+  });
+});
+
+// Retry on the start-up notice after a failed same-endpoint reconnect: the account is still
+// loaded, so the start-up connect is skipped, and without a reconnect Retry would do nothing.
+describe('shouldReconnectLoadedAccountOnStart', () => {
+  it('reconnects only when an account is loaded and the client parts are gone', () => {
+    expect(shouldReconnectLoadedAccountOnStart({ hasClientParts: false, hasActiveAccount: true })).toBe(true);
+    expect(shouldReconnectLoadedAccountOnStart({ hasClientParts: true, hasActiveAccount: true })).toBe(false);
+    expect(shouldReconnectLoadedAccountOnStart({ hasClientParts: false, hasActiveAccount: false })).toBe(false);
+    expect(shouldReconnectLoadedAccountOnStart({ hasClientParts: true, hasActiveAccount: false })).toBe(false);
   });
 });
