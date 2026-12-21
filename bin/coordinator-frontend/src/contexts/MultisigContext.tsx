@@ -22,7 +22,6 @@ import {
   type ProcedureThreshold,
   type ParaSigningContext,
   AccountInspector,
-  isProposalActionable,
 } from "@openzeppelin/miden-multisig-client";
 import { GuardianHttpError, type GuardianHttpClient, type SessionGrantFields, type Signer } from "@openzeppelin/guardian-client";
 import { Note, NoteType, type MidenClient } from "@miden-sdk/miden-sdk";
@@ -52,7 +51,7 @@ import {
   type LatestPrivateNote,
 } from "@/lib/multisigApi";
 import type { ExternalSignerParams } from "@/lib/multisigApi";
-import { CONFIG_ERRORS, GUARDIAN_ENDPOINT, LOCAL_KEYS_ENABLED, MIDEN_DB_NAME, MIDEN_NETWORK, MIDEN_RPC_URL, MIDEN_SDK_VERSION, OTHER_NETWORK_APP_URL } from "@/config/psm";
+import { CONFIG_ERRORS, GUARDIAN_ENDPOINT, LOCAL_KEYS_ENABLED, PARA_ENABLED, MIDEN_DB_NAME, MIDEN_NETWORK, MIDEN_RPC_URL, MIDEN_SDK_VERSION, OTHER_NETWORK_APP_URL } from "@/config/psm";
 import { assertInvitationCodeValid, fundsOnRegistration, invitationCodeRequired } from "@/lib/midenNetwork";
 import {
   assertConfigured,
@@ -63,10 +62,11 @@ import {
   waitForClientParts,
   type StartupState,
 } from "@/lib/clientStartup";
-import { readNodeIdentity } from "@/lib/nodeRegistration";
+import { assertSupportedNode, readNodeStatus } from "@/lib/nodeRegistration";
+import { LOCAL_KEY_SCHEME_KEY, MAINNET_GENESIS, loadOrCreateSigner, localKeysAllowedOnNode } from "@/lib/signerOptions";
 import type { SignerInfo } from "@/types/psm";
 import type { WalletSource } from "@/wallets/types";
-import { getProposalActionState } from "@/lib/proposalActions";
+import { canExecute, getProposalActionState, proposalsToVerify } from "@/lib/proposalActions";
 import { useParaSession } from "@/hooks/useParaSession";
 import { useLedgerSession, type LedgerSession } from "@/hooks/useLedgerSession";
 import { deployedGuardianUrlProblem, normalizeGuardianUrl, switchGuardianProblem } from "@/lib/guardianUrl";
@@ -245,6 +245,10 @@ export interface MultisigContextValue {
   signingProposal: string | null;
   executingProposal: string | null;
   generatingSigner: boolean;
+  /** Whether local keys are offered: the build allows them and the node did not rule them out. */
+  localKeysAvailable: boolean;
+  /** What the node said about its network: not asked yet, mainnet, another network, or it could not be asked. */
+  nodeNetwork: "pending" | "mainnet" | "other" | "unconfirmed";
 
   // Operations
   handleCreate: (
@@ -310,6 +314,8 @@ export interface MultisigContextValue {
   handleImportProposal: (json: string) => Promise<void>;
   handleDisconnect: () => void;
   setWalletSource: (source: WalletSource) => void;
+  /** Choose which local key (ECDSA or Falcon) signs; refused while an account is loaded. */
+  setLocalKeyScheme: (scheme: SignatureScheme) => void;
   /** Private notes of executed sends not yet delivered to their recipient. */
   undeliveredNotes: UndeliveredNote[];
   /** Try again to deliver this account's undelivered private notes. */
@@ -355,6 +361,10 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
   );
   const [signer, setSigner] = useState<SignerInfo | null>(null);
   const [generatingSigner, setGeneratingSigner] = useState(false);
+  // False once the node turned out to be one local keys are refused on (see startClient).
+  const [localKeysAvailable, setLocalKeysAvailable] = useState(LOCAL_KEYS_ENABLED);
+  // True once the node reported mainnet's genesis: the header badge shows it whatever the build is labelled.
+  const [nodeNetwork, setNodeNetwork] = useState<"pending" | "mainnet" | "other" | "unconfirmed">("pending");
   const [multisig, setMultisig] = useState<Multisig | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pendingCandidateWarning, setPendingCandidateWarning] = useState<
@@ -437,6 +447,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
     if (typeof window === "undefined") return "miden-wallet";
     const saved = localStorage.getItem("currentWalletSource") as WalletSource | null;
     if (saved === "local" && !LOCAL_KEYS_ENABLED) return "miden-wallet";
+    if (saved === "para" && !PARA_ENABLED) return "miden-wallet";
     return saved ?? "miden-wallet";
   });
   const [paraModalOpen, setParaModalOpen] = useState(false);
@@ -519,7 +530,8 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
 
   const setWalletSource = useCallback((source: WalletSource) => {
     if (source === walletSource) return;
-    if (source === "local" && !LOCAL_KEYS_ENABLED) return;
+    if (source === "local" && !localKeysAvailable) return;
+    if (source === "para" && !PARA_ENABLED) return;
     if (accountOperationBusy) {
       toast.error("Finish or cancel the current account operation before switching wallets.");
       return;
@@ -531,7 +543,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
     setProposals([]); setConsumableNotes([]);
     localStorage.setItem("currentWalletSource", source);
     setWalletSourceState(source);
-  }, [walletSource, disconnectLedger, accountOperationBusy]);
+  }, [walletSource, disconnectLedger, accountOperationBusy, localKeysAvailable]);
 
   useEffect(() => {
     if (ledger.signer) setWalletSource("ledger");
@@ -603,6 +615,17 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
 
   // Null means "not connected": an external wallet source never borrows the
   // browser's local key.
+  // Chooses which local key signs. An account binds its signer when it is
+  // created or loaded, so the choice is open only while none is loaded.
+  const setLocalKeyScheme = useCallback((scheme: SignatureScheme) => {
+    if (multisig) {
+      toast.error("Log out of this account to change the key type.");
+      return;
+    }
+    try { localStorage.setItem(LOCAL_KEY_SCHEME_KEY, scheme); } catch { /* the choice then lasts for this visit */ }
+    setSigner((current) => (current ? { ...current, activeScheme: scheme } : current));
+  }, [multisig]);
+
   const activeCommitment = useMemo(() => {
     if (walletSource === "ledger") return ledger.signer?.commitment ?? null;
     if (walletSource === "para")
@@ -895,6 +918,20 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       // A retry after a Guardian failure keeps the client it already built: a
       // second client on the same store would leak the first, and a failed
       // second build could reset the store under it.
+      // Asked once per start: the store check and the local-key check both need it.
+      // The genesis is read whatever the node's version: which network this is
+      // does not depend on the protocol generation. Only the store check, which
+      // speaks the protocol, requires a supported version.
+      let status: ReturnType<typeof readNodeStatus> | null = null;
+      const nodeStatus = () => (status ??= readNodeStatus(MIDEN_RPC_URL));
+      const nodeIdentity = () => nodeStatus().then(assertSupportedNode);
+      void nodeStatus().then(
+        (node) => setNodeNetwork(node.genesis.toLowerCase() === MAINNET_GENESIS ? "mainnet" : "other"),
+        (reason) => {
+          console.warn("Could not ask the node which network it is; the network badge shows this deployment's setting only.", reason);
+          setNodeNetwork("unconfirmed");
+        },
+      );
       let client = midenClientRef.current;
       if (!client) {
         // Holds the store's shared lock from before it is opened, so another
@@ -905,7 +942,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
           sdkVersion: MIDEN_SDK_VERSION,
           // The node URL and genesis identify the network: a domain that moved
           // networks keeps its IndexedDB, which the new network's node rejects.
-          network: async () => `${MIDEN_RPC_URL} genesis ${(await readNodeIdentity(MIDEN_RPC_URL)).genesis}`,
+          network: async () => `${MIDEN_RPC_URL} genesis ${(await nodeIdentity()).genesis}`,
           onReset: (reason, kind) => {
             console.warn(`Resetting the Miden client's local data: ${reason}.`);
             const notice = storeResetNotice(kind, MIDEN_NETWORK, OTHER_NETWORK_APP_URL);
@@ -922,12 +959,19 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       if (LOCAL_KEYS_ENABLED && !signerRef.current) {
         setGeneratingSigner(true);
         try {
-          let signerInfo = await loadSignerKeys();
-          if (!signerInfo) {
-            signerInfo = initSigner();
-            await saveSignerKeys(signerInfo);
+          // The build's network label is a setting; ask the node which network this is.
+          const genesis = process.env.NODE_ENV === "production"
+            ? await nodeStatus().then((node) => node.genesis, () => null)
+            : null;
+          if (!localKeysAllowedOnNode({ nodeEnv: process.env.NODE_ENV, genesis })) {
+            // Take local keys out of the menus, and off as the selected signer.
+            setLocalKeysAvailable(false);
+            setWalletSourceState((source) => (source === "local" ? "miden-wallet" : source));
+            throw new Error(genesis
+              ? "this deployment is connected to Miden mainnet, where browser-held keys are not allowed"
+              : "the Miden node could not be asked which network this is");
           }
-          setSigner(signerInfo);
+          setSigner(await loadOrCreateSigner({ load: loadSignerKeys, create: initSigner, save: saveSignerKeys }));
         } catch (keyError) {
           keyProblem = formatError(keyError, "Local keys unavailable");
           toast.error(keyProblem);
@@ -1478,12 +1522,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       }
     }
 
-    const retryable = proposals.filter(
-      (proposal) =>
-        proposal.verification.status === "failed"
-        && proposal.verification.retryable
-        && !automaticVerificationRetries.current.has(proposal.id),
-    );
+    const retryable = proposalsToVerify(proposals, automaticVerificationRetries.current);
     if (retryable.length === 0 || syncingState || walletSource === "ledger") return;
 
     retryable.forEach((proposal) => automaticVerificationRetries.current.add(proposal.id));
@@ -1927,7 +1966,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
   }, [checkPrivateNotes]);
 
   /**
-   * Asks Guardian to abandon the candidate at `nonce` and reports the outcome.
+   * Asks Guardian to abandon `candidate` and reports the outcome.
    * Guardian re-checks the chain first and refuses if the transaction landed.
    */
   const releaseLock = useCallback(
@@ -1944,7 +1983,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       try {
         let outcome;
         try {
-          outcome = await releasePendingCandidate(ms, candidate.nonce, { cancelled: () => !stillCurrent() });
+          outcome = await releasePendingCandidate(ms, candidate, { cancelled: () => !stillCurrent() });
         } catch (err) {
           if (!stillCurrent()) return;
           setPendingCandidateWarning(null);
@@ -1968,7 +2007,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
               const synced = await ms.syncProposals();
               if (!stillCurrent()) return;
               setProposals(synced);
-              proposalSurvived = synced.some((p) => p.id === candidate.proposalId && isProposalActionable(p));
+              proposalSurvived = synced.some((p) => p.id === candidate.proposalId && canExecute(p));
             } catch {
               if (!stillCurrent()) return;
               setPendingCandidateWarning(
@@ -2054,7 +2093,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
               "has advanced since this proposal was created. Try creating a new proposal.",
           );
         }
-        if (!isProposalActionable(fresh)) {
+        if (!canExecute(fresh)) {
           throw new Error(
             fresh.verification.status === "failed"
               ? `Proposal verification failed: ${fresh.verification.message}`
@@ -2310,6 +2349,8 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       signingProposal,
       executingProposal,
       generatingSigner,
+      localKeysAvailable,
+      nodeNetwork,
 
       handleCreate,
       handleLoad,
@@ -2341,6 +2382,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       handleImportProposal,
       handleDisconnect,
       setWalletSource,
+      setLocalKeyScheme,
       clientStartup,
       retryClientStartup: startClient,
       storeResetNotice: storeResetNoticeText,
@@ -2372,6 +2414,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       accountOperationBusy,
       ledger,
       setWalletSource,
+      setLocalKeyScheme,
       midenClient,
       multisigClient,
       signer,
@@ -2406,6 +2449,8 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       signingProposal,
       executingProposal,
       generatingSigner,
+      localKeysAvailable,
+      nodeNetwork,
       handleCreate,
       handleLoad,
       handleSync,

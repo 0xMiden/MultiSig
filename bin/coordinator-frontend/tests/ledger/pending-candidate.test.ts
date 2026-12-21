@@ -16,6 +16,7 @@ function guardianError(status: number, code: string, message: string): GuardianH
 }
 
 const noSleep = async () => {};
+const CANDIDATE = { nonce: 1, proposalId: '0xabc' };
 
 describe('isPendingCandidateError', () => {
   it('recognises the Guardian 0.18 conflict_pending_delta code', () => {
@@ -36,25 +37,32 @@ describe('isPendingCandidateError', () => {
 });
 
 describe('releasePendingCandidate', () => {
+  it('refuses to unlock a candidate it cannot identify, before asking Guardian', async () => {
+    const multisig = { abandonCandidate: vi.fn(), abandonStatus: vi.fn() };
+    await expect(releasePendingCandidate(multisig, { nonce: 1, proposalId: '' }, { sleep: noSleep }))
+      .rejects.toThrow(/sync/i);
+    expect(multisig.abandonCandidate).not.toHaveBeenCalled();
+  });
+
   it('abandons the candidate at the given nonce and polls until released', async () => {
     const multisig = {
-      abandonCandidate: vi.fn(async (nonce: number) => ({ accountId: '0x1', nonce, state: 'pending' as const })),
+      abandonCandidate: vi.fn(async (nonce: number) => ({ accountId: '0x1', nonce, state: 'pending' as const, commitment: '0xc0ffee' })),
       abandonStatus: vi.fn()
         .mockResolvedValueOnce('waiting')
         .mockResolvedValueOnce('abandoned'),
     };
-    await expect(releasePendingCandidate(multisig, 1, { sleep: noSleep })).resolves.toBe('abandoned');
-    expect(multisig.abandonCandidate).toHaveBeenCalledWith(1);
+    await expect(releasePendingCandidate(multisig, CANDIDATE, { sleep: noSleep })).resolves.toBe('abandoned');
+    expect(multisig.abandonCandidate).toHaveBeenCalledWith(1, '0xabc');
     expect(multisig.abandonStatus).toHaveBeenCalledTimes(2);
-    expect(multisig.abandonStatus).toHaveBeenCalledWith(1);
+    expect(multisig.abandonStatus).toHaveBeenCalledWith(1, '0xc0ffee');
   });
 
   it('returns immediately when Guardian resolves the request synchronously', async () => {
     const multisig = {
-      abandonCandidate: vi.fn(async (nonce: number) => ({ accountId: '0x1', nonce, state: 'retained' as const })),
+      abandonCandidate: vi.fn(async (nonce: number) => ({ accountId: '0x1', nonce, state: 'retained' as const, commitment: '0xc0ffee' })),
       abandonStatus: vi.fn(),
     };
-    await expect(releasePendingCandidate(multisig, 4, { sleep: noSleep })).resolves.toBe('retained');
+    await expect(releasePendingCandidate(multisig, { nonce: 4, proposalId: '0xabc' }, { sleep: noSleep })).resolves.toBe('retained');
     expect(multisig.abandonStatus).not.toHaveBeenCalled();
   });
 
@@ -63,16 +71,16 @@ describe('releasePendingCandidate', () => {
       abandonCandidate: vi.fn(async () => { throw guardianError(409, 'GUARDIAN_CANDIDATE_LANDED', 'landed'); }),
       abandonStatus: vi.fn(),
     };
-    await expect(releasePendingCandidate(multisig, 2, { sleep: noSleep })).resolves.toBe('landed');
+    await expect(releasePendingCandidate(multisig, { nonce: 2, proposalId: '0xabc' }, { sleep: noSleep })).resolves.toBe('landed');
   });
 
   it('times out while Guardian is still waiting, without throwing', async () => {
     const multisig = {
-      abandonCandidate: vi.fn(async (nonce: number) => ({ accountId: '0x1', nonce, state: 'pending' as const })),
+      abandonCandidate: vi.fn(async (nonce: number) => ({ accountId: '0x1', nonce, state: 'pending' as const, commitment: '0xc0ffee' })),
       abandonStatus: vi.fn(async () => 'waiting' as const),
     };
     await expect(
-      releasePendingCandidate(multisig, 3, { sleep: noSleep, pollIntervalMs: 10, timeoutMs: 30 }),
+      releasePendingCandidate(multisig, { nonce: 3, proposalId: '0xabc' }, { sleep: noSleep, pollIntervalMs: 10, timeoutMs: 30 }),
     ).resolves.toBe('timeout');
     expect(multisig.abandonStatus).toHaveBeenCalledTimes(3);
   });
@@ -82,7 +90,7 @@ describe('releasePendingCandidate', () => {
       abandonCandidate: vi.fn(async () => { throw guardianError(401, 'authentication_failed', 'nope'); }),
       abandonStatus: vi.fn(),
     };
-    await expect(releasePendingCandidate(multisig, 1, { sleep: noSleep })).rejects.toBeInstanceOf(GuardianHttpError);
+    await expect(releasePendingCandidate(multisig, CANDIDATE, { sleep: noSleep })).rejects.toBeInstanceOf(GuardianHttpError);
   });
 });
 
@@ -90,11 +98,11 @@ describe('releasePendingCandidate cancellation', () => {
   it('stops polling once the caller is no longer interested (account switched)', async () => {
     let switched = false;
     const multisig = {
-      abandonCandidate: vi.fn(async (nonce: number) => ({ accountId: '0x1', nonce, state: 'pending' as const })),
+      abandonCandidate: vi.fn(async (nonce: number) => ({ accountId: '0x1', nonce, state: 'pending' as const, commitment: '0xc0ffee' })),
       abandonStatus: vi.fn(async () => { switched = true; return 'waiting' as const; }),
     };
     await expect(
-      releasePendingCandidate(multisig, 5, { sleep: noSleep, cancelled: () => switched }),
+      releasePendingCandidate(multisig, { nonce: 5, proposalId: '0xabc' }, { sleep: noSleep, cancelled: () => switched }),
     ).resolves.toBe('timeout');
     expect(multisig.abandonStatus).toHaveBeenCalledTimes(1);
   });
@@ -128,9 +136,30 @@ describe('findLockedCandidate', () => {
     const commitmentOf = (data: string) => (data === 'summary-of-b' ? '0xB' : '0xff');
     const lookup = await findLockedCandidate(multisig, [{ id: '0xa', nonce: 5 }, { id: '0xb', nonce: 5 }], commitmentOf);
     expect(lookup).toEqual({ kind: 'found', candidate: { proposalId: '0xb', nonce: 5, lockedAt: Date.parse(lockedAt) } });
-    // Never blames one of them when the summary matches none.
+    // Never blames one of them when the summary matches none: the candidate is
+    // named by its own commitment, which is its proposal id.
     const unknown = await findLockedCandidate(multisig, [{ id: '0xa', nonce: 5 }, { id: '0xc', nonce: 5 }], commitmentOf);
-    expect(unknown).toMatchObject({ kind: 'found', candidate: { proposalId: '' } });
+    expect(unknown).toMatchObject({ kind: 'found', candidate: { proposalId: '0xB' } });
+  });
+
+  it('never names a lone proposal at the nonce when Guardian holds another transaction there', async () => {
+    const multisig = withDeltas({
+      5: async () => ({ status: { status: 'candidate', timestamp: lockedAt }, deltaPayload: { txSummary: { data: 'summary-of-b' } } }),
+    });
+    const commitmentOf = (data: string) => (data === 'summary-of-b' ? '0xB' : '0xff');
+    // A stale local list holds only 0xa at nonce 5; Guardian's candidate is 0xb.
+    const stale = await findLockedCandidate(multisig, [{ id: '0xa', nonce: 5 }], commitmentOf);
+    // It is named by the commitment of the summary Guardian holds, so it can
+    // still be unlocked when a sync never brings that proposal into the list.
+    expect(stale).toMatchObject({ kind: 'found', candidate: { proposalId: '0xB', nonce: 5 } });
+    const matching = await findLockedCandidate(multisig, [{ id: '0xb', nonce: 5 }], commitmentOf);
+    expect(matching).toMatchObject({ kind: 'found', candidate: { proposalId: '0xb' } });
+  });
+
+  it('names no proposal when several share the nonce and Guardian returns no summary to tell them apart', async () => {
+    const multisig = withDeltas({ 5: async () => ({ status: { status: 'candidate', timestamp: lockedAt } }) });
+    const lookup = await findLockedCandidate(multisig, [{ id: '0xa', nonce: 5 }, { id: '0xb', nonce: 5 }]);
+    expect(lookup).toMatchObject({ kind: 'found', candidate: { proposalId: '' } });
   });
 
   it('reports none when no open proposal is a candidate', async () => {

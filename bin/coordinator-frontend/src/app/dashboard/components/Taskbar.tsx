@@ -1,10 +1,11 @@
 "use client";
-import { LOCAL_KEYS_ENABLED } from "@/config/psm";
+import { PARA_ENABLED } from "@/config/psm";
 import { GuardianChoices } from "@/components/GuardianChoices";
 import React, { useState, useMemo } from "react";
 import { useMultisig } from "@/contexts/MultisigContext";
 import { truncateHex, copyToClipboard } from "@/lib/helpers";
 import { SignerChip } from "@/components/SignerChip";
+import { NetworkBadge } from "@/components/NetworkBadge";
 import { AccountId, AccountInterface, NetworkId } from "@miden-sdk/miden-sdk";
 import { MIDEN_NETWORK } from "@/config/psm";
 import { BECH32_PREFIX } from "@/lib/midenNetwork";
@@ -33,6 +34,7 @@ const TaskBar: React.FC<TaskBarProps> = () => {
     handleSync,
     multisig,
     paraSession,
+    localKeysAvailable,
     midenWalletSession,
     connectMidenWallet,
     openParaModal,
@@ -154,6 +156,7 @@ const TaskBar: React.FC<TaskBarProps> = () => {
 
         {/* Center — guardian status + wallet source */}
         <div className="flex items-center gap-3">
+          <NetworkBadge />
           {/* Guardian Status Badge */}
           <div className="relative">
             <button
@@ -207,7 +210,7 @@ const TaskBar: React.FC<TaskBarProps> = () => {
 
           {/* Wallet Source Segmented Control */}
           <div className="flex items-center h-8 bg-[rgba(245,245,245,1)] rounded-[8px] p-0.5">
-            {LOCAL_KEYS_ENABLED && (
+            {localKeysAvailable && (
               <button
                 onClick={() => setWalletSource('local')}
                 className={`flex items-center px-3 h-full text-[11px] font-[500] rounded-[6px] transition-all ${
@@ -219,19 +222,21 @@ const TaskBar: React.FC<TaskBarProps> = () => {
                 Local
               </button>
             )}
-            <button
-              onClick={() => {
-                if (paraSession.connected) setWalletSource('para');
-                else openParaModal();
-              }}
-              className={`flex items-center px-3 h-full text-[11px] font-[500] rounded-[6px] transition-all ${
-                walletSource === 'para'
-                  ? 'bg-white text-[#FF5500] shadow-xs'
-                  : 'text-[rgba(0,0,0,0.55)] hover:text-[#111]'
-              }`}
-            >
-              Para {paraSession.connected ? '(connected)' : ''}
-            </button>
+            {PARA_ENABLED && (
+              <button
+                onClick={() => {
+                  if (paraSession.connected) setWalletSource('para');
+                  else openParaModal();
+                }}
+                className={`flex items-center px-3 h-full text-[11px] font-[500] rounded-[6px] transition-all ${
+                  walletSource === 'para'
+                    ? 'bg-white text-[#FF5500] shadow-xs'
+                    : 'text-[rgba(0,0,0,0.55)] hover:text-[#111]'
+                }`}
+              >
+                Para {paraSession.connected ? '(connected)' : ''}
+              </button>
+            )}
             <button
               onClick={() => {
                 if (midenWalletSession.connected) setWalletSource('miden-wallet');

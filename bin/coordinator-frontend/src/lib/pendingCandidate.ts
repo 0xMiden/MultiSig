@@ -85,16 +85,18 @@ export async function findLockedCandidate(
       if (delta.status.status !== 'candidate') continue;
       const lockedAt = Date.parse(delta.status.timestamp ?? '');
       if (!Number.isFinite(lockedAt)) return { kind: 'unknown', reason: 'Guardian returned no lock time' };
+      // A proposal's id is the commitment of its summary, so the candidate is
+      // named by the summary Guardian holds, whether or not the local list
+      // (which can be stale) has it; Guardian checks the id again on abandon.
       // Several open proposals can share a nonce (Guardian 0.18.1 labels each
-      // with the account nonce it reaches): the candidate is the one whose
-      // summary Guardian holds. Empty when none matches.
+      // with the account nonce it reaches): without a summary, a lone proposal
+      // is taken on trust and several are left unnamed.
       const sharing = proposals.filter((p) => p.nonce === proposal.nonce);
-      let proposalId = proposal.id;
-      if (sharing.length > 1) {
-        const data = delta.deltaPayload?.txSummary?.data;
-        const commitment = typeof data === 'string' ? commitmentOf(data) : '';
-        proposalId = sharing.find((p) => commitment && sameWord(p.id, commitment))?.id ?? '';
-      }
+      const data = delta.deltaPayload?.txSummary?.data;
+      const commitment = typeof data === 'string' ? commitmentOf(data) : '';
+      const proposalId = commitment
+        ? sharing.find((p) => sameWord(p.id, commitment))?.id ?? commitment
+        : sharing.length === 1 ? proposal.id : '';
       return { kind: 'found', candidate: { proposalId, nonce: proposal.nonce, lockedAt } };
     } catch (error) {
       if (error instanceof GuardianHttpError && error.code === 'delta_not_found') continue;
@@ -142,7 +144,13 @@ export interface ReleaseOptions {
 type AbandonApi = Pick<Multisig, 'abandonCandidate' | 'abandonStatus'>;
 
 /**
- * Ask Guardian to abandon the candidate at `nonce` and wait for the outcome.
+ * Ask Guardian to abandon `candidate` and wait for the outcome.
+ *
+ * Guardian abandons one delta, named by its nonce and proposal id, and the
+ * request returns that delta's commitment. Another delta can take the nonce
+ * afterwards, so the outcome is polled by the commitment. A candidate this
+ * page could not match to a proposal (`findLockedCandidate` left its id empty)
+ * is refused before Guardian is asked.
  *
  * Guardian only releases the account after its worker confirms, over a short
  * quarantine, that the transaction did not land on-chain; if it did land the
@@ -153,12 +161,17 @@ type AbandonApi = Pick<Multisig, 'abandonCandidate' | 'abandonStatus'>;
  */
 export async function releasePendingCandidate(
   multisig: AbandonApi,
-  nonce: number,
+  { nonce, proposalId }: Pick<LockedCandidate, 'nonce' | 'proposalId'>,
   { pollIntervalMs = 3_000, timeoutMs = 120_000, sleep = defaultSleep, cancelled = () => false }: ReleaseOptions = {},
 ): Promise<ReleaseOutcome> {
+  if (!proposalId) {
+    throw new Error('Guardian holds an execution this page cannot match to a proposal. Sync and try again.');
+  }
+  let commitment: string;
   try {
-    const request = await multisig.abandonCandidate(nonce);
+    const request = await multisig.abandonCandidate(nonce, proposalId);
     if (request.state === 'abandoned' || request.state === 'retained') return request.state;
+    commitment = request.commitment;
   } catch (error) {
     if (error instanceof GuardianHttpError && error.code === 'candidate_landed') return 'landed';
     throw error;
@@ -167,7 +180,7 @@ export async function releasePendingCandidate(
   for (let waited = 0; waited < timeoutMs; waited += pollIntervalMs) {
     await sleep(pollIntervalMs);
     if (cancelled()) return 'timeout';
-    const status = await multisig.abandonStatus(nonce);
+    const status = await multisig.abandonStatus(nonce, commitment);
     if (status !== 'waiting') return status;
   }
   return 'timeout';

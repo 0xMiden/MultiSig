@@ -31,7 +31,6 @@ const LoadExistingWallet = () => {
                 walletName: accountName.trim(),
                 signatureThreshold: "",
                 totalSigners: "",
-                network: "",
                 signerAddresses: [],
                 signerPublicKeys: []
             };

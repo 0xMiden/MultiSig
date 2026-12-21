@@ -1,4 +1,5 @@
 import { parseMidenNetwork, type MidenNetwork } from '@/lib/midenNetwork';
+import { localKeysEnabled, paraEnabled } from '@/lib/signerOptions';
 import { parseParaEnvironment, type ParaEnvironment } from '@/lib/paraEnvironment';
 import { originOf } from '@/lib/securityHeaders';
 
@@ -51,14 +52,18 @@ export const GUARDIAN_ENDPOINT = endpoint('NEXT_PUBLIC_GUARDIAN_ENDPOINT', proce
 
 // The network identity: the Miden Wallet's network, the Bech32 address prefix
 // and the invitation-code rule follow it.
+let networkSettingInvalid = false;
 export const MIDEN_NETWORK: MidenNetwork = (() => {
   try {
     return parseMidenNetwork(process.env.NEXT_PUBLIC_MIDEN_NETWORK);
   } catch (error) {
     configErrors.push((error as Error).message);
+    networkSettingInvalid = true;
     return 'custom';
   }
 })();
+/** NEXT_PUBLIC_MIDEN_NETWORK itself is missing or invalid; other configuration errors do not set this. */
+export const MIDEN_NETWORK_INVALID = networkSettingInvalid;
 // One concrete URL shared by the Miden, Guardian and Para clients.
 export const MIDEN_RPC_URL = endpoint('NEXT_PUBLIC_MIDEN_RPC_URL', process.env.NEXT_PUBLIC_MIDEN_RPC_URL);
 export const MIDEN_NOTE_TRANSPORT_URL = endpoint(
@@ -97,10 +102,17 @@ export const MIDEN_DB_NAME = 'MidenClientDB';
 export const MIDEN_SDK_VERSION = process.env.NEXT_PUBLIC_MIDEN_SDK_VERSION || 'unknown';
 
 // "Local keys" keep a signing key in this browser's IndexedDB, unencrypted.
-// Development builds only: production signs with Ledger, Para or the Miden
-// Wallet, and never falls back to a browser-held key.
-export const LOCAL_KEYS_ENABLED = process.env.NODE_ENV !== 'production';
+// Always offered in development builds. A production build offers them only
+// with NEXT_PUBLIC_LOCAL_KEYS_ENABLED=true, and never on mainnet or a custom
+// network (src/lib/signerOptions.ts).
+export const LOCAL_KEYS_ENABLED = localKeysEnabled({
+  nodeEnv: process.env.NODE_ENV,
+  flag: process.env.NEXT_PUBLIC_LOCAL_KEYS_ENABLED,
+  network: MIDEN_NETWORK,
+});
 
 export const PARA_API_KEY = process.env.NEXT_PUBLIC_PARA_API_KEY || '';
+/** Para is offered only when this deployment has a Para API key. */
+export const PARA_ENABLED = paraEnabled(PARA_API_KEY);
 // Must match the API key's environment: a `beta_…` key needs `beta`.
 export const PARA_ENVIRONMENT: ParaEnvironment = parseParaEnvironment(process.env.NEXT_PUBLIC_PARA_ENVIRONMENT);
