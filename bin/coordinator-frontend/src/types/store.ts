@@ -5,7 +5,6 @@ export interface WalletFormData {
   walletName: string;
   signatureThreshold: string;
   totalSigners: string;
-  network: string;
   signerAddresses: string[];
   signerPublicKeys: string[];
 }

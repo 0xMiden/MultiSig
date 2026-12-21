@@ -1,15 +1,16 @@
-import React, { useState, useMemo } from "react";
+import React, { useMemo } from "react";
 import media from "../../../../../public/media";
 import Image from "next/image";
 import { useMultisig } from "@/contexts/MultisigContext";
 import { copyToClipboard, truncateHex } from "@/lib/helpers";
 import { toast } from "sonner";
 import { MIDEN_NETWORK } from "@/config/psm";
+import { networkName } from "@/lib/networkBadge";
+import { Tooltip } from "@/components/Tooltip";
 
 const General = () => {
   const { detectedConfig, multisig, syncingState } = useMultisig();
   const signerIcons = [media.signer1, media.signer2, media.signer3];
-  const [showTooltip, setShowTooltip] = useState(false);
 
   const signerCommitments = detectedConfig?.signerCommitments ?? [];
   const accountId = multisig?.accountId ?? localStorage.getItem("currentWalletId") ?? null;
@@ -111,13 +112,15 @@ const General = () => {
             </span>
             <div className="relative">
               <div className="flex items-center gap-2">
-                <span
-                  className="text-[14px] font-[500] text-[#000000] cursor-help"
-                  onMouseEnter={() => setShowTooltip(true)}
-                  onMouseLeave={() => setShowTooltip(false)}
-                >
-                  {accountId ? truncateHex(accountId, 8, 6) : "No Account ID"}
-                </span>
+                {accountId ? (
+                  <Tooltip text={accountId}>
+                    <span className="text-[14px] font-[500] text-[#000000] cursor-help">
+                      {truncateHex(accountId, 8, 6)}
+                    </span>
+                  </Tooltip>
+                ) : (
+                  <span className="text-[14px] font-[500] text-[#000000]">No Account ID</span>
+                )}
 
                 {accountId && (
                   <button
@@ -132,12 +135,6 @@ const General = () => {
                 )}
               </div>
 
-              {showTooltip && accountId && (
-                <div className="absolute bottom-full left-1/2 transform -translate-x-1/2 mb-2 px-3 py-2 bg-gray-800 text-white text-xs rounded-[8px] shadow-lg whitespace-nowrap z-50">
-                  {accountId}
-                  <div className="absolute top-full left-1/2 transform -translate-x-1/2 w-0 h-0 border-l-4 border-r-4 border-t-4 border-transparent border-t-gray-800"></div>
-                </div>
-              )}
             </div>
           </div>
         </div>
@@ -155,7 +152,7 @@ const General = () => {
               Current Network
             </span>
             <span className="text-[14px] font-[500] text-[#000000]">
-              Miden {MIDEN_NETWORK.charAt(0).toUpperCase() + MIDEN_NETWORK.slice(1)}
+              {networkName(MIDEN_NETWORK)}
             </span>
           </div>
         </div>

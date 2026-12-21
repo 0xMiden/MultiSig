@@ -52,14 +52,18 @@ export const GUARDIAN_ENDPOINT = endpoint('NEXT_PUBLIC_GUARDIAN_ENDPOINT', proce
 
 // The network identity: the Miden Wallet's network, the Bech32 address prefix
 // and the invitation-code rule follow it.
+let networkSettingInvalid = false;
 export const MIDEN_NETWORK: MidenNetwork = (() => {
   try {
     return parseMidenNetwork(process.env.NEXT_PUBLIC_MIDEN_NETWORK);
   } catch (error) {
     configErrors.push((error as Error).message);
+    networkSettingInvalid = true;
     return 'custom';
   }
 })();
+/** NEXT_PUBLIC_MIDEN_NETWORK itself is missing or invalid; other configuration errors do not set this. */
+export const MIDEN_NETWORK_INVALID = networkSettingInvalid;
 // One concrete URL shared by the Miden, Guardian and Para clients.
 export const MIDEN_RPC_URL = endpoint('NEXT_PUBLIC_MIDEN_RPC_URL', process.env.NEXT_PUBLIC_MIDEN_RPC_URL);
 export const MIDEN_NOTE_TRANSPORT_URL = endpoint(

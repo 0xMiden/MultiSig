@@ -112,17 +112,31 @@ async function call(
 
 export interface NodeIdentity { version: string; genesis: string }
 
-/** The node's version and genesis commitment, from its Status. */
-export async function readNodeIdentity(rpcUrl: string): Promise<NodeIdentity> {
+/**
+ * The node's version and genesis commitment, from its Status, whatever the
+ * node's version: the genesis says which network this is in every protocol
+ * generation. Use {@link readNodeIdentity} before speaking the protocol.
+ */
+export async function readNodeStatus(rpcUrl: string): Promise<NodeIdentity> {
   const status = fields(await call(rpcUrl, 'Status', new Uint8Array()));
   const version = decoder.decode(status.get(1));
   const genesis = fields(status.get(2) ?? new Uint8Array()).get(1);
-  // Do not silently claim compatibility with a different protocol generation.
-  if (!/^0\.1[78]\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(version)) {
-    throw new Error(`Unsupported node version: ${version || 'missing'}`);
-  }
   if (genesis?.length !== 32) throw new Error('Node Status is missing a valid genesis commitment');
   return { version, genesis: `0x${Array.from(genesis, b => b.toString(16).padStart(2, '0')).join('')}` };
+}
+
+/** Throws for a node of a protocol generation this client does not speak. */
+export function assertSupportedNode(node: NodeIdentity): NodeIdentity {
+  // Do not silently claim compatibility with a different protocol generation.
+  if (!/^0\.1[78]\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(node.version)) {
+    throw new Error(`Unsupported node version: ${node.version || 'missing'}`);
+  }
+  return node;
+}
+
+/** The node's version and genesis commitment, for a node this client can speak to. */
+export async function readNodeIdentity(rpcUrl: string): Promise<NodeIdentity> {
+  return assertSupportedNode(await readNodeStatus(rpcUrl));
 }
 
 export async function registerNodeAccount(
