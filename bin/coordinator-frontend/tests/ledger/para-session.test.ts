@@ -1,7 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import type ParaWeb from '@getpara/web-sdk';
 import type { Wallet } from '@getpara/web-sdk';
-import { DISCONNECTED_PARA_SESSION, runParaSessionDerivation } from '@/hooks/useParaSession';
+import {
+  DISCONNECTED_PARA_SESSION,
+  filterEmbeddedEvmWallets,
+  getParaPublicKey,
+  runParaSessionDerivation,
+  selectParaSessionSnapshot,
+} from '@/hooks/useParaSession';
 import type { ExternalWalletState } from '@/wallets/types';
 
 function makeUncompressedKey(): string {
@@ -30,6 +36,14 @@ function deferred<T>() {
     reject = rej;
   });
   return { promise, resolve, reject };
+}
+
+function toBase64Url(value: string): string {
+  return Buffer.from(value, 'utf8')
+    .toString('base64')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/, '');
 }
 
 describe('runParaSessionDerivation', () => {
@@ -61,12 +75,35 @@ describe('runParaSessionDerivation', () => {
     expect(onError).not.toHaveBeenCalled();
   });
 
-  it('keeps the latest wallet commitment when switching wallets mid-flight', async () => {
+  it('ignores stale rejection after cancellation', async () => {
+    const pending = deferred<string>();
+    let cancelled = false;
+    const onSession = vi.fn();
+    const onError = vi.fn();
+
+    const run = runParaSessionDerivation(
+      {} as ParaWeb,
+      { id: 'w1' } as Wallet,
+      () => cancelled,
+      onSession,
+      onError,
+      () => pending.promise,
+    );
+
+    cancelled = true;
+    pending.reject(new Error('late failure'));
+    await run;
+
+    expect(onSession).not.toHaveBeenCalled();
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it('keeps the latest wallet commitment when switching wallets mid-flight and clears prior error', async () => {
     const first = deferred<string>();
     const second = deferred<string>();
     let firstCancelled = false;
     let session: ExternalWalletState = DISCONNECTED_PARA_SESSION;
-    let error: string | null = null;
+    let error: string | null = 'previous failure';
     const onSession = (next: ExternalWalletState) => { session = next; };
     const onError = (msg: string | null) => { error = msg; };
 
@@ -94,6 +131,7 @@ describe('runParaSessionDerivation', () => {
     const wallet2Commitment = session.commitment;
     expect(session.connected).toBe(true);
     expect(wallet2Commitment).toBeTruthy();
+    expect(error).toBeNull();
 
     first.resolve(makeUncompressedKey());
     await run1;
@@ -105,7 +143,7 @@ describe('runParaSessionDerivation', () => {
     expect(error).toBeNull();
   });
 
-  it('resets session and scheme and reports error when derivation fails', async () => {
+  it('resets session and reports non-empty errors for Error, empty Error, string, and invalid key', async () => {
     let session: ExternalWalletState = {
       source: 'para',
       connected: true,
@@ -123,8 +161,137 @@ describe('runParaSessionDerivation', () => {
       (msg) => { error = msg; },
       async () => { throw new Error('Wallet in jwt data has no public key'); },
     );
-
     expect(session).toEqual(DISCONNECTED_PARA_SESSION);
     expect(error).toBe('Wallet in jwt data has no public key');
+
+    await runParaSessionDerivation(
+      {} as ParaWeb,
+      { id: 'w1' } as Wallet,
+      () => false,
+      (next) => { session = next; },
+      (msg) => { error = msg; },
+      async () => { throw new Error(''); },
+    );
+    expect(error).toBe('Failed to derive Para wallet key');
+
+    await runParaSessionDerivation(
+      {} as ParaWeb,
+      { id: 'w1' } as Wallet,
+      () => false,
+      (next) => { session = next; },
+      (msg) => { error = msg; },
+      async () => { throw 'string boom'; },
+    );
+    expect(error).toBe('string boom');
+
+    await runParaSessionDerivation(
+      {} as ParaWeb,
+      { id: 'w1' } as Wallet,
+      () => false,
+      (next) => { session = next; },
+      (msg) => { error = msg; },
+      async () => '0xdeadbeef',
+    );
+    expect(session).toEqual(DISCONNECTED_PARA_SESSION);
+    expect(error).toBeTruthy();
+  });
+});
+
+describe('getParaPublicKey', () => {
+  it('returns wallet.publicKey directly without calling issueJwt', async () => {
+    const issueJwt = vi.fn();
+    const key = await getParaPublicKey({ issueJwt }, { id: 'w1', publicKey: makeUncompressedKey() });
+    expect(key).toBe(makeUncompressedKey());
+    expect(issueJwt).not.toHaveBeenCalled();
+  });
+
+  it('decodes RFC 7519 base64url JWT payloads containing - and _ without padding', async () => {
+    // Include bytes producing both '-' and '_' in base64url (0xfb -> '-' and 0xff -> '_').
+    const payload = JSON.stringify({
+      pad: '>>>???',
+      data: { connectedWallets: [{ id: 'w1', publicKey: makeUncompressedKey() }] },
+    });
+    const encoded = toBase64Url(payload);
+    expect(encoded).toContain('-');
+    expect(encoded).toContain('_');
+    const token = `${toBase64Url('{"alg":"none"}')}.${encoded}.sig`;
+    const key = await getParaPublicKey(
+      { issueJwt: async () => ({ token, keyId: 'k1' }) },
+      { id: 'w1' },
+    );
+    expect(key).toBe(makeUncompressedKey());
+  });
+
+  it('rejects malformed JWT payloads where connectedWallets is missing or not an array', async () => {
+    const token = `${toBase64Url('{}')}.${toBase64Url(JSON.stringify({ data: { connectedWallets: 'bad' } }))}.sig`;
+    await expect(
+      getParaPublicKey({ issueJwt: async () => ({ token, keyId: 'k1' }) }, { id: 'w1' }),
+    ).rejects.toThrow('Got invalid jwt token');
+  });
+});
+
+describe('filterEmbeddedEvmWallets', () => {
+  it('ignores external and connection-only wallets without falling back to getWalletsByType', () => {
+    const getWalletsByType = vi.fn(() => [{ id: 'ext1', type: 'EVM' }]);
+    const para = { getWalletsByType } as unknown as ParaWeb;
+    const wallets = filterEmbeddedEvmWallets(para, [
+      { id: 'ext1', type: 'EVM', isExternal: true },
+      { id: 'ext2', type: 'EVM', isExternalConnectionOnly: true },
+    ]);
+    expect(wallets).toEqual([]);
+    expect(getWalletsByType).not.toHaveBeenCalled();
+  });
+
+  it('resolves embedded EVM wallets via resolveEvmWallets', () => {
+    const full = { id: 'emb1', type: 'EVM', publicKey: makeUncompressedKey() } as Wallet;
+    const getWalletsByType = vi.fn(() => [full]);
+    const para = { getWalletsByType } as unknown as ParaWeb;
+    const wallets = filterEmbeddedEvmWallets(para, [
+      { id: 'ext1', type: 'EVM', isExternal: true },
+      { id: 'emb1', type: 'EVM' },
+    ]);
+    expect(wallets).toEqual([full]);
+  });
+});
+
+describe('selectParaSessionSnapshot', () => {
+  it('synchronously hides previous wallet session, walletId, and error on wallet or client switch', () => {
+    const para1 = { id: 'p1' } as unknown as ParaWeb;
+    const para2 = { id: 'p2' } as unknown as ParaWeb;
+    const connected: ExternalWalletState = {
+      source: 'para',
+      connected: true,
+      publicKey: makeUncompressedKey(),
+      commitment: '0x123',
+      scheme: 'ecdsa',
+    };
+    const stored = { paraClient: para1, walletId: 'w1', session: connected, error: 'old err' };
+
+    expect(selectParaSessionSnapshot(stored, para1, 'w1', null, true, true)).toEqual({
+      session: connected,
+      walletId: 'w1',
+      error: 'old err',
+    });
+    expect(selectParaSessionSnapshot(stored, para1, 'w2', null, true, true)).toEqual({
+      session: DISCONNECTED_PARA_SESSION,
+      walletId: null,
+      error: null,
+    });
+    expect(selectParaSessionSnapshot(stored, para2, 'w1', null, true, true)).toEqual({
+      session: DISCONNECTED_PARA_SESSION,
+      walletId: null,
+      error: null,
+    });
+  });
+
+  it('suppresses setup errors while !isReady and surfaces runtime errors when ready and enabled', () => {
+    const para = { id: 'p1' } as unknown as ParaWeb;
+    const stored = { paraClient: para, walletId: 'w1', session: DISCONNECTED_PARA_SESSION, error: '' };
+    const statusErr = new Error('session expired');
+
+    expect(selectParaSessionSnapshot(stored, para, 'w1', statusErr, false, true).error).toBeNull();
+    expect(selectParaSessionSnapshot(stored, para, 'w1', statusErr, true, false).error).toBeNull();
+    expect(selectParaSessionSnapshot(stored, para, 'w1', statusErr, true, true).error).toBe('session expired');
+    expect(selectParaSessionSnapshot(stored, para, 'w1', new Error(''), true, true).error).toBe('Para connection failed');
   });
 });

@@ -1,10 +1,10 @@
 'use client';
 
-import { useState, useCallback, useEffect, useMemo } from 'react';
+import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import { useAccount, useClient, useParaStatus } from '@getpara/react-sdk-lite';
 import type ParaWeb from '@getpara/web-sdk';
 import type { Wallet } from '@getpara/web-sdk';
-import { getUncompressedPublicKeyFromWallet, resolveEvmWallets } from '@miden-sdk/para';
+import { resolveEvmWallets } from '@miden-sdk/para';
 import { tryComputeEcdsaCommitmentHex, EcdsaFormat } from '@openzeppelin/miden-multisig-client';
 import { PARA_ENABLED } from '@/config/psm';
 import type { ExternalWalletState } from '@/wallets/types';
@@ -17,13 +17,83 @@ export const DISCONNECTED_PARA_SESSION: ExternalWalletState = {
   scheme: null,
 };
 
+export interface OwnedParaSessionState {
+  paraClient: ParaWeb | null;
+  walletId: string | null;
+  session: ExternalWalletState;
+  error: string | null;
+}
+
+const EMPTY_OWNED_STATE: OwnedParaSessionState = {
+  paraClient: null,
+  walletId: null,
+  session: DISCONNECTED_PARA_SESSION,
+  error: null,
+};
+
+type EmbeddedWalletCandidate = Pick<Wallet, 'id'> & {
+  type?: string;
+  publicKey?: string;
+  isExternal?: boolean;
+  isExternalConnectionOnly?: boolean;
+};
+
+export function filterEmbeddedEvmWallets(
+  paraClient: ParaWeb,
+  wallets: EmbeddedWalletCandidate[],
+): Wallet[] {
+  const embeddedOnly = wallets.filter(
+    (w) => !w.isExternal && !w.isExternalConnectionOnly,
+  );
+  if (embeddedOnly.length === 0) return [];
+  return resolveEvmWallets(paraClient, embeddedOnly);
+}
+
+function decodeBase64Url(segment: string): string {
+  const normalized = segment.replace(/-/g, '+').replace(/_/g, '/');
+  const padding = normalized.length % 4 === 0 ? '' : '='.repeat(4 - (normalized.length % 4));
+  return atob(normalized + padding);
+}
+
+export async function getParaPublicKey(
+  para: Pick<ParaWeb, 'issueJwt'>,
+  wallet: Pick<Wallet, 'id' | 'publicKey'>,
+): Promise<string> {
+  if (wallet.publicKey) {
+    return wallet.publicKey;
+  }
+  const { token } = await para.issueJwt();
+  const parts = token.split('.');
+  if (parts.length < 2 || !parts[1]) {
+    throw new Error('Got invalid jwt token');
+  }
+  const payload = JSON.parse(decodeBase64Url(parts[1])) as {
+    data?: { connectedWallets?: unknown };
+  };
+  const wallets = payload?.data?.connectedWallets;
+  if (!Array.isArray(wallets)) {
+    throw new Error('Got invalid jwt token');
+  }
+  const match = wallets.find(
+    (connected): connected is { id: string; publicKey?: string } =>
+      typeof connected === 'object' && connected !== null && 'id' in connected && connected.id === wallet.id,
+  );
+  if (!match) {
+    throw new Error('Wallet Not Found in jwt data');
+  }
+  if (!match.publicKey) {
+    throw new Error('Wallet in jwt data has no public key');
+  }
+  return match.publicKey;
+}
+
 export async function runParaSessionDerivation(
   paraClient: ParaWeb,
   wallet: Wallet,
   isCancelled: () => boolean,
   onSession: (next: ExternalWalletState) => void,
   onError: (message: string | null) => void,
-  derivePublicKey: typeof getUncompressedPublicKeyFromWallet = getUncompressedPublicKeyFromWallet,
+  derivePublicKey: typeof getParaPublicKey = getParaPublicKey,
 ): Promise<void> {
   try {
     const uncompressedPk = await derivePublicKey(paraClient, wallet);
@@ -44,54 +114,114 @@ export async function runParaSessionDerivation(
   } catch (err) {
     if (isCancelled()) return;
     onSession(DISCONNECTED_PARA_SESSION);
-    onError(err instanceof Error ? err.message : String(err));
+    const message = err instanceof Error ? err.message : String(err);
+    onError(message || 'Failed to derive Para wallet key');
   }
 }
 
-export function useParaSession() {
-  const [session, setSession] = useState<ExternalWalletState>(DISCONNECTED_PARA_SESSION);
-  const [derivationError, setDerivationError] = useState<string | null>(null);
+export function selectParaSessionSnapshot(
+  stored: OwnedParaSessionState,
+  paraClient: ParaWeb | null,
+  evmWalletId: string | null,
+  statusError: Error | null,
+  isReady: boolean,
+  paraEnabled: boolean,
+): {
+  session: ExternalWalletState;
+  walletId: string | null;
+  error: string | null;
+} {
+  const owned = paraClient !== null && evmWalletId !== null
+    && stored.paraClient === paraClient && stored.walletId === evmWalletId;
+  const session = owned ? stored.session : DISCONNECTED_PARA_SESSION;
+  const walletId = owned && stored.session.connected ? stored.walletId : null;
+  const derivationError = owned ? stored.error : null;
+  // Setup errors (!isReady) are reported by ParaModalWrapper when the user opens Para.
+  const runtimeStatusError = paraEnabled && isReady && statusError
+    ? (statusError.message || 'Para connection failed')
+    : null;
+  return {
+    session,
+    walletId,
+    error: derivationError || runtimeStatusError || null,
+  };
+}
 
-  const paraClient = useClient();
+export function useParaSession() {
+  const [stored, setStored] = useState<OwnedParaSessionState>(EMPTY_OWNED_STATE);
+
+  const paraClient = useClient() ?? null;
   const { isConnected, embedded } = useAccount();
-  const { error: statusError } = useParaStatus();
+  const { isReady, error: statusError } = useParaStatus();
 
   const evmWallets = useMemo(() => {
     if (!paraClient || !isConnected || !embedded.wallets?.length) return [];
-    return resolveEvmWallets(paraClient, embedded.wallets);
+    return filterEmbeddedEvmWallets(paraClient, embedded.wallets);
   }, [paraClient, isConnected, embedded.wallets]);
 
   const evmWallet = evmWallets[0] ?? null;
   const evmWalletId = evmWallet?.id ?? null;
+  const evmWalletPublicKey = evmWallet?.publicKey ?? null;
+
+  const evmWalletRef = useRef<Wallet | null>(evmWallet);
+  evmWalletRef.current = evmWallet;
 
   useEffect(() => {
-    if (!paraClient || !evmWallet || !evmWalletId) {
-      setSession(DISCONNECTED_PARA_SESSION);
-      setDerivationError(null);
+    const wallet = evmWalletRef.current;
+    if (!paraClient || !wallet || !evmWalletId) {
+      setStored(EMPTY_OWNED_STATE);
       return;
     }
+
+    setStored({
+      paraClient,
+      walletId: evmWalletId,
+      session: DISCONNECTED_PARA_SESSION,
+      error: null,
+    });
 
     let cancelled = false;
     void runParaSessionDerivation(
       paraClient,
-      evmWallet,
+      wallet,
       () => cancelled,
-      setSession,
-      setDerivationError,
+      (nextSession) => {
+        setStored((prev) => ({
+          paraClient,
+          walletId: evmWalletId,
+          session: nextSession,
+          error: prev.paraClient === paraClient && prev.walletId === evmWalletId ? prev.error : null,
+        }));
+      },
+      (nextError) => {
+        setStored((prev) => ({
+          paraClient,
+          walletId: evmWalletId,
+          session: prev.paraClient === paraClient && prev.walletId === evmWalletId ? prev.session : DISCONNECTED_PARA_SESSION,
+          error: nextError,
+        }));
+      },
     );
     return () => {
       cancelled = true;
     };
-  }, [paraClient, evmWallet, evmWalletId]);
+  }, [paraClient, evmWalletId, evmWalletPublicKey]);
 
-  const getWalletId = useCallback((): string | null => evmWalletId, [evmWalletId]);
+  const snapshot = selectParaSessionSnapshot(
+    stored,
+    paraClient,
+    evmWalletId,
+    statusError,
+    isReady,
+    PARA_ENABLED,
+  );
 
-  const error = derivationError ?? (PARA_ENABLED && statusError ? statusError.message : null);
+  const getWalletId = useCallback((): string | null => snapshot.walletId, [snapshot.walletId]);
 
   return {
-    session,
-    paraClient: paraClient ?? null,
-    error,
+    session: snapshot.session,
+    paraClient,
+    error: snapshot.error,
     getWalletId,
   };
 }
