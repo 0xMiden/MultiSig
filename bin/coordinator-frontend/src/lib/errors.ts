@@ -8,24 +8,25 @@ export class UserFacingError extends Error {
   override name = 'UserFacingError';
 }
 
-const MAX_ERROR_CHAIN_DEPTH = 4;
+const MAX_ERROR_CHAIN_NODES = 8;
 
-/** Walk an error and any wrapped `.error` / `.cause` objects (cycle-safe, bounded). */
+/** Walk an error and any wrapped `.error` / `.cause` objects (cycle-safe, bounded BFS). */
 function errorChain(err: unknown): object[] {
   const seen = new Set<object>();
+  const queue: unknown[] = [err];
   const chain: object[] = [];
-  let cur: unknown = err;
-  while (cur !== null && typeof cur === 'object' && !seen.has(cur) && chain.length < MAX_ERROR_CHAIN_DEPTH) {
+  while (queue.length > 0 && chain.length < MAX_ERROR_CHAIN_NODES) {
+    const cur = queue.shift();
+    if (cur === null || typeof cur !== 'object' || seen.has(cur)) continue;
     seen.add(cur);
     chain.push(cur);
     const wrapped: unknown = Reflect.get(cur, 'error');
     const cause: unknown = Reflect.get(cur, 'cause');
     if (wrapped !== null && typeof wrapped === 'object' && !seen.has(wrapped)) {
-      cur = wrapped;
-    } else if (cause !== null && typeof cause === 'object' && !seen.has(cause)) {
-      cur = cause;
-    } else {
-      break;
+      queue.push(wrapped);
+    }
+    if (cause !== null && typeof cause === 'object' && !seen.has(cause)) {
+      queue.push(cause);
     }
   }
   return chain;
@@ -111,8 +112,10 @@ export function classifyWalletError(
     return BREAD_CANNOT_SIGN;
   }
   const msg = errorText(err) ?? (err !== null && typeof err === 'object' ? '' : String(err));
-  const name = err !== null && typeof err === 'object' ? stringField(err, 'name') : '';
-  const lower = (msg + ' ' + name).toLowerCase();
+  const chain = err !== null && typeof err === 'object' ? errorChain(err) : [];
+  const names = chain.map((cur) => stringField(cur, 'name')).filter(Boolean);
+  const name = names[0] ?? '';
+  const lower = (msg + ' ' + names.join(' ')).toLowerCase();
 
   if (lower.includes('user cancelled') || lower.includes('user rejected') || lower.includes('user denied')) {
     return 'Signing was cancelled';

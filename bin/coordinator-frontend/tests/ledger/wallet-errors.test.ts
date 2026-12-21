@@ -75,6 +75,18 @@ describe('classifyWalletError: a Bread that cannot sign for a multisig', () => {
     expect(breadCannotSign(unauthorized, false)).toBe(false);
     expect(breadCannotSign(new Error('x'), true)).toBe(false);
   });
+
+  it('inspects both .error and .cause branches when both are present', () => {
+    const dualBranch = Object.assign(new Error('wrapper'), {
+      error: { message: 'uninformative inner error' },
+      cause: { code: 'INVALID_PARAMS', message: 'Invalid params' },
+    });
+    expect(breadCannotSign(dualBranch, true)).toBe(true);
+    const wrappedNotReady = Object.assign(new Error('outer'), {
+      error: { name: 'WalletNotReadyError', message: 'unavailable' },
+    });
+    expect(classifyWalletError(wrappedNotReady)).toBe('Wallet extension not detected. Please install the Bread browser extension.');
+  });
 });
 
 // A wallet extension rejects with objects from its own realm: not `instanceof Error` here.

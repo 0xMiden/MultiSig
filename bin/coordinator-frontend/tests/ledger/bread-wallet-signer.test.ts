@@ -217,13 +217,33 @@ describe('Bread requests through the released MidenWalletSigner', () => {
     await expect(signerOver(provider).signProposal!(proposal)).rejects.toThrow('another ECDSA key');
   });
 
-  it('resolves and verifies the ECDSA public key from Bread response when no explicit publicKey is supplied (32-byte key path)', async () => {
+  it('forwards Bread response publicKey when no explicit publicKey is supplied (64-byte signature without recovery byte)', async () => {
     const provider = bread();
     const signer = signerOver(provider, { omitPublicKey: true });
+    provider.requestGuardianAuth.mockImplementationOnce(async (request: { digest: string }) => ({
+      signature: (await rawSignature(request.digest)).slice(0, 64),
+      scheme: 'ecdsa',
+      publicKey: fromHex(key.publicKey),
+      signedCommitment: fromHex(request.digest),
+    }));
     const payload = RequestAuthPayload.fromRequest({ account_id: ACCOUNT_ID });
     const result = await signer.signRequest(ACCOUNT_ID, 1_700_000_000_000, payload, { guardianEndpoint: GUARDIAN });
     expect(fromHex(result)).toHaveLength(65);
     expect(signer.publicKey.toLowerCase()).toBe(key.publicKey.toLowerCase());
+  });
+
+  it('rejects a response publicKey that does not match the signer commitment when no explicit publicKey is supplied', async () => {
+    const provider = bread();
+    const signer = signerOver(provider, { omitPublicKey: true });
+    provider.requestGuardianAuth.mockImplementationOnce(async (request: { digest: string }) => ({
+      signature: await rawSignature(request.digest, otherKey),
+      scheme: 'ecdsa',
+      publicKey: fromHex(otherKey.publicKey),
+      signedCommitment: fromHex(request.digest),
+    }));
+    const payload = RequestAuthPayload.fromRequest({ account_id: ACCOUNT_ID });
+    await expect(signer.signRequest(ACCOUNT_ID, 1_700_000_000_000, payload, { guardianEndpoint: GUARDIAN }))
+      .rejects.toThrow('does not match the signer commitment');
   });
 
   it('a Bread without the requests is asked for a raw word, and its refusal reads as "update Bread"', async () => {

@@ -233,4 +233,22 @@ describe('cancelDecision (what discarding a proposal does once Guardian was aske
       message: 'Guardian could not be asked whether this proposal is being executed (Failed to fetch). It was not discarded; try again.',
     });
   });
+
+  it('reads cross-realm error objects and applies classifyError when provided', () => {
+    expect(cancelDecision({ error: { message: 'User rejected', code: 'USER_REJECTED' } })).toEqual({
+      kind: 'unresolved',
+      message: 'Guardian could not be asked whether this proposal is being executed (User rejected (USER_REJECTED)). It was not discarded; try again.',
+    });
+    expect(cancelDecision({ error: {} })).toEqual({
+      kind: 'unresolved',
+      message: 'Guardian could not be asked whether this proposal is being executed (Unknown error). It was not discarded; try again.',
+    });
+    expect(cancelDecision(
+      { error: guardianError(401, 'authentication_failed', 'bad sig') },
+      { classifyError: () => 'Update Bread.' },
+    )).toEqual({
+      kind: 'unresolved',
+      message: 'Update Bread.',
+    });
+  });
 });

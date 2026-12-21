@@ -78,17 +78,58 @@ describe('MultisigContext wiring for Bread', () => {
   });
 
   it('routes Bread registration, session, load, proposal, and offline signing failures through breadCannotSign', () => {
-    const innerCreateCatch = source.slice(
-      source.indexOf('} catch (guardianErr) {'),
-      source.indexOf('} finally {', source.indexOf('} catch (guardianErr) {')),
-    );
+    const sliceBetween = (from: string, to: string) => {
+      const s = source.indexOf(from);
+      expect(s, `missing marker: ${from}`).toBeGreaterThan(-1);
+      const e = source.indexOf(to, s);
+      expect(e, `missing end marker: ${to}`).toBeGreaterThan(s);
+      return source.slice(s, e);
+    };
+
+    const innerCreateCatch = sliceBetween('} catch (guardianErr) {', '} finally {');
     expect(innerCreateCatch).toContain('breadCannotSign(guardianErr');
     expect(innerCreateCatch).toContain('return false;');
+
+    const handleLoadBody = sliceBetween('console.error("Loading the account failed", err);', '} finally {');
+    expect(handleLoadBody).toContain('breadCannotSign(err, breadLacksDedicatedRequests("auth"))');
+    expect(handleLoadBody).toContain('throw olderBread ? new UserFacingError(BREAD_CANNOT_SIGN) : err;');
+
     expect(source).toContain('classifyError: (err) => (breadCannotSign(err, breadLacksAuthRef.current()) ? BREAD_CANNOT_SIGN : null)');
-    expect(source).toContain('breadCannotSign(result.error, breadLacksDedicatedRequests("auth"))');
-    expect(source).toContain('breadCannotSign(registerErr, lacksBreadAuth)');
-    expect(source).toContain('breadCannotSign(e, breadLacksDedicatedRequests("auth"))');
-    expect(source).toContain('classifyWalletError(e, { breadLacksDedicatedRequests: breadLacksDedicatedRequests("proposal") })');
-    expect(source).toContain('breadLacksDedicatedRequests("proposal")');
+
+    const retryBody = sliceBetween('const retryGuardianRegistration = useCallback(', 'const retryProposalVerification = useCallback(');
+    expect(retryBody).toContain('breadCannotSign(result.error, breadLacksDedicatedRequests("auth"))');
+
+    const connectBody = sliceBetween('const lacksBreadAuth = breadLacksDedicatedRequests("auth");', 'let refreshed:');
+    expect(connectBody).toContain('if (breadCannotSign(prepErr, lacksBreadAuth)) return fail(BREAD_CANNOT_SIGN);');
+    expect(connectBody).toContain('if (breadCannotSign(registerErr, lacksBreadAuth)) return fail(BREAD_CANNOT_SIGN);');
+    expect(connectBody).toContain('if (breadCannotSign(loadErr, lacksBreadAuth)) return fail(BREAD_CANNOT_SIGN);');
+
+    const connectPostLoad = sliceBetween('} catch (postLoadErr) {', 'const reloadedStale =');
+    expect(connectPostLoad).toContain('if (breadCannotSign(postLoadErr, lacksBreadAuth)) return fail(BREAD_CANNOT_SIGN);');
+
+    const runCreateBody = sliceBetween('const runProposalCreation = useCallback(', 'const handleCreateAddSignerProposal = useCallback(');
+    expect(runCreateBody).toContain('breadCannotSign(err, breadLacksDedicatedRequests("auth"))');
+    expect(runCreateBody).toContain('new UserFacingError(BREAD_CANNOT_SIGN)');
+
+    const signBody = sliceBetween('const handleSignProposal = useCallback(', 'const loadedAccountId =');
+    expect(signBody).toContain('authPhase === "auth" || err instanceof GuardianHttpError');
+    expect(signBody).toContain('breadLacksDedicatedRequests("auth")');
+    expect(signBody).toContain('breadLacksDedicatedRequests("proposal")');
+
+    const execBody = sliceBetween('const handleExecuteProposal = useCallback(', 'const unlockAccount = useCallback(');
+    expect(execBody).toContain('breadCannotSign(e, breadLacksDedicatedRequests("auth"))');
+
+    const offlineBody = sliceBetween('const handleSignProposalOffline = useCallback(', 'const handleImportProposal = useCallback(');
+    expect(offlineBody).toContain('classifyWalletError(e, { breadLacksDedicatedRequests: breadLacksDedicatedRequests("proposal") })');
+
+    const checkNotesBody = sliceBetween('latestPrivateNotes: () =>', 'committedAt:');
+    expect(checkNotesBody).toContain('breadCannotSign(err, breadLacksDedicatedRequests("auth"))');
+
+    const releaseBody = sliceBetween('const releaseLock = useCallback(', 'const handleExecuteProposal = useCallback(');
+    expect(releaseBody).toContain('breadCannotSign(err, breadLacksDedicatedRequests("auth"))');
+
+    const cancelBody = sliceBetween('const handleCancelProposal = useCallback(', 'const handleHideProposal = useCallback(');
+    expect(cancelBody).toContain('breadCannotSign(err, lacksBreadAuth)');
+    expect(cancelBody).toContain('breadCannotSign(err, breadLacksDedicatedRequests("auth"))');
   });
 });

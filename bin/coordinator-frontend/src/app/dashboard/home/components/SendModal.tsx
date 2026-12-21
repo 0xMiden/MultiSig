@@ -7,6 +7,7 @@ import { useDashboardUI } from "@/contexts/DashboardUIContext";
 import { useFaucetDecimals } from "@/hooks/useFaucetDecimals";
 import { formatTokenAmount, parseTokenAmount } from "@/lib/tokenAmounts";
 import { createSubmitGuard } from "@/lib/proposalActions";
+import { errorText } from "@/lib/errors";
 
 interface SendModalProps {
   open: boolean;
@@ -137,7 +138,7 @@ const SendModal = ({ open, onClose }: SendModalProps) => {
         }
       } catch (err) {
         if (openRef.current && submitRunRef.current === run && accountIdRef.current === startAccountId) {
-          setError(err instanceof Error ? err.message : "Failed to create send proposal");
+          setError(errorText(err) ?? "Failed to create send proposal");
         }
       }
     });
