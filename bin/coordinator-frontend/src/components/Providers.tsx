@@ -10,6 +10,7 @@ import { Toaster, toast } from 'sonner';
 import { store } from '../store';
 import { MultisigProvider, useMultisig } from '../contexts/MultisigContext';
 import { PARA_API_KEY, PARA_ENABLED, PARA_ENVIRONMENT } from '@/config/psm';
+import { resolveParaModalState } from '@/lib/paraModalState';
 import { LedgerPanel } from './LedgerPanel';
 import { SessionGrantDialog } from './SessionGrantDialog';
 
@@ -29,18 +30,25 @@ function LedgerPanelWrapper() {
   return <LedgerPanel ledger={ledger} busy={accountOperationBusy} />;
 }
 
-function ParaModalWrapper() {
+export function ParaModalWrapper() {
   const { paraModalOpen, closeParaModal } = useMultisig();
   const { isReady, error } = useParaStatus();
+  const modalState = resolveParaModalState({ paraModalOpen, isReady, error });
+  const errorMessage = modalState.action === 'error' ? modalState.message : null;
 
   useEffect(() => {
-    if (paraModalOpen && !isReady && error) {
-      toast.error(`Para is unavailable: ${error.message}`);
+    if (modalState.action === 'error' && errorMessage !== null) {
+      toast.error(`Para is unavailable: ${errorMessage}`);
+      closeParaModal();
+    } else if (modalState.action === 'pending') {
+      toast.info('Para is still initializing. Try again in a moment.');
       closeParaModal();
     }
-  }, [paraModalOpen, isReady, error, closeParaModal]);
+  }, [modalState.action, errorMessage, closeParaModal]);
 
-  if (!paraModalOpen || !isReady) return null;
+  // Keep ParaModal mounted once ready and toggle via isOpen so Para's close/reset
+  // lifecycle runs (clearing AUTH_IFRAME and PreloadIFrame's animation loop).
+  if (modalState.action !== 'render') return null;
   return <ParaModal isOpen={paraModalOpen} onClose={closeParaModal} />;
 }
 

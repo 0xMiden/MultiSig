@@ -3469,6 +3469,10 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
     setParaModalOpen(true);
   }, [accountOperationBusy]);
 
+  const closeParaModal = useCallback(() => {
+    setParaModalOpen(false);
+  }, []);
+
   // What consumers see: Guardian never finalizes a custom proposal, so the ones recorded as
   // executed are marked finalized here (markExecutedCustomProposals). Handlers keep reading
   // Guardian's own list.
@@ -3590,7 +3594,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       disconnectMidenWallet,
       openParaModal,
       paraModalOpen,
-      closeParaModal: () => setParaModalOpen(false),
+      closeParaModal,
 
     }),
     [
@@ -3605,6 +3609,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       startupGuardianConnecting,
       runAccountAction,
       openParaModal,
+      closeParaModal,
       ledger,
       setWalletSource,
       setLocalKeyScheme,
