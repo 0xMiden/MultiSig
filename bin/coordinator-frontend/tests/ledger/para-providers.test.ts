@@ -43,8 +43,11 @@ function inspectProvidersAst(filePath: string) {
   let waitForReadyExpr: string | null = null;
   let hasDisableEmbeddedModalTrue = false;
   let hasMemoParaModal = false;
-  let gatesWrapperOnParaEnabled = false;
-  let wrapperText = '';
+  let wrapperRenderCount = 0;
+  let gatedWrapperRenderCount = 0;
+  let wrapperNode: ts.FunctionDeclaration | null = null;
+  let errorBranchText = '';
+  let pendingBranchText = '';
 
   const visit = (node: ts.Node) => {
     if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
@@ -68,15 +71,19 @@ function inspectProvidersAst(filePath: string) {
       }
     }
     if (ts.isFunctionDeclaration(node) && node.name?.text === 'ParaModalWrapper') {
-      wrapperText = node.getText(sf);
+      wrapperNode = node;
     }
-    if (
-      ts.isBinaryExpression(node)
-      && node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken
-      && node.left.getText(sf) === 'PARA_ENABLED'
-      && node.right.getText(sf).includes('ParaModalWrapper')
-    ) {
-      gatesWrapperOnParaEnabled = true;
+    if (ts.isJsxSelfClosingElement(node) && ts.isIdentifier(node.tagName) && node.tagName.text === 'ParaModalWrapper') {
+      wrapperRenderCount += 1;
+      const parent = node.parent;
+      if (
+        ts.isBinaryExpression(parent)
+        && parent.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken
+        && parent.left.getText(sf) === 'PARA_ENABLED'
+        && parent.right === node
+      ) {
+        gatedWrapperRenderCount += 1;
+      }
     }
     if (ts.isJsxOpeningElement(node) && ts.isIdentifier(node.tagName) && node.tagName.text === 'ParaProvider') {
       for (const attr of node.attributes.properties) {
@@ -107,14 +114,34 @@ function inspectProvidersAst(filePath: string) {
     ts.forEachChild(node, visit);
   };
   visit(sf);
+
+  const wrapperText = wrapperNode ? (wrapperNode as ts.FunctionDeclaration).getText(sf) : '';
+  if (wrapperNode) {
+    const inspectBranches = (node: ts.Node) => {
+      if (ts.isIfStatement(node)) {
+        const cond = node.expression.getText(sf);
+        if (cond.includes("modalState.action === 'error'")) {
+          errorBranchText = node.thenStatement.getText(sf);
+        } else if (cond.includes("modalState.action === 'pending'")) {
+          pendingBranchText = node.thenStatement.getText(sf);
+        }
+      }
+      ts.forEachChild(node, inspectBranches);
+    };
+    inspectBranches(wrapperNode);
+  }
+
   return {
     hasStylesImport,
     hasDynamicParaImport,
     waitForReadyExpr,
     hasDisableEmbeddedModalTrue,
     hasMemoParaModal,
-    gatesWrapperOnParaEnabled,
+    wrapperRenderCount,
+    gatedWrapperRenderCount,
     wrapperText,
+    errorBranchText,
+    pendingBranchText,
   };
 }
 
@@ -134,11 +161,14 @@ describe('Para 3.32 provider and lockfile contract', () => {
     expect(ast.hasDisableEmbeddedModalTrue).toBe(true);
     expect(ast.hasDynamicParaImport).toBe(false);
     expect(ast.hasMemoParaModal).toBe(true);
-    expect(ast.gatesWrapperOnParaEnabled).toBe(true);
+    expect(ast.wrapperRenderCount).toBe(1);
+    expect(ast.gatedWrapperRenderCount).toBe(1);
     expect(ast.wrapperText).toContain("if (modalState.action !== 'render') return null;");
     expect(ast.wrapperText).toContain('<MemoParaModal isOpen={paraModalOpen} onClose={closeParaModal} />');
-    expect(ast.wrapperText).toMatch(/modalState\.action === 'error'[\s\S]*toast\.error\([\s\S]*closeParaModal\(\)/);
-    expect(ast.wrapperText).toMatch(/modalState\.action === 'pending'[\s\S]*toast\.info\([\s\S]*closeParaModal\(\)/);
+    expect(ast.errorBranchText).toContain('toast.error(');
+    expect(ast.errorBranchText).toContain('closeParaModal()');
+    expect(ast.pendingBranchText).toContain('toast.info(');
+    expect(ast.pendingBranchText).toContain('closeParaModal()');
   });
 
   it('handles pending, error, idle, and ready states without latching or unmounting the modal', () => {

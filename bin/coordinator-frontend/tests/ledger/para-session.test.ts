@@ -266,6 +266,17 @@ describe('filterEmbeddedEvmWallets', () => {
     ]);
     expect(wallets).toEqual([full]);
   });
+
+  it('rejects getWalletsByType records sharing an embedded id if flagged external, connection-only, or non-EVM', () => {
+    const para = (returned: unknown[]) => ({
+      getWalletsByType: vi.fn(() => returned),
+    }) as unknown as ParaWeb;
+    const input = [{ id: 'emb1', type: 'EVM' }];
+    expect(filterEmbeddedEvmWallets(para([{ id: 'emb1', type: 'EVM', isExternal: true }]), input)).toEqual([]);
+    expect(filterEmbeddedEvmWallets(para([{ id: 'emb1', type: 'EVM', isExternalConnectionOnly: true }]), input)).toEqual([]);
+    expect(filterEmbeddedEvmWallets(para([{ id: 'emb1', type: 'SOLANA' }]), input)).toEqual([]);
+    expect(filterEmbeddedEvmWallets(para([{ id: 'emb1' }]), input)).toEqual([]);
+  });
 });
 
 describe('selectParaSessionSnapshot', () => {
