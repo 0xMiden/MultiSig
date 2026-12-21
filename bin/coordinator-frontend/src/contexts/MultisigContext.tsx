@@ -790,7 +790,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
   }, [walletSource, ledger.signer, multisig, clearLoadedAccount]);
 
 
-  const { session: paraSession, paraClient, getWalletId, error: paraError } = useParaSession();
+  const { session: paraSession, paraClient, hasParaAccount, getWalletId, error: paraError } = useParaSession();
   const [midenWalletAdapter, setMidenWalletAdapter] = useState(
     () => new MidenWalletAdapter({ appName: "Miden Multisig" }),
   );
@@ -815,12 +815,16 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
   const wasParaConnected = useRef(false);
   useEffect(() => {
     if (accountOperationBusy || creatingRef.current || loadingAccountRef.current || opLock.current.holder !== null) return;
+    if (!hasParaAccount) {
+      wasParaConnected.current = false;
+      return;
+    }
     if (paraSession.connected && !wasParaConnected.current) {
       setWalletSource("para");
       if (paraModalOpen) setParaModalOpen(false);
+      wasParaConnected.current = true;
     }
-    wasParaConnected.current = paraSession.connected;
-  }, [paraSession.connected, paraModalOpen, accountOperationBusy, setWalletSource]);
+  }, [hasParaAccount, paraSession.connected, paraModalOpen, accountOperationBusy, setWalletSource]);
 
   const wasMidenConnected = useRef(false);
   useEffect(() => {
