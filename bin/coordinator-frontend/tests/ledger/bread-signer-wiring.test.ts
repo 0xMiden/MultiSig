@@ -157,9 +157,12 @@ describe('MultisigContext wiring for Bread', () => {
     expect(signBody).toContain('classifyWalletError(e, { breadLacksDedicatedRequests: lacks })');
 
     const execBody = sliceBetween('const handleExecuteProposal = useCallback(', 'const unlockAccount = useCallback(');
-    expect(execBody.indexOf('const pendingCandidate = isPendingCandidateError(err);')).toBeGreaterThan(-1);
-    expect(execBody.indexOf('const pendingCandidate = isPendingCandidateError(err);')).toBeLessThan(execBody.indexOf('breadCannotSignMessage('));
-    expect(execBody).toMatch(/breadCannotSignMessage\(e, breadLacksDedicatedRequests\("auth", multisigGuardian\(ms\)\)\)\s*\?\? describeExecutionError/);
+    const pendingIdx = execBody.indexOf('if (pendingCandidate) {');
+    const elseIdx = execBody.indexOf('} else {', pendingIdx);
+    expect(pendingIdx).toBeGreaterThan(-1);
+    expect(elseIdx).toBeGreaterThan(pendingIdx);
+    expect(execBody.slice(0, elseIdx)).not.toContain('breadCannotSignMessage(');
+    expect(execBody.slice(elseIdx)).toMatch(/breadCannotSignMessage\(e, breadLacksDedicatedRequests\("auth", multisigGuardian\(ms\)\)\)\s*\?\? describeExecutionError/);
 
     const offlineBody = sliceBetween('const handleSignProposalOffline = useCallback(', 'const handleImportProposal = useCallback(');
     expect(offlineBody).toContain('classifyWalletError(e, { breadLacksDedicatedRequests: breadLacksDedicatedRequests("proposal", ms) })');
