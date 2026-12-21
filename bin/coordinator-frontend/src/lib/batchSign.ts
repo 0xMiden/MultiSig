@@ -1,4 +1,4 @@
-import { errorText } from './errors';
+import { errorTextOrFallback } from './errors';
 
 export interface BatchFailure {
   id: string;
@@ -28,7 +28,7 @@ export async function signEach(
     } catch (error) {
       result.failed.push({
         id,
-        message: errorText(error) ?? (typeof error === 'string' || (error !== null && typeof error === 'object') ? 'Unknown error' : String(error)),
+        message: errorTextOrFallback(error, 'Unknown error'),
       });
     }
   }

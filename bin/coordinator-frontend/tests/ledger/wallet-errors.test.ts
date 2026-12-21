@@ -112,6 +112,13 @@ describe('classifyWalletError: a Bread that cannot sign for a multisig', () => {
       error: { message: 'Invalid signature' },
     });
     expect(classifyWalletError(wrappedBadSig)).toBe('Invalid signature format');
+    expect(classifyWalletError('WalletNotReadyError')).toBe('Wallet extension not detected. Please install the Bread browser extension.');
+    expect(classifyWalletError(new Error('WalletNotReadyError: unavailable'))).toBe('Wallet extension not detected. Please install the Bread browser extension.');
+    expect(classifyWalletError(new GuardianHttpError(500, 'Error', '{"message":"WalletNotReadyError"}'))).not.toContain('extension not detected');
+    expect(classifyWalletError({ name: '   ', cause: { name: 'SomeWalletError' } })).toBe('SomeWalletError');
+    expect(classifyWalletError({ name: '   ' })).toBe('Unknown wallet error');
+    expect(classifyWalletError(null)).toBe('Unknown wallet error');
+    expect(classifyWalletError(undefined)).toBe('Unknown wallet error');
     expect(classifyWalletError({ cause: { name: 'SomeWalletError' } })).toBe('SomeWalletError');
     const fromDedicated = Object.assign(new Error('Invalid params'), { code: 'INVALID_PARAMS' });
     markDedicatedRequestError(fromDedicated);

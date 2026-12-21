@@ -2,7 +2,7 @@ import { TransactionSummary } from '@miden-sdk/miden-sdk';
 import { GuardianHttpError, type AbandonStatus } from '@openzeppelin/guardian-client';
 import type { Multisig } from '@openzeppelin/miden-multisig-client';
 import { base64ToBytes } from './base64';
-import { errorText } from './errors';
+import { errorTextOrFallback } from './errors';
 
 /**
  * Execute pushes the delta to Guardian, which co-signs it and records it as
@@ -16,7 +16,7 @@ export function isPendingCandidateError(error: unknown): boolean {
   if (error instanceof GuardianHttpError && error.code === 'conflict_pending_delta') {
     return true;
   }
-  const message = errorText(error) ?? (typeof error === 'string' || (error !== null && typeof error === 'object') ? '' : String(error));
+  const message = errorTextOrFallback(error, '');
   // Pre-0.18 Guardian wording, kept for older deployments.
   return message.includes('non-canonical delta pending') || message.includes('ConflictPendingDelta');
 }
@@ -111,7 +111,7 @@ export async function findLockedCandidate(
       return { kind: 'found', candidate: { proposalId, nonce: proposal.nonce, lockedAt } };
     } catch (error) {
       if (error instanceof GuardianHttpError && error.code === 'delta_not_found') continue;
-      failure = errorText(error) ?? (typeof error === 'string' || (error !== null && typeof error === 'object') ? 'Unknown error' : String(error));
+      failure = errorTextOrFallback(error, 'Unknown error');
     }
   }
   return failure ? { kind: 'unknown', reason: failure } : { kind: 'none' };
@@ -232,8 +232,7 @@ export function cancelDecision(
   if (result.error instanceof GuardianHttpError && result.error.code === 'delta_not_found') return { kind: 'discard' };
   const classified = options.classifyError?.(result.error);
   if (classified) return { kind: 'unresolved', message: classified };
-  const reason = errorText(result.error)
-    ?? (typeof result.error === 'string' || (result.error !== null && typeof result.error === 'object') ? 'Unknown error' : String(result.error));
+  const reason = errorTextOrFallback(result.error, 'Unknown error');
   return {
     kind: 'unresolved',
     message: `Guardian could not be asked whether this proposal is being executed (${reason}). It was not discarded; try again.`,

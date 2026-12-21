@@ -28,7 +28,7 @@ import {
   type MidenClient,
 } from '@miden-sdk/miden-sdk';
 import type { SignerInfo } from '@/types/psm';
-import { rememberSignerShowsSessionGrant } from './breadRequests';
+import { rememberSignerCapabilities, rememberSignerShowsSessionGrant } from './breadRequests';
 import type { WalletSource } from '@/wallets/types';
 import { normalizeCommitment } from '@/lib/helpers';
 import { LOCAL_KEYS_ENABLED, PARA_ENABLED, MIDEN_NETWORK, MIDEN_REGISTRATION_CODE, MIDEN_RPC_URL } from '@/config/psm';
@@ -126,6 +126,10 @@ export function createSigner(
   if (external?.walletSource === 'miden-wallet' && external.midenWalletContext) {
     const ctx = external.midenWalletContext;
     const signer = new MidenWalletSigner(ctx.wallet, ctx.commitment, ctx.scheme, undefined, ctx.publicKey);
+    rememberSignerCapabilities(signer, {
+      auth: Boolean(ctx.wallet.requestGuardianAuth),
+      proposal: Boolean(ctx.wallet.requestProposalApproval),
+    });
     // Bread shows a session grant itself when it signs it through its dedicated request.
     if (ctx.wallet.requestGuardianAuth) rememberSignerShowsSessionGrant(signer);
     return signer;

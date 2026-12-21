@@ -5,7 +5,10 @@ import {
   breadDedicatedRequests,
   breadRequestProvider,
   breadRequestProviders,
+  copySignerCapabilities,
+  getSignerCapabilities,
   hasBreadRequest,
+  rememberSignerCapabilities,
   signerShowsSessionGrant,
   rememberSignerShowsSessionGrant,
 } from '../../src/lib/breadRequests';
@@ -210,5 +213,16 @@ describe('Bread dedicated requests: session grant shown by the wallet', () => {
     rememberSignerShowsSessionGrant(marked);
     expect(signerShowsSessionGrant(marked)).toBe(true);
     expect(signerShowsSessionGrant({})).toBe(false);
+  });
+
+  it('snapshots dedicated request capabilities onto signers and multisig instances', () => {
+    const signer = {};
+    const ms = {};
+    expect(getSignerCapabilities(signer)).toBeUndefined();
+    rememberSignerCapabilities(signer, { auth: false, proposal: true });
+    copySignerCapabilities(signer, ms);
+    expect(getSignerCapabilities(signer)).toEqual({ auth: false, proposal: true });
+    expect(getSignerCapabilities(ms)).toEqual({ auth: false, proposal: true });
+    expect(getSignerCapabilities({})).toBeUndefined();
   });
 });

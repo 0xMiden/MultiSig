@@ -165,3 +165,24 @@ export function rememberSignerShowsSessionGrant(signer: object): void {
 export function signerShowsSessionGrant(signer: object): boolean {
   return showsSessionGrant.has(signer);
 }
+
+export interface BreadRequestCapabilities {
+  auth: boolean;
+  proposal: boolean;
+}
+
+/** Dedicated request capabilities captured when a Bread signer was constructed. */
+const signerCapabilities = new WeakMap<object, BreadRequestCapabilities>();
+
+export function rememberSignerCapabilities(target: object, capabilities: BreadRequestCapabilities): void {
+  signerCapabilities.set(target, capabilities);
+}
+
+export function getSignerCapabilities(target: object | null | undefined): BreadRequestCapabilities | undefined {
+  return target ? signerCapabilities.get(target) : undefined;
+}
+
+export function copySignerCapabilities(from: object | null | undefined, to: object | null | undefined): void {
+  const caps = getSignerCapabilities(from);
+  if (caps && to) signerCapabilities.set(to, caps);
+}

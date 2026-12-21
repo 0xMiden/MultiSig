@@ -11,7 +11,7 @@ export class UserFacingError extends Error {
 const MAX_ERROR_CHAIN_NODES = 8;
 
 /** Walk an error and any wrapped `.error` / `.cause` objects (cycle-safe, bounded BFS). */
-function errorChain(err: unknown): object[] {
+export function errorChain(err: unknown): object[] {
   const seen = new Set<object>();
   const queue: unknown[] = [err];
   const chain: object[] = [];
@@ -57,6 +57,11 @@ export function errorText(err: unknown): string | null {
     return code.trim() ? `${message} (${code})` : message;
   }
   return null;
+}
+
+/** Return `errorText(err)`, or `fallback` when empty/blank, nullish, or object-like. */
+export function errorTextOrFallback(err: unknown, fallback: string): string {
+  return errorText(err) ?? (err == null || typeof err === 'string' || typeof err === 'object' ? fallback : String(err));
 }
 
 export function formatError(err: unknown, prefix?: string): string {
@@ -130,12 +135,11 @@ export function classifyWalletError(
 ): string {
   const breadMessage = breadCannotSignMessage(err, options.breadLacksDedicatedRequests ?? false);
   if (breadMessage) return breadMessage;
-  const msg = errorText(err) ?? (typeof err === 'string' || (err !== null && typeof err === 'object') ? '' : String(err));
+  const msg = errorTextOrFallback(err, '');
   const chain = err !== null && typeof err === 'object' ? errorChain(err) : [];
   const walletChain = chain.filter((cur) => !(cur instanceof GuardianHttpError));
-  const walletNames = walletChain.map((cur) => stringField(cur, 'name')).filter(Boolean);
-  const allNames = chain.map((cur) => stringField(cur, 'name')).filter(Boolean);
-  const fallbackName = err !== null && typeof err === 'object' ? stringField(err, 'name') || (allNames[0] ?? '') : '';
+  const allNames = chain.map((cur) => stringField(cur, 'name').trim()).filter(Boolean);
+  const fallbackName = err !== null && typeof err === 'object' ? stringField(err, 'name').trim() || (allNames[0] ?? '') : '';
   const walletLower = typeof err === 'string'
     ? msg.toLowerCase()
     : walletChain.flatMap((cur) => [stringField(cur, 'message'), stringField(cur, 'name')]).join(' ').toLowerCase();
@@ -144,7 +148,7 @@ export function classifyWalletError(
     return 'Signing was cancelled';
   }
   if (
-    walletNames.some((n) => n.toLowerCase().includes('walletnotready'))
+    walletLower.includes('walletnotready')
     || walletLower.includes('not detected')
     || walletLower.includes('not found')
     || walletLower.includes('not installed')
@@ -167,7 +171,7 @@ export function classifyWalletError(
  */
 export function describeExecutionError(err: unknown, prefix: string): string {
   console.error(`${prefix}:`, err);
-  const raw = errorText(err) ?? (typeof err === 'string' || (err !== null && typeof err === 'object') ? '' : String(err));
+  const raw = errorTextOrFallback(err, '');
   const lower = raw.toLowerCase();
 
   if (lower.includes('transaction expired')) {

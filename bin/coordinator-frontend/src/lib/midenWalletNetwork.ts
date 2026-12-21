@@ -1,4 +1,5 @@
 import type { WalletAdapterNetwork } from '@miden-sdk/miden-wallet-adapter-base';
+import { errorChain, errorTextOrFallback } from './errors';
 import type { MidenNetwork } from './midenNetwork';
 
 /**
@@ -27,9 +28,17 @@ export function walletNetworkFor(network: MidenNetwork): WalletAdapterNetwork {
 const NETWORK_NOT_GRANTED = 'NETWORK_NOT_GRANTED';
 
 /** A Miden Wallet connection error as the user should read it. */
-export function walletConnectErrorMessage(err: Error, network: MidenNetwork): string {
-  const message = err.message || err.name || 'Unknown wallet error';
-  if (message.includes(NETWORK_NOT_GRANTED)) {
+export function walletConnectErrorMessage(err: unknown, network: MidenNetwork): string {
+  const rawName = err !== null && typeof err === 'object' ? Reflect.get(err, 'name') : undefined;
+  const fallbackName = typeof rawName === 'string' ? rawName.trim() : '';
+  const message = errorTextOrFallback(err, '') || fallbackName || 'Unknown wallet error';
+  const chainText = err !== null && typeof err === 'object'
+    ? errorChain(err)
+      .flatMap((cur) => [Reflect.get(cur, 'message'), Reflect.get(cur, 'code'), Reflect.get(cur, 'name')])
+      .filter((value): value is string => typeof value === 'string')
+      .join(' ')
+    : message;
+  if (message.includes(NETWORK_NOT_GRANTED) || chainText.includes(NETWORK_NOT_GRANTED)) {
     return `Your Miden Wallet is not on ${network}. Switch it to ${network} and connect again.`;
   }
   return message;

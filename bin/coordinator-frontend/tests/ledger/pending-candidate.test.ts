@@ -171,6 +171,10 @@ describe('findLockedCandidate', () => {
   it('reports unknown rather than guessing when Guardian cannot be asked', async () => {
     const offline = withDeltas({ 1: () => Promise.reject(new Error('offline')) });
     await expect(findLockedCandidate(offline, [{ id: '0xa', nonce: 1 }])).resolves.toMatchObject({ kind: 'unknown' });
+    await expect(findLockedCandidate(withDeltas({ 1: () => Promise.reject('') }), [{ id: '0xa', nonce: 1 }])).resolves.toEqual({ kind: 'unknown', reason: 'Unknown error' });
+    await expect(findLockedCandidate(withDeltas({ 1: () => Promise.reject('   ') }), [{ id: '0xa', nonce: 1 }])).resolves.toEqual({ kind: 'unknown', reason: 'Unknown error' });
+    await expect(findLockedCandidate(withDeltas({ 1: () => Promise.reject(null) }), [{ id: '0xa', nonce: 1 }])).resolves.toEqual({ kind: 'unknown', reason: 'Unknown error' });
+    await expect(findLockedCandidate(withDeltas({ 1: () => Promise.reject(undefined) }), [{ id: '0xa', nonce: 1 }])).resolves.toEqual({ kind: 'unknown', reason: 'Unknown error' });
     await expect(findLockedCandidate({ accountId: '0xacc' }, [{ id: '0xa', nonce: 1 }])).resolves.toMatchObject({ kind: 'unknown' });
     const noTime = withDeltas({ 1: async () => ({ status: { status: 'candidate' } }) });
     await expect(findLockedCandidate(noTime, [{ id: '0xa', nonce: 1 }])).resolves.toMatchObject({ kind: 'unknown' });

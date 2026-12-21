@@ -58,17 +58,21 @@ function hasDisabledJsxProp(openingTag: string): boolean {
 
 describe('signEach', () => {
   it('reads cross-realm rejection objects via errorText instead of [object Object]', async () => {
-    const result = await signEach(['a', 'b', 'c', 'd'], async (id) => {
+    const result = await signEach(['a', 'b', 'c', 'd', 'e', 'f'], async (id) => {
       if (id === 'a') throw { message: 'User rejected the request', code: 'USER_REJECTED' };
       if (id === 'b') throw {};
       if (id === 'c') throw '';
-      throw '   ';
+      if (id === 'd') throw '   ';
+      if (id === 'e') throw null;
+      throw undefined;
     });
     expect(result.failed).toEqual([
       { id: 'a', message: 'User rejected the request (USER_REJECTED)' },
       { id: 'b', message: 'Unknown error' },
       { id: 'c', message: 'Unknown error' },
       { id: 'd', message: 'Unknown error' },
+      { id: 'e', message: 'Unknown error' },
+      { id: 'f', message: 'Unknown error' },
     ]);
   });
 
@@ -228,8 +232,8 @@ describe('MultisigContext and login page session guards', () => {
     expect(useMidenWalletSrc).toContain('const adapterGen = ++adapterGenRef.current;');
     for (const [start, end] of [
       ['const handleConnect = (address: string) => {', 'const handleDisconnect = () => {'],
-      ['const handleDisconnect = () => {', 'const handleError = (err: Error) => {'],
-      ['const handleError = (err: Error) => {', "adapter.on('connect', handleConnect);"],
+      ['const handleDisconnect = () => {', 'const handleError = (err: unknown) => {'],
+      ['const handleError = (err: unknown) => {', "adapter.on('connect', handleConnect);"],
     ] as const) {
       const handler = useMidenWalletSrc.slice(useMidenWalletSrc.indexOf(start), useMidenWalletSrc.indexOf(end));
       expect(handler).toContain('if (adapterGenRef.current !== adapterGen) return;');
