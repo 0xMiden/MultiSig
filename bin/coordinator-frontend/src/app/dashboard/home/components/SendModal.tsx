@@ -52,13 +52,16 @@ const SendModal = ({ open, onClose }: SendModalProps) => {
   const isSendingPrivately =
     isPrivate && privateSendProgress.step !== "idle" && privateSendProgress.step !== "error";
 
+  const sent = success || privateSendProgress.step === "done";
   const closeAndReset = useCallback(() => {
     submitRunRef.current += 1;
     setSuccess(false);
     setError(null);
     resetPrivateSendProgress();
+    // A send that went through must not come back filled in, ready to be sent a second time.
+    if (sent) setFormData({ recipientId: "", amount: "", faucetId: "" });
     onClose();
-  }, [onClose, resetPrivateSendProgress]);
+  }, [onClose, resetPrivateSendProgress, sent]);
   const closeAndResetRef = useRef(closeAndReset);
   closeAndResetRef.current = closeAndReset;
 
