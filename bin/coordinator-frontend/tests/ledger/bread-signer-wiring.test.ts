@@ -104,7 +104,9 @@ describe('MultisigContext wiring for Bread', () => {
     const retryBody = sliceBetween('const retryGuardianRegistration = useCallback(', 'const retryProposalVerification = useCallback(');
     expect(retryBody).toMatch(/setError\(\s*breadCannotSignMessage\(result\.error, breadLacksDedicatedRequests\("auth", multisigGuardian\(ms\)\)\)\s*\?\?/);
 
-    const connectBody = sliceBetween('const activeMsLacksBreadAuth = breadLacksDedicatedRequests("auth", previousGuardianClient);', 'let refreshed:');
+    const connectBody = sliceBetween('const rollbackActiveMs = () => {', 'let refreshed:');
+    expect(connectBody).toMatch(/activeMs\.setGuardianClient\(previousGuardianClient\);\s*copySignerCapabilities\(activeMs, previousGuardianClient\);/);
+    expect(connectBody).toContain('const activeMsLacksBreadAuth = breadLacksDedicatedRequests("auth", activeMs);');
     expect(connectBody).toContain('clientSignerLacksBreadAuth = breadLacksDedicatedRequests("auth", clientSigner);');
     expect(connectBody).toMatch(/activeMs\.setGuardianClient\(msClient\.guardianClient\);\s*copySignerCapabilities\(activeMs, msClient\.guardianClient\);/);
     expect(connectBody).toMatch(/const breadMsg = breadCannotSignMessage\(prepErr, clientSignerLacksBreadAuth\);\s*if \(breadMsg\) return fail\(breadMsg\);/);
@@ -171,8 +173,7 @@ describe('MultisigContext wiring for Bread', () => {
     expect(releaseBody).toMatch(/setError\(\s*breadCannotSignMessage\(err, breadLacksDedicatedRequests\("auth", multisigGuardian\(ms\)\)\)\s*\?\?/);
 
     const cancelBody = sliceBetween('const handleCancelProposal = useCallback(', 'const handleHideProposal = useCallback(');
-    expect(cancelBody).toContain('const lacksBreadAuth = breadLacksDedicatedRequests("auth", multisigGuardian(ms));');
-    expect(cancelBody).toContain('classifyError: (err) => breadCannotSignMessage(err, lacksBreadAuth)');
+    expect(cancelBody).toContain('classifyError: (err) => breadCannotSignMessage(err, breadLacksDedicatedRequests("auth", multisigGuardian(ms)))');
     expect(cancelBody).toMatch(/toast\.error\(\s*breadCannotSignMessage\(err, breadLacksDedicatedRequests\("auth", multisigGuardian\(ms\)\)\)\s*\?\?/);
   });
 });

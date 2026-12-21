@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GuardianSessionsUnsupportedError, SessionGrantDeclinedError } from '@openzeppelin/miden-multisig-client';
 import { GuardianHttpError } from '@openzeppelin/guardian-client';
-import { getSignerCapabilities, rememberSignerCapabilities } from '../../src/lib/breadRequests';
+import { copySignerCapabilities, getSignerCapabilities, rememberSignerCapabilities } from '../../src/lib/breadRequests';
 import {
   GUARDIAN_NOT_COSIGNER_MESSAGE,
   GuardianSessionManager,
@@ -123,13 +123,41 @@ describe('GuardianSessionManager', () => {
     const client = guardian();
     const initial = signer();
     rememberSignerCapabilities(initial, { auth: false, proposal: false });
+    copySignerCapabilities(initial, client);
     const replacement = signer();
     rememberSignerCapabilities(replacement, { auth: true, proposal: false });
 
     const failing = manager({ start: async () => { throw new Error('declined'); } });
     await failing.sessions.setWallet('miden-wallet|0xabc|https://g');
     await failing.sessions.ensure(client as never, replacement);
-    expect(getSignerCapabilities(client)).toBeUndefined();
+    expect(getSignerCapabilities(client)).toEqual({ auth: false, proposal: false });
+
+    let finishStale!: (value: unknown) => void;
+    let startedStale!: () => void;
+    const staleStarted = new Promise<void>((resolve) => { startedStale = resolve; });
+    let startCalls = 0;
+    const stale = manager({
+      start: () => {
+        startCalls += 1;
+        if (startCalls === 1) {
+          startedStale();
+          return new Promise((resolve) => { finishStale = resolve; });
+        }
+        return Promise.resolve(session('newer'));
+      },
+    });
+    await stale.sessions.setWallet('miden-wallet|0xabc|https://g');
+    const pendingStale = stale.sessions.ensure(client as never, replacement);
+    await staleStarted;
+    await stale.sessions.endAll();
+    const newer = signer();
+    rememberSignerCapabilities(newer, { auth: false, proposal: true });
+    await stale.sessions.setWallet('miden-wallet|0xdef|https://g');
+    await stale.sessions.ensure(client as never, newer);
+    expect(getSignerCapabilities(client)).toEqual({ auth: false, proposal: true });
+    finishStale(session('stale'));
+    await pendingStale;
+    expect(getSignerCapabilities(client)).toEqual({ auth: false, proposal: true });
 
     const ok = manager({ start: async () => session('a') });
     await ok.sessions.setWallet('miden-wallet|0xabc|https://g');

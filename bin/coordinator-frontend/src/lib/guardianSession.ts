@@ -241,7 +241,6 @@ export class GuardianSessionManager {
       if (current()) this.deps.onState(failure(error, this.deps.classifyError, signer));
       return;
     }
-    if (session) copySignerCapabilities(signer, guardian);
     if (!current()) {
       // The wallet changed (or logout) while this ran: never keep it.
       if (session) {
@@ -250,7 +249,10 @@ export class GuardianSessionManager {
       }
       return;
     }
-    if (session) this.sessions.set(guardian, session);
+    if (session) {
+      this.sessions.set(guardian, session);
+      copySignerCapabilities(signer, guardian);
+    }
     this.report();
   }
 

@@ -1201,7 +1201,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
               repointedActiveMs = false;
             }
           };
-          const activeMsLacksBreadAuth = breadLacksDedicatedRequests("auth", previousGuardianClient);
+          const activeMsLacksBreadAuth = breadLacksDedicatedRequests("auth", activeMs);
           let clientSignerLacksBreadAuth = activeMsLacksBreadAuth;
           setRegisteringOnGuardian(true);
           try {
@@ -2852,7 +2852,6 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         // transaction landed, or that Guardian may still land (cancelDecision). Releasing the
         // account lock is harmless and idempotent when there is none.
         let decision: ReturnType<typeof cancelDecision> = { kind: "discard" };
-        const lacksBreadAuth = breadLacksDedicatedRequests("auth", multisigGuardian(ms));
         if (proposal) {
           decision = cancelDecision(
             await releasePendingCandidate(ms, { nonce: proposal.nonce, proposalId }, {
@@ -2860,7 +2859,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
               timeoutMs: 16_000,
               cancelled: () => !stillCurrent(),
             }).then((outcome) => ({ outcome }), (error: unknown) => ({ error })),
-            { classifyError: (err) => breadCannotSignMessage(err, lacksBreadAuth) },
+            { classifyError: (err) => breadCannotSignMessage(err, breadLacksDedicatedRequests("auth", multisigGuardian(ms))) },
           );
         }
         // The user moved to another account meanwhile: record nothing on this one's screen.
