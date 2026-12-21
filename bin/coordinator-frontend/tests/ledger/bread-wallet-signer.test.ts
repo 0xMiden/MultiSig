@@ -57,14 +57,17 @@ describe('Bread requests through the released MidenWalletSigner', () => {
   }
 
   /** The signer as `MultisigContext` has `createSigner` build it for Bread. */
-  function signerOver(provider: { signBytes: (data: Bytes, kind: 'word' | 'signingInputs') => Promise<Bytes> }) {
+  function signerOver(
+    provider: { signBytes: (data: Bytes, kind: 'word' | 'signingInputs') => Promise<Bytes> },
+    options: { omitPublicKey?: boolean } = {},
+  ) {
     const signer = createSigner(null, 'ecdsa', {
       walletSource: 'miden-wallet',
       midenWalletContext: {
         wallet: { signBytes: provider.signBytes, ...breadDedicatedRequests(provider) },
         commitment: key.commitment,
         scheme: 'ecdsa',
-        publicKey: key.publicKey,
+        publicKey: options.omitPublicKey ? undefined : key.publicKey,
       },
     });
     if (!(signer instanceof MidenWalletSigner)) throw new Error('createSigner did not build a MidenWalletSigner');
@@ -212,6 +215,15 @@ describe('Bread requests through the released MidenWalletSigner', () => {
       signedCommitment: fromHex(commitment),
     });
     await expect(signerOver(provider).signProposal!(proposal)).rejects.toThrow('another ECDSA key');
+  });
+
+  it('resolves and verifies the ECDSA public key from Bread response when no explicit publicKey is supplied (32-byte key path)', async () => {
+    const provider = bread();
+    const signer = signerOver(provider, { omitPublicKey: true });
+    const payload = RequestAuthPayload.fromRequest({ account_id: ACCOUNT_ID });
+    const result = await signer.signRequest(ACCOUNT_ID, 1_700_000_000_000, payload, { guardianEndpoint: GUARDIAN });
+    expect(fromHex(result)).toHaveLength(65);
+    expect(signer.publicKey.toLowerCase()).toBe(key.publicKey.toLowerCase());
   });
 
   it('a Bread without the requests is asked for a raw word, and its refusal reads as "update Bread"', async () => {

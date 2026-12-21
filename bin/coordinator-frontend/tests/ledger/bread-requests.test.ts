@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   breadDedicatedRequests,
   breadRequestProvider,
+  breadRequestProviders,
+  hasBreadRequest,
   signerShowsSessionGrant,
   rememberSignerShowsSessionGrant,
 } from '../../src/lib/breadRequests';
@@ -88,6 +90,34 @@ describe('Bread dedicated requests: calls and answers', () => {
     await expect(requests.requestProposalApproval!(approvalRequest)).rejects.toBe(refusal);
   });
 
+  it('converts synchronous provider throws into rejected promises', async () => {
+    const boom = new Error('sync boom');
+    const requests = breadDedicatedRequests({
+      requestGuardianAuth: () => { throw boom; },
+    });
+    await expect(requests.requestGuardianAuth!(authRequest)).rejects.toBe(boom);
+  });
+
+  it('resolves each method independently across fallback providers', async () => {
+    const adapter = {
+      requestGuardianAuth: vi.fn(async function (this: unknown) {
+        expect(this).toBe(adapter);
+        return ecdsaAnswer();
+      }),
+    };
+    const injected = {
+      requestMultisigProposalApproval: vi.fn(async function (this: unknown) {
+        expect(this).toBe(injected);
+        return ecdsaAnswer();
+      }),
+    };
+    const requests = breadDedicatedRequests(adapter, injected);
+    await requests.requestGuardianAuth!(authRequest);
+    await requests.requestProposalApproval!(approvalRequest);
+    expect(adapter.requestGuardianAuth).toHaveBeenCalledTimes(1);
+    expect(injected.requestMultisigProposalApproval).toHaveBeenCalledTimes(1);
+  });
+
   it('refuses an answer that is not the expected bytes', async () => {
     const answerWith = (answer: unknown) =>
       breadDedicatedRequests({ requestGuardianAuth: async () => answer }).requestGuardianAuth!(authRequest);
@@ -116,6 +146,21 @@ describe('Bread dedicated requests: which provider', () => {
     expect(breadRequestProvider({ signBytes: vi.fn() }, undefined)).toBeUndefined();
     expect(breadRequestProvider(null, {})).toBeUndefined();
     expect(breadRequestProvider(null, { midenWallet: null })).toBeUndefined();
+  });
+
+  it('falls back to window.miden when window.midenWallet is absent', () => {
+    const injected = { requestGuardianAuth: vi.fn() };
+    expect(breadRequestProvider({ signBytes: vi.fn() }, { miden: injected })).toBe(injected);
+    expect(breadRequestProviders({ signBytes: vi.fn() }, { miden: injected })).toEqual([{ signBytes: expect.any(Function) }, injected]);
+    expect(hasBreadRequest({ signBytes: vi.fn() }, 'requestGuardianAuth', { miden: injected })).toBe(true);
+    expect(hasBreadRequest({ signBytes: vi.fn() }, 'requestMultisigProposalApproval', { miden: injected })).toBe(false);
+  });
+
+  it('checks proposal approval and guardian auth independently with hasBreadRequest', () => {
+    const authOnly = { requestGuardianAuth: vi.fn() };
+    expect(hasBreadRequest(authOnly, 'requestGuardianAuth', {})).toBe(true);
+    expect(hasBreadRequest(authOnly, 'requestMultisigProposalApproval', {})).toBe(false);
+    expect(hasBreadRequest(authOnly, 'requestMultisigProposalApproval', { midenWallet: { requestMultisigProposalApproval: vi.fn() } })).toBe(true);
   });
 
   it('reads globalThis.window by default', () => {
