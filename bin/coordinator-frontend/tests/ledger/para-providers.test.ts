@@ -42,6 +42,9 @@ function inspectProvidersAst(filePath: string) {
   let hasDynamicParaImport = false;
   let waitForReadyExpr: string | null = null;
   let hasDisableEmbeddedModalTrue = false;
+  let hasMemoParaModal = false;
+  let gatesWrapperOnParaEnabled = false;
+  let wrapperText = '';
 
   const visit = (node: ts.Node) => {
     if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
@@ -57,6 +60,23 @@ function inspectProvidersAst(filePath: string) {
       && node.arguments[0].text === '@getpara/react-sdk-lite'
     ) {
       hasDynamicParaImport = true;
+    }
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === 'MemoParaModal') {
+      const initText = node.initializer?.getText(sf) ?? '';
+      if (initText === 'React.memo(ParaModal)' || initText === 'memo(ParaModal)') {
+        hasMemoParaModal = true;
+      }
+    }
+    if (ts.isFunctionDeclaration(node) && node.name?.text === 'ParaModalWrapper') {
+      wrapperText = node.getText(sf);
+    }
+    if (
+      ts.isBinaryExpression(node)
+      && node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken
+      && node.left.getText(sf) === 'PARA_ENABLED'
+      && node.right.getText(sf).includes('ParaModalWrapper')
+    ) {
+      gatesWrapperOnParaEnabled = true;
     }
     if (ts.isJsxOpeningElement(node) && ts.isIdentifier(node.tagName) && node.tagName.text === 'ParaProvider') {
       for (const attr of node.attributes.properties) {
@@ -87,7 +107,15 @@ function inspectProvidersAst(filePath: string) {
     ts.forEachChild(node, visit);
   };
   visit(sf);
-  return { hasStylesImport, hasDynamicParaImport, waitForReadyExpr, hasDisableEmbeddedModalTrue };
+  return {
+    hasStylesImport,
+    hasDynamicParaImport,
+    waitForReadyExpr,
+    hasDisableEmbeddedModalTrue,
+    hasMemoParaModal,
+    gatesWrapperOnParaEnabled,
+    wrapperText,
+  };
 }
 
 describe('Para 3.32 provider and lockfile contract', () => {
@@ -100,15 +128,22 @@ describe('Para 3.32 provider and lockfile contract', () => {
     expect(css).toContain('--para-color-background');
   });
 
-  it('never blocks the app on waitForReady and disables the duplicate embedded modal', () => {
+  it('never blocks the app on waitForReady, disables duplicate modal, and wires ParaModalWrapper safely', () => {
     const ast = inspectProvidersAst(resolve(ROOT, 'src/components/Providers.tsx'));
     expect(ast.waitForReadyExpr).toBe('false');
     expect(ast.hasDisableEmbeddedModalTrue).toBe(true);
     expect(ast.hasDynamicParaImport).toBe(false);
+    expect(ast.hasMemoParaModal).toBe(true);
+    expect(ast.gatesWrapperOnParaEnabled).toBe(true);
+    expect(ast.wrapperText).toContain("if (modalState.action !== 'render') return null;");
+    expect(ast.wrapperText).toContain('<MemoParaModal isOpen={paraModalOpen} onClose={closeParaModal} />');
+    expect(ast.wrapperText).toMatch(/modalState\.action === 'error'[\s\S]*toast\.error\([\s\S]*closeParaModal\(\)/);
+    expect(ast.wrapperText).toMatch(/modalState\.action === 'pending'[\s\S]*toast\.info\([\s\S]*closeParaModal\(\)/);
   });
 
-  it('handles pending, error, and ready states without latching or unmounting the modal', () => {
+  it('handles pending, error, idle, and ready states without latching or unmounting the modal', () => {
     expect(resolveParaModalState({ paraModalOpen: false, isReady: false, error: null })).toEqual({ action: 'idle' });
+    expect(resolveParaModalState({ paraModalOpen: false, isReady: false, error: new Error('bad key') })).toEqual({ action: 'idle' });
     expect(resolveParaModalState({ paraModalOpen: true, isReady: false, error: null })).toEqual({ action: 'pending' });
     expect(resolveParaModalState({ paraModalOpen: true, isReady: false, error: new Error('bad key') })).toEqual({
       action: 'error',
@@ -118,36 +153,40 @@ describe('Para 3.32 provider and lockfile contract', () => {
       action: 'error',
       message: 'initialization failed',
     });
-    // Once ready, keep ParaModal mounted even when closed so Para's exit/reset runs.
+    // Once ready, keep ParaModal mounted even when closed or on runtime error so Para's exit/reset runs.
     expect(resolveParaModalState({ paraModalOpen: false, isReady: true, error: null })).toEqual({ action: 'render' });
     expect(resolveParaModalState({ paraModalOpen: true, isReady: true, error: null })).toEqual({ action: 'render' });
+    expect(resolveParaModalState({ paraModalOpen: true, isReady: true, error: new Error('runtime') })).toEqual({ action: 'render' });
   });
 
-  it('keeps single aligned OpenTelemetry packages satisfying peer ranges and drops unused packages', () => {
+  it('keeps single aligned OpenTelemetry packages satisfying all peer ranges and drops unused packages', () => {
     const lock = JSON.parse(readFileSync(resolve(ROOT, 'package-lock.json'), 'utf8')) as {
       packages: Record<string, { version?: string; peerDependencies?: Record<string, string> }>;
     };
     const keys = Object.keys(lock.packages);
-    const otelApiKeys = keys.filter((k) => /(?:^|\/)node_modules\/@opentelemetry\/api$/.test(k));
-    const otelCoreKeys = keys.filter((k) => /(?:^|\/)node_modules\/@opentelemetry\/core$/.test(k));
-    const otelResourceKeys = keys.filter((k) => /(?:^|\/)node_modules\/@opentelemetry\/resources$/.test(k));
+    for (const pkg of ['api', 'core', 'resources', 'sdk-trace', 'sdk-trace-base']) {
+      const re = new RegExp(`(?:^|/)node_modules/@opentelemetry/${pkg}$`);
+      const matches = keys.filter((k) => re.test(k));
+      expect(matches, `@opentelemetry/${pkg} copies`).toEqual([`node_modules/@opentelemetry/${pkg}`]);
+    }
+    const nestedOtel = keys.filter((k) => /node_modules\/.+node_modules\/@opentelemetry\//.test(k));
+    expect(nestedOtel).toEqual([]);
 
-    expect(otelApiKeys).toEqual(['node_modules/@opentelemetry/api']);
-    expect(otelCoreKeys).toHaveLength(1);
-    expect(otelResourceKeys).toHaveLength(1);
-
-    const apiVersion = lock.packages[otelApiKeys[0]]?.version;
+    const apiVersion = lock.packages['node_modules/@opentelemetry/api']?.version;
     expect(apiVersion).toBeDefined();
     expect(satisfiesSimpleRange(apiVersion!, '>=1.9.0 <1.10.0')).toBe(true);
 
+    let peerCheckedCount = 0;
     const peerMismatches: string[] = [];
     for (const [pkgKey, meta] of Object.entries(lock.packages)) {
-      if (!pkgKey.includes('@opentelemetry/')) continue;
-      const range = meta.peerDependencies?.['@opentelemetry/api'];
-      if (range && !satisfiesSimpleRange(apiVersion!, range)) {
+      const range = meta.peerDependencies?.['@opentelemetry/api']?.trim();
+      if (!range) continue;
+      peerCheckedCount += 1;
+      if (!satisfiesSimpleRange(apiVersion!, range)) {
         peerMismatches.push(`${pkgKey}@${meta.version} requires @opentelemetry/api ${range}`);
       }
     }
+    expect(peerCheckedCount).toBeGreaterThan(0);
     expect(peerMismatches).toEqual([]);
 
     expect(keys.filter((k) => /(?:^|\/)node_modules\/@farcaster\/miniapp-sdk$/.test(k))).toEqual([]);

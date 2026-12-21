@@ -30,6 +30,8 @@ function LedgerPanelWrapper() {
   return <LedgerPanel ledger={ledger} busy={accountOperationBusy} />;
 }
 
+const MemoParaModal = React.memo(ParaModal);
+
 export function ParaModalWrapper() {
   const { paraModalOpen, closeParaModal } = useMultisig();
   const { isReady, error } = useParaStatus();
@@ -49,7 +51,7 @@ export function ParaModalWrapper() {
   // Keep ParaModal mounted once ready and toggle via isOpen so Para's close/reset
   // lifecycle runs (clearing AUTH_IFRAME and PreloadIFrame's animation loop).
   if (modalState.action !== 'render') return null;
-  return <ParaModal isOpen={paraModalOpen} onClose={closeParaModal} />;
+  return <MemoParaModal isOpen={paraModalOpen} onClose={closeParaModal} />;
 }
 
 export function Providers({ children }: { children: React.ReactNode }) {
