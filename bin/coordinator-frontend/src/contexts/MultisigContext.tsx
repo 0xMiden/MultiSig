@@ -56,7 +56,7 @@ import {
   historyEntries,
   type ProposalHistoryEntry,
 } from "@/lib/proposalHistory";
-import { formatError, classifyWalletError, describeExecutionError, operationErrorMessage, UserFacingError, BREAD_CANNOT_SIGN, breadCannotSign } from "@/lib/errors";
+import { formatError, errorText, classifyWalletError, describeExecutionError, operationErrorMessage, UserFacingError, BREAD_CANNOT_SIGN, breadCannotSign } from "@/lib/errors";
 import { createWalletConnectController } from "@/lib/midenWalletConnect";
 import { withTimeout } from "@/lib/withTimeout";
 import { breadDedicatedRequests, breadRequestProvider, signerShowsSessionGrant } from "@/lib/breadRequests";
@@ -1879,9 +1879,10 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
           const refreshed = await refreshAccount(ms);
           if (!refreshed || multisigRef.current !== ms) return false;
         } catch (guardianErr) {
+          console.error("Guardian registration after create failed", guardianErr);
           if (multisigRef.current === ms) {
             setError(
-              `${registeredOnGuardian ? "Registered on Guardian but failed to sync" : "Created but failed to register on Guardian"}: ${guardianErr instanceof Error ? guardianErr.message : "Unknown"}`,
+              `${registeredOnGuardian ? "Registered on Guardian but failed to sync" : "Created but failed to register on Guardian"}: ${errorText(guardianErr) ?? "Unknown"}`,
             );
           }
         } finally {
@@ -2017,8 +2018,9 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         const refreshed = await refreshAccount(ms);
         return Boolean(refreshed && multisigRef.current === ms);
       } catch (err) {
+        console.error("Loading the account failed", err);
         if (accountSessionRun.current === run) {
-          const message = err instanceof Error ? err.message : "Unknown";
+          const message = errorText(err) ?? "Unknown";
           if (err instanceof GuardianHttpError && err.code === "account_not_found") {
             setGuardianRegistrationRequired(true);
           }

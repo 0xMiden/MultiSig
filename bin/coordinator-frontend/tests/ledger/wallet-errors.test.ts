@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { GuardianHttpError } from '@openzeppelin/guardian-client';
-import { BREAD_CANNOT_SIGN, breadCannotSign, classifyWalletError } from '../../src/lib/errors';
+import { BREAD_CANNOT_SIGN, breadCannotSign, classifyWalletError, formatError } from '../../src/lib/errors';
 
 // What Bread 1.18.1+ answers to signBytes(word) for a Guardian account.
 const refusal = Object.assign(
@@ -45,5 +45,19 @@ describe('classifyWalletError: a Bread that cannot sign for a multisig', () => {
     expect(breadCannotSign(unauthorized, true)).toBe(true);
     expect(breadCannotSign(unauthorized, false)).toBe(false);
     expect(breadCannotSign(new Error('x'), true)).toBe(false);
+  });
+});
+
+// A wallet extension rejects with objects from its own realm: not `instanceof Error` here.
+describe('formatError: a rejection that is not an Error of this page', () => {
+  it('shows the message of an error-like object, with its code', () => {
+    expect(formatError({ message: 'User rejected the request', code: 'USER_REJECTED' }, 'Failed'))
+      .toBe('Failed: User rejected the request (USER_REJECTED)');
+    expect(formatError({ message: 'Guardian endpoint is not allowed' })).toBe('Guardian endpoint is not allowed');
+  });
+  it('still says Unknown error for a value with nothing to show', () => {
+    expect(formatError({})).toBe('Unknown error');
+    expect(formatError(undefined, 'Failed')).toBe('Failed: Unknown error');
+    expect(formatError({ message: '   ' })).toBe('Unknown error');
   });
 });

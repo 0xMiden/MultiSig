@@ -6,13 +6,22 @@ export class UserFacingError extends Error {
   override name = 'UserFacingError';
 }
 
+/**
+ * What a thrown value says. A wallet extension rejects with objects of its own realm, which are
+ * not `instanceof Error` on this page: their `message` (and `code`) is read all the same.
+ */
+export function errorText(err: unknown): string | null {
+  if (err instanceof Error) return err.message;
+  if (typeof err === 'string') return err;
+  if (err === null || typeof err !== 'object') return null;
+  const message: unknown = Reflect.get(err, 'message');
+  if (typeof message !== 'string' || !message.trim()) return null;
+  const code: unknown = Reflect.get(err, 'code');
+  return typeof code === 'string' && code.trim() ? `${message} (${code})` : message;
+}
+
 export function formatError(err: unknown, prefix?: string): string {
-  const message =
-    err instanceof Error
-      ? err.message
-      : typeof err === 'string'
-        ? err
-        : 'Unknown error';
+  const message = errorText(err) ?? 'Unknown error';
   return prefix ? `${prefix}: ${message}` : message;
 }
 
