@@ -24,8 +24,8 @@ const paraEnv = {
 }[PARA_ENVIRONMENT];
 
 function LedgerPanelWrapper() {
-  const { ledger } = useMultisig();
-  return <LedgerPanel ledger={ledger} />;
+  const { ledger, accountOperationBusy } = useMultisig();
+  return <LedgerPanel ledger={ledger} busy={accountOperationBusy} />;
 }
 
 function ParaModalWrapper() {

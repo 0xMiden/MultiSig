@@ -165,3 +165,150 @@ export function proposalsToVerify(proposals: readonly Proposal[], tried: Readonl
       && !tried.has(proposal.id),
   );
 }
+
+/**
+ * The proposals that can still execute: open, not discarded in this browser, not outdated (their
+ * nonce slot taken, once the account nonce is known) and not failed verification for good.
+ * Background work and single-purpose checks consider only these.
+ */
+export function liveProposals<P extends {
+  id: string;
+  status: string;
+  nonce?: number;
+  verification?: { status: string; retryable?: boolean };
+}>(proposals: readonly P[], dismissed: ReadonlySet<string>, accountNonce: bigint | null): P[] {
+  return openProposals(proposals, dismissed).filter((p) =>
+    !(accountNonce !== null && p.nonce !== undefined && BigInt(p.nonce) <= accountNonce)
+    && !(p.verification?.status === 'failed' && p.verification.retryable === false));
+}
+
+/**
+ * Whether a live proposal already asks to bring receiving down to a single signer. One discarded
+ * here or outdated will never execute, so it must not hold back asking again.
+ */
+export function singleSignerReceivePending(
+  proposals: ReadonlyArray<Parameters<typeof liveProposals>[0][number] & {
+    metadata: { proposalType: string; targetProcedure?: string; targetThreshold?: number };
+  }>,
+  dismissed: ReadonlySet<string>,
+  accountNonce: bigint | null,
+): boolean {
+  return liveProposals(proposals, dismissed, accountNonce).some(
+    (p) =>
+      p.metadata.proposalType === 'update_procedure_threshold'
+      && p.metadata.targetProcedure === 'receive_asset'
+      && p.metadata.targetThreshold === 1,
+  );
+}
+
+/** The proposals still open and not discarded in this browser: what lists and background work consider. */
+export function openProposals<P extends { id: string; status: string }>(proposals: readonly P[], dismissed: ReadonlySet<string>): P[] {
+  return proposals.filter((p) => (p.status === 'pending' || p.status === 'ready') && !dismissed.has(p.id));
+}
+
+/**
+ * A synchronous lock for one account operation at a time. React state updates land a render
+ * later, so two clicks in the same tick would both pass a state check; this one does not.
+ */
+export interface OperationLock {
+  readonly holder: string | null;
+  /** Takes the lock for `id`; false while any operation holds it. */
+  tryAcquire(id: string): boolean;
+  /** Releases the lock if `id` holds it. */
+  release(id: string): void;
+  /** Resolves once the lock is currently free (or after the active holder releases it). */
+  waitUntilFree(): Promise<void>;
+}
+
+export function createOperationLock(): OperationLock {
+  let holder: string | null = null;
+  let waiters: Array<() => void> = [];
+  return {
+    get holder() {
+      return holder;
+    },
+    tryAcquire(id) {
+      if (holder !== null) return false;
+      holder = id;
+      return true;
+    },
+    release(id) {
+      if (holder !== id) return;
+      holder = null;
+      const pending = waiters;
+      waiters = [];
+      for (const wake of pending) wake();
+    },
+    waitUntilFree() {
+      if (holder === null) return Promise.resolve();
+      return new Promise<void>((resolve) => {
+        waiters.push(resolve);
+      });
+    },
+  };
+}
+
+/**
+ * Waits until `lock` is free after all intervening holders release.
+ * Returns `false` if `isCancelled` becomes true before returning control.
+ */
+export async function waitUntilLockFree(
+  lock: OperationLock,
+  isCancelled?: () => boolean,
+): Promise<boolean> {
+  while (lock.holder !== null) {
+    await lock.waitUntilFree();
+    if (isCancelled?.()) return false;
+  }
+  return !isCancelled?.();
+}
+
+/** Synchronous single-flight guard for async submit handlers before React commits `disabled`. */
+export interface SubmitGuard {
+  readonly active: boolean;
+  run<T>(fn: () => Promise<T>): Promise<{ ran: true; value: T } | { ran: false }>;
+}
+
+export function createSubmitGuard(): SubmitGuard {
+  let active = false;
+  return {
+    get active() {
+      return active;
+    },
+    async run(fn) {
+      if (active) return { ran: false };
+      active = true;
+      try {
+        return { ran: true, value: await fn() };
+      } finally {
+        active = false;
+      }
+    },
+  };
+}
+
+/** What runs on the account, as a proposal's action button sees it. */
+export interface ProposalButtonOps {
+  signingProposal: string | null;
+  executingProposal: string | null;
+  releasingCandidate: boolean;
+  /** Any account operation in flight (signing, executing, loading, syncing, …). */
+  accountOperationBusy: boolean;
+  /** This button's action is a retry and a sync is running. */
+  retrySyncing: boolean;
+}
+
+/**
+ * Whether a proposal's button is labelled as signing or executing, and whether it is disabled:
+ * every proposal's button is, while any account operation runs, not only the one in progress.
+ */
+export function proposalButtonBusy(
+  proposalId: string,
+  ops: ProposalButtonOps,
+): { signing: boolean; executing: boolean; busy: boolean } {
+  const signing = ops.signingProposal === proposalId;
+  const executing = ops.executingProposal === proposalId;
+  const busy = signing || executing || ops.signingProposal !== null || ops.executingProposal !== null
+    || ops.releasingCandidate || ops.accountOperationBusy || ops.retrySyncing;
+  return { signing, executing, busy };
+}

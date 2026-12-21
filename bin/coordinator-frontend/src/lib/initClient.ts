@@ -94,6 +94,10 @@ export async function createMidenClient(rpcUrl = MIDEN_RPC_URL): Promise<MidenCl
   // advances the cursor past the current tip, causing the client to miss
   // public notes minted before tag registration. Tags are added in
   // handleCreate/handleLoad/handleSync and the first sync happens there.
+  //
+  // A store that will not open is not deleted here: startWithStoreCheck
+  // (clientStartup.ts) decides, keeps a same-version store, and resets only
+  // under the exclusive store lock, telling the user.
   const client = await MidenClient.create({
     rpcUrl,
     noteTransportUrl: MIDEN_NOTE_TRANSPORT_URL,

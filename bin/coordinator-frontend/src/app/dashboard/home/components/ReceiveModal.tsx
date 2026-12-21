@@ -1,10 +1,12 @@
 "use client";
 import { TokenAmount } from "@/components/TokenAmount";
-import { useEffect, useState, useMemo } from "react";
+import { useEffect, useState, useMemo, useRef } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { useMultisig } from "@/contexts/MultisigContext";
 import { toast } from "sonner";
 import { useDashboardUI } from "@/contexts/DashboardUIContext";
+import { executionErrorMessage } from "@/lib/errors";
+import { createSubmitGuard } from "@/lib/proposalActions";
 
 interface ReceiveModalProps {
   open: boolean;
@@ -13,8 +15,36 @@ interface ReceiveModalProps {
 
 const ReceiveModal = ({ open, onClose }: ReceiveModalProps) => {
   const { receiveProposalDraft, clearReceiveProposalDraft } = useDashboardUI();
-  const { consumableNotes, proposals, handleCreateConsumeNotesProposal, creatingProposal } = useMultisig();
+  const { multisig, consumableNotes, proposals, handleCreateConsumeNotesProposal, creatingProposal, accountOperationBusy, dismissedProposalIds, accountNonce } = useMultisig();
   const [selectedNoteIds, setSelectedNoteIds] = useState<string[]>([]);
+  const [claimGuard] = useState(() => createSubmitGuard());
+  const accountId = multisig?.accountId ?? null;
+  const openRef = useRef(open);
+  openRef.current = open;
+  const accountIdRef = useRef(accountId);
+  accountIdRef.current = accountId;
+  const mountedRef = useRef(true);
+  const claimRunRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      claimRunRef.current += 1;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!open) {
+      claimRunRef.current += 1;
+      setSelectedNoteIds([]);
+    }
+  }, [open]);
+
+  useEffect(() => {
+    claimRunRef.current += 1;
+    setSelectedNoteIds([]);
+  }, [accountId]);
 
   const proposedNoteIds = useMemo(() => {
     const ids = new Set<string>();
@@ -23,6 +53,10 @@ const ReceiveModal = ({ open, onClose }: ReceiveModalProps) => {
       // the local note store can lag behind on-chain state right after execute
       // (especially under the para/delegated-signing flow), so an already-
       // executed note can briefly still show up from getConsumableNotes().
+      // A proposal discarded in this browser, or whose nonce slot another transaction took, will
+      // never consume its notes: they are offered again.
+      if (dismissedProposalIds.has(p.id)) continue;
+      if (p.status !== "finalized" && accountNonce !== null && BigInt(p.nonce) <= accountNonce) continue;
       if (
         p.metadata.proposalType === "consume_notes"
         && !(p.verification.status === "failed" && !p.verification.retryable)
@@ -31,39 +65,67 @@ const ReceiveModal = ({ open, onClose }: ReceiveModalProps) => {
       }
     }
     return ids;
-  }, [proposals]);
+  }, [proposals, dismissedProposalIds, accountNonce]);
 
   const notes = useMemo(
     () => (consumableNotes ?? []).filter(n => !proposedNoteIds.has(n.id)),
     [consumableNotes, proposedNoteIds]
   );
+  const availableNoteIds = useMemo(() => new Set(notes.map((n) => n.id)), [notes]);
+  const effectiveSelectedIds = useMemo(
+    () => selectedNoteIds.filter((id) => availableNoteIds.has(id)),
+    [selectedNoteIds, availableNoteIds],
+  );
 
   useEffect(() => {
     if (!open || receiveProposalDraft.length === 0) return;
-    const available = new Set(notes.map((note) => note.id));
-    setSelectedNoteIds(receiveProposalDraft.filter((noteId) => available.has(noteId)));
+    setSelectedNoteIds(receiveProposalDraft.filter((noteId) => availableNoteIds.has(noteId)));
     clearReceiveProposalDraft();
-  }, [clearReceiveProposalDraft, notes, open, receiveProposalDraft]);
+  }, [availableNoteIds, clearReceiveProposalDraft, open, receiveProposalDraft]);
+
+  const handleClose = () => {
+    claimRunRef.current += 1;
+    setSelectedNoteIds([]);
+    onClose();
+  };
 
   const handleSelectAll = () => {
-    setSelectedNoteIds(selectedNoteIds.length === notes.length ? [] : notes.map(n => n.id));
+    setSelectedNoteIds(effectiveSelectedIds.length === notes.length ? [] : notes.map(n => n.id));
   };
 
   const handleToggleNote = (noteId: string) => {
-    setSelectedNoteIds(prev =>
-      prev.includes(noteId) ? prev.filter(id => id !== noteId) : [...prev, noteId]
-    );
+    setSelectedNoteIds(prev => {
+      const current = prev.filter((id) => availableNoteIds.has(id));
+      return current.includes(noteId) ? current.filter(id => id !== noteId) : [...current, noteId];
+    });
   };
 
   const handleClaimSelected = async () => {
-    if (selectedNoteIds.length === 0) { toast.error("Select at least one note"); return; }
-    try {
-      await handleCreateConsumeNotesProposal(selectedNoteIds);
-      setSelectedNoteIds([]);
-      onClose();
-    } catch (error) {
-      toast.error(`Error: ${error instanceof Error ? error.message : "Unknown error"}`);
-    }
+    const claimedIds = effectiveSelectedIds;
+    if (claimedIds.length === 0) { toast.error("Select at least one note"); return; }
+    await claimGuard.run(async () => {
+      const run = ++claimRunRef.current;
+      const startAccountId = accountIdRef.current;
+      const isCurrent = () =>
+        mountedRef.current
+        && openRef.current
+        && claimRunRef.current === run
+        && accountIdRef.current === startAccountId;
+      try {
+        await handleCreateConsumeNotesProposal(claimedIds);
+        if (isCurrent()) {
+          setSelectedNoteIds([]);
+          onClose();
+        } else if (mountedRef.current && accountIdRef.current === startAccountId) {
+          const claimedSet = new Set(claimedIds);
+          setSelectedNoteIds((prev) => prev.filter((id) => !claimedSet.has(id)));
+        }
+      } catch (error) {
+        if (isCurrent()) {
+          toast.error(executionErrorMessage(error, 'Failed to create the receive proposal'));
+        }
+      }
+    });
   };
 
   return (
@@ -75,7 +137,7 @@ const ReceiveModal = ({ open, onClose }: ReceiveModalProps) => {
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          onClick={onClose}
+          onClick={handleClose}
         >
           <motion.div
             key="receive-modal"
@@ -94,7 +156,7 @@ const ReceiveModal = ({ open, onClose }: ReceiveModalProps) => {
               <div id="receive-notes-title" className="text-[16px] font-[600] text-[#111]">Receive Notes</div>
               <button
                 type="button"
-                onClick={onClose}
+                onClick={handleClose}
                 aria-label="Close receive notes"
                 className="w-7 h-7 flex items-center justify-center rounded-[6px] hover:bg-gray-100 text-[rgba(0,0,0,0.4)] transition-colors"
               >
@@ -112,12 +174,13 @@ const ReceiveModal = ({ open, onClose }: ReceiveModalProps) => {
                 </div>
               ) : (
                 notes.map((note, index) => {
-                  const isSelected = selectedNoteIds.includes(note.id);
+                  const isSelected = effectiveSelectedIds.includes(note.id);
                   return (
                     <button
                       key={index}
+                      disabled={creatingProposal || accountOperationBusy}
                       onClick={() => handleToggleNote(note.id)}
-                      className={`w-full flex items-center gap-3 px-4 py-3 rounded-[8px] border text-left transition-colors ${
+                      className={`w-full flex items-center gap-3 px-4 py-3 rounded-[8px] border text-left transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
                         isSelected
                           ? "border-[#FF5500]/30 bg-[#FF5500]/5"
                           : "border-[rgba(0,0,0,0.08)] hover:bg-gray-50"
@@ -164,24 +227,25 @@ const ReceiveModal = ({ open, onClose }: ReceiveModalProps) => {
             <div className="flex items-center justify-between px-5 py-4 border-t border-[rgba(0,0,0,0.06)] shrink-0">
               <button
                 onClick={handleSelectAll}
-                className="h-9 px-4 rounded-[8px] border border-[rgba(0,0,0,0.08)] text-[12px] font-[500] text-[rgba(0,0,0,0.6)] hover:bg-gray-50 transition-colors"
+                disabled={creatingProposal || accountOperationBusy}
+                className="h-9 px-4 rounded-[8px] border border-[rgba(0,0,0,0.08)] text-[12px] font-[500] text-[rgba(0,0,0,0.6)] hover:bg-gray-50 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
               >
-                {selectedNoteIds.length === notes.length && notes.length > 0 ? "Deselect all" : "Select all"}
+                {effectiveSelectedIds.length === notes.length && notes.length > 0 ? "Deselect all" : "Select all"}
               </button>
 
               <div className="flex gap-2">
                 <button
-                  onClick={onClose}
+                  onClick={handleClose}
                   className="h-9 px-4 rounded-[8px] border border-[rgba(0,0,0,0.08)] text-[12px] font-[500] text-[rgba(0,0,0,0.6)] hover:bg-gray-50 transition-colors"
                 >
                   Cancel
                 </button>
                 <button
                   onClick={handleClaimSelected}
-                  disabled={selectedNoteIds.length === 0 || creatingProposal}
+                  disabled={effectiveSelectedIds.length === 0 || creatingProposal || accountOperationBusy}
                   className="h-9 px-4 rounded-[8px] bg-[#FF5500] hover:bg-[#E64A00] text-white text-[12px] font-[500] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
                 >
-                  {creatingProposal ? "Processing…" : `Claim selected (${selectedNoteIds.length})`}
+                  {creatingProposal ? "Processing…" : `Claim selected (${effectiveSelectedIds.length})`}
                 </button>
               </div>
             </div>

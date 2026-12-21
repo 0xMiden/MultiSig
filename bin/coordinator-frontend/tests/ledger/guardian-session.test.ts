@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GuardianSessionsUnsupportedError, SessionGrantDeclinedError } from '@openzeppelin/miden-multisig-client';
 import { GuardianHttpError } from '@openzeppelin/guardian-client';
 import {
+  GUARDIAN_NOT_COSIGNER_MESSAGE,
   GuardianSessionManager,
   retryIfSessionDied,
   walletUsesSessions,
@@ -159,7 +160,7 @@ describe('GuardianSessionManager', () => {
     const cases: Array<[() => Promise<unknown>, GuardianSessionState | RegExp]> = [
       [async () => { throw new GuardianSessionsUnsupportedError(); }, { phase: 'unsupported' }],
       [async () => { throw new SessionGrantDeclinedError(); }, /declined/],
-      [async () => { throw new GuardianHttpError(403, 'Forbidden', JSON.stringify({ error: 'not a cosigner' })); }, /cosigner/],
+      [async () => { throw new GuardianHttpError(403, 'Forbidden', JSON.stringify({ error: 'not a cosigner' })); }, { phase: 'failed', message: GUARDIAN_NOT_COSIGNER_MESSAGE }],
       [async () => { throw new Error('wallet closed'); }, /Could not start a Guardian session: wallet closed/],
     ];
     for (const [start, expected] of cases) {
