@@ -99,6 +99,20 @@ describe('GuardianSessionManager', () => {
     expect(other.deps.start).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.objectContaining({ confirm: other.deps.confirm }));
   });
 
+  it('uses classifyError to surface BREAD_CANNOT_SIGN when session start fails on an older Bread', async () => {
+    const refusal = new Error('This wallet signs only arbitrary signing inputs');
+    const { sessions, deps, states } = manager({ start: async () => { throw refusal; } });
+    Object.assign(deps, {
+      classifyError: (err: unknown) => (err === refusal ? 'This Bread version cannot sign for a multisig. Update Bread, or use Ledger.' : null),
+    });
+    await sessions.setWallet('miden-wallet|0xabc|https://g');
+    await sessions.ensure(guardian() as never, signer());
+    expect(states.at(-1)).toEqual({
+      phase: 'failed',
+      message: 'This Bread version cannot sign for a multisig. Update Bread, or use Ledger.',
+    });
+  });
+
   it('resume never prompts', async () => {
     const { sessions, deps, states } = manager();
     await sessions.setWallet('para|0xabc|https://g');

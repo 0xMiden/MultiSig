@@ -1,3 +1,5 @@
+import { errorText } from './errors';
+
 export interface BatchFailure {
   id: string;
   message: string;
@@ -24,7 +26,10 @@ export async function signEach(
       await sign(id);
       result.signed.push(id);
     } catch (error) {
-      result.failed.push({ id, message: error instanceof Error ? error.message : String(error) });
+      result.failed.push({
+        id,
+        message: errorText(error) ?? (error !== null && typeof error === 'object' ? 'Unknown error' : String(error)),
+      });
     }
   }
   return result;

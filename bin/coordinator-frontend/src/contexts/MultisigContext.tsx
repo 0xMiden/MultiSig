@@ -59,7 +59,7 @@ import {
 import { formatError, errorText, classifyWalletError, describeExecutionError, operationErrorMessage, UserFacingError, BREAD_CANNOT_SIGN, breadCannotSign } from "@/lib/errors";
 import { createWalletConnectController } from "@/lib/midenWalletConnect";
 import { withTimeout } from "@/lib/withTimeout";
-import { breadDedicatedRequests, breadRequestProvider, signerShowsSessionGrant } from "@/lib/breadRequests";
+import { breadDedicatedRequests, breadRequestProviders, hasBreadRequest, signerShowsSessionGrant } from "@/lib/breadRequests";
 import {
   createMidenClient,
   initializeSigner as initSigner,
@@ -947,7 +947,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         midenWalletContext: {
           // Bread's dedicated requests, when this Bread has them: the signer then uses only those.
           // An older Bread is asked through signBytes, which it refuses for a multisig.
-          wallet: { signBytes, ...breadDedicatedRequests(breadRequestProvider(midenWalletAdapter)) },
+          wallet: { signBytes, ...breadDedicatedRequests(...breadRequestProviders(midenWalletAdapter)) },
           commitment: midenWalletSession.commitment,
           scheme: midenWalletSession.scheme,
           publicKey: midenWalletSession.publicKey ?? undefined,
@@ -966,12 +966,17 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
     ledger.signer,
   ]);
 
-  /** Bread is the wallet and lacks the dedicated multisig requests (a build before 0xMiden/wallet#2679). */
+  /** Bread is the wallet and lacks the dedicated request needed for `kind` (a build before 0xMiden/wallet#2679). */
   const breadLacksDedicatedRequests = useCallback(
-    () => walletSource === "miden-wallet"
-      && !breadDedicatedRequests(breadRequestProvider(midenWalletAdapter)).requestGuardianAuth,
+    (kind: "auth" | "proposal" = "auth") => walletSource === "miden-wallet"
+      && !hasBreadRequest(
+        midenWalletAdapter,
+        kind === "proposal" ? "requestMultisigProposalApproval" : "requestGuardianAuth",
+      ),
     [walletSource, midenWalletAdapter],
   );
+  const breadLacksAuthRef = useRef<() => boolean>(() => false);
+  breadLacksAuthRef.current = () => breadLacksDedicatedRequests("auth");
 
   // Guardian sessions (guardianSession.ts): one approval, then Guardian reads
   // and proposal requests stop prompting. The manager holds every session of
@@ -1011,6 +1016,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
     confirm: confirmSessionGrant,
     // Bread with its dedicated request shows the grant itself.
     walletShowsGrant: signerShowsSessionGrant,
+    classifyError: (err) => (breadCannotSign(err, breadLacksAuthRef.current()) ? BREAD_CANNOT_SIGN : null),
     cancelConfirm: cancelSessionGrant,
     onState: commitGuardianSession,
   }));
@@ -1190,6 +1196,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
               repointedActiveMs = false;
             }
           };
+          const lacksBreadAuth = breadLacksDedicatedRequests("auth");
           setRegisteringOnGuardian(true);
           try {
             try {
@@ -1212,6 +1219,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
               }
             } catch (prepErr) {
               if (staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
+              if (breadCannotSign(prepErr, lacksBreadAuth)) return fail(BREAD_CANNOT_SIGN);
               return fail(`Failed to load account from Guardian: ${formatError(prepErr)}`);
             }
             let reloadedMs: Multisig;
@@ -1261,6 +1269,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
                 } catch (registerErr) {
                   rollbackActiveMs();
                   if (staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
+                  if (breadCannotSign(registerErr, lacksBreadAuth)) return fail(BREAD_CANNOT_SIGN);
                   return fail(`Failed to register account on ${guardianTargetLabel(!switchingGuardian)}: ${formatError(registerErr)}`);
                 }
                 if (staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
@@ -1378,6 +1387,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
                 }
               } else {
                 if (staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
+                if (breadCannotSign(loadErr, lacksBreadAuth)) return fail(BREAD_CANNOT_SIGN);
                 return fail(`Failed to load account from Guardian: ${formatError(loadErr)}`);
               }
             }
@@ -1389,6 +1399,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
               refreshed = await refreshAccount(reloadedMs, undefined, { isCurrent: () => !staleConnect() && !ledgerChanged() });
             } catch (postLoadErr) {
               if (staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
+              if (breadCannotSign(postLoadErr, lacksBreadAuth)) return fail(BREAD_CANNOT_SIGN);
               return fail(`Failed to load account from Guardian: ${formatError(postLoadErr)}`);
             }
             if (staleConnect()) return { ok: false, error: "Account changed while connecting to Guardian." };
@@ -1488,7 +1499,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         setStartupGuardianConnecting(false);
       }
     },
-    [midenClient, multisig, multisigClient, guardianUrl, signer, buildExternalParams, walletSource, activeScheme, refreshAccount, openGuardianSession, updateLabelBindings, pruneLabelBindings],
+    [midenClient, multisig, multisigClient, guardianUrl, signer, buildExternalParams, walletSource, activeScheme, refreshAccount, openGuardianSession, updateLabelBindings, pruneLabelBindings, breadLacksDedicatedRequests],
   );
 
   // Initialization. Starting the in-browser Miden client downloads and compiles
@@ -1848,6 +1859,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
           setWalletCookie(ms.accountId);
         }
 
+        const lacksBreadAuth = breadLacksDedicatedRequests("auth");
         setRegisteringOnGuardian(true);
         let registeredOnGuardian = false;
         try {
@@ -1880,21 +1892,29 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
           if (!refreshed || multisigRef.current !== ms) return false;
         } catch (guardianErr) {
           console.error("Guardian registration after create failed", guardianErr);
+          const olderBread = breadCannotSign(guardianErr, lacksBreadAuth);
           if (multisigRef.current === ms) {
             setError(
-              `${registeredOnGuardian ? "Registered on Guardian but failed to sync" : "Created but failed to register on Guardian"}: ${errorText(guardianErr) ?? "Unknown"}`,
+              olderBread
+                ? BREAD_CANNOT_SIGN
+                : `${registeredOnGuardian ? "Registered on Guardian but failed to sync" : "Created but failed to register on Guardian"}: ${errorText(guardianErr) ?? "Unknown"}`,
             );
           }
+          if (olderBread) return false;
         } finally {
           if (createRun.current === myCreateRun) setRegisteringOnGuardian(false);
         }
         return multisigRef.current === ms;
       } catch (err) {
+        const message = operationErrorMessage(err, (e) =>
+          walletSource !== "local"
+            ? classifyWalletError(e, { breadLacksDedicatedRequests: breadLacksDedicatedRequests("auth") })
+            : formatError(e, "Failed to create"));
         if (accountSessionRun.current === run) {
-          setError(operationErrorMessage(err, (e) =>
-            walletSource !== "local"
-              ? classifyWalletError(e, { breadLacksDedicatedRequests: breadLacksDedicatedRequests() })
-              : formatError(e, "Failed to create")));
+          setError(message);
+        }
+        if (walletSource !== "local" && !(err instanceof UserFacingError)) {
+          throw new UserFacingError(message);
         }
         throw err;
       }
@@ -2019,12 +2039,13 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         return Boolean(refreshed && multisigRef.current === ms);
       } catch (err) {
         console.error("Loading the account failed", err);
+        const olderBread = breadCannotSign(err, breadLacksDedicatedRequests("auth"));
         if (accountSessionRun.current === run) {
           const message = errorText(err) ?? "Unknown";
           if (err instanceof GuardianHttpError && err.code === "account_not_found") {
             setGuardianRegistrationRequired(true);
           }
-          if (breadCannotSign(err, breadLacksDedicatedRequests())) {
+          if (olderBread) {
             setError(BREAD_CANNOT_SIGN);
           } else if (message.includes("404") || message.includes("not found")) {
             setError("Account not found on Guardian");
@@ -2032,7 +2053,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
             setError(`Failed to load: ${message}`);
           }
         }
-        throw err;
+        throw olderBread ? new UserFacingError(BREAD_CANNOT_SIGN) : err;
       }
       } finally {
         if (lockAcquired) opLock.current.release("load");
@@ -2177,12 +2198,16 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       if (await handleLocalStateAhead(ms, message)) {
         setError(null);
       } else if (multisigRef.current === ms) {
-        setError(formatError(err, "Sync failed"));
+        setError(
+          breadCannotSign(err, breadLacksDedicatedRequests("auth"))
+            ? BREAD_CANNOT_SIGN
+            : formatError(err, "Sync failed"),
+        );
       }
     } finally {
       setSyncingState(false);
     }
-  }, [midenClient, refreshAccount, handleLocalStateAhead, syncNonceAndLabelChecks, pruneLabelBindings]);
+  }, [midenClient, refreshAccount, handleLocalStateAhead, syncNonceAndLabelChecks, pruneLabelBindings, breadLacksDedicatedRequests]);
 
   const handleSync = useCallback(async () => {
     const ms = multisigRef.current;
@@ -2224,14 +2249,20 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       });
       if (multisigRef.current === ms) {
         if (result.registered) setGuardianRegistrationRequired(false);
-        if (result.error) setError(formatError(result.error, "Guardian registration recovery failed"));
+        if (result.error) {
+          setError(
+            breadCannotSign(result.error, breadLacksDedicatedRequests("auth"))
+              ? BREAD_CANNOT_SIGN
+              : formatError(result.error, "Guardian registration recovery failed"),
+          );
+        }
       }
     } finally {
       opLock.current.release("register");
       registrationRetryInProgress.current = false;
       setRegisteringOnGuardian(false);
     }
-  }, [midenClient, guardianRegistrationRequired, walletSource, ledger.signer, requestAccountFunding, syncAccount]);
+  }, [midenClient, guardianRegistrationRequired, walletSource, ledger.signer, requestAccountFunding, syncAccount, breadLacksDedicatedRequests]);
 
   // Re-sync (which re-verifies every proposal), then report this proposal's result.
   const retryProposalVerification = useCallback(
@@ -2363,7 +2394,10 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
           if (isPendingCandidateError(err)) {
             await inspectAccountLock(ms);
           } else {
-            setError(operationErrorMessage(err, (e) => describeExecutionError(e, `Failed to create the ${label.toLowerCase()} proposal`)));
+            setError(operationErrorMessage(err, (e) =>
+              breadCannotSign(e, breadLacksDedicatedRequests("auth"))
+                ? BREAD_CANNOT_SIGN
+                : describeExecutionError(e, `Failed to create the ${label.toLowerCase()} proposal`)));
           }
         }
         throw err;
@@ -2372,7 +2406,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         setCreatingProposal(false);
       }
     },
-    [midenClient, inspectAccountLock, syncNonceAndLabelChecks, pruneLabelBindings],
+    [midenClient, inspectAccountLock, syncNonceAndLabelChecks, pruneLabelBindings, breadLacksDedicatedRequests],
   );
 
   const handleCreateAddSignerProposal = useCallback(
@@ -2502,7 +2536,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         }
       } catch (err) {
         if (privateSendRunRef.current === run) {
-          const message = err instanceof Error ? err.message : "Unknown error";
+          const message = errorText(err) ?? "Unknown error";
           setPrivateSendProgress(multisigRef.current === startMs ? (prev) => ({ ...prev, step: "error", error: message }) : IDLE_PRIVATE_SEND);
         }
         throw err;
@@ -2677,10 +2711,13 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
           } catch (err) {
             const message = operationErrorMessage(err, (e) =>
               walletSource !== "local"
-                ? classifyWalletError(e, { breadLacksDedicatedRequests: breadLacksDedicatedRequests() })
-                : `Failed to sign: ${e instanceof Error ? e.message : "Unknown"}`);
+                ? classifyWalletError(e, { breadLacksDedicatedRequests: breadLacksDedicatedRequests("proposal") })
+                : `Failed to sign: ${errorText(e) ?? "Unknown"}`);
             // A failure on an account no longer loaded is not this account's error.
             if (current()) setError(message);
+            if (walletSource !== "local" && !(err instanceof UserFacingError)) {
+              throw new UserFacingError(message);
+            }
             throw err;
           } finally {
             setSigningProposal((now) => (now === proposalId ? null : now));
@@ -3305,7 +3342,10 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
           void checkPrivateNotes(ms, privateDelivery ? 180_000 : 15_000, { fresh: true });
         }
       } catch (err) {
-        const message = operationErrorMessage(err, (e) => describeExecutionError(e, "Execute failed"));
+        const message = operationErrorMessage(err, (e) =>
+          breadCannotSign(e, breadLacksDedicatedRequests("auth"))
+            ? BREAD_CANNOT_SIGN
+            : describeExecutionError(e, "Execute failed"));
         // Drop the in-memory note whatever the failure. If the transaction
         // landed after all (an unclear submit), Guardian records it as
         // canonical and the private-note guard delivers it from there.
@@ -3348,7 +3388,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         opLock.current.release(lockId);
       }
     },
-    [midenClient, inspectAccountLock, releaseLock, refreshAccount, handleLocalStateAhead, checkPrivateNotes, syncNonceAndLabelChecks, pruneLabelBindings],
+    [midenClient, inspectAccountLock, releaseLock, refreshAccount, handleLocalStateAhead, checkPrivateNotes, syncNonceAndLabelChecks, pruneLabelBindings, breadLacksDedicatedRequests],
   );
 
   /** Lets any signer release a lock that has outlived every live execution. */
@@ -3407,14 +3447,17 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         toast.success("Signed! Updated proposal JSON copied to clipboard");
       } catch (err) {
         if (multisigRef.current === ms) {
-          setError(operationErrorMessage(err, (e) => `Failed to sign offline: ${e instanceof Error ? e.message : "Unknown"}`));
+          setError(operationErrorMessage(err, (e) =>
+            walletSource !== "local"
+              ? classifyWalletError(e, { breadLacksDedicatedRequests: breadLacksDedicatedRequests("proposal") })
+              : `Failed to sign offline: ${errorText(e) ?? "Unknown"}`));
         }
       } finally {
         opLock.current.release(lockId);
         setSigningProposal((now) => (now === proposalId ? null : now));
       }
     },
-    [assertLabelVerified, pruneLabelBindings],
+    [assertLabelVerified, pruneLabelBindings, walletSource, breadLacksDedicatedRequests],
   );
 
   const handleImportProposal = useCallback(

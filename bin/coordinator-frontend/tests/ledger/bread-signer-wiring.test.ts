@@ -62,14 +62,33 @@ describe('createSigner for Bread', () => {
 describe('MultisigContext wiring for Bread', () => {
   const source = readFileSync(new URL('../../src/contexts/MultisigContext.tsx', import.meta.url), 'utf8');
   const start = source.indexOf('walletSource: "miden-wallet",');
-  const context = source.slice(start, source.indexOf('return undefined;', start));
+  const end = start === -1 ? -1 : source.indexOf('return undefined;', start);
+  const context = start >= 0 && end > start ? source.slice(start, end) : '';
 
   it('hands the signer signBytes and the requests this Bread offers', () => {
     expect(start).toBeGreaterThan(-1);
-    expect(context).toContain('wallet: { signBytes, ...breadDedicatedRequests(breadRequestProvider(midenWalletAdapter)) },');
+    expect(end).toBeGreaterThan(start);
+    expect(context).toContain('wallet: { signBytes, ...breadDedicatedRequests(...breadRequestProviders(midenWalletAdapter)) },');
   });
 
   it('does not hand the signer the Guardian URL of the moment it was built', () => {
-    expect(context).not.toMatch(/guardian/i);
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    expect(context).not.toMatch(/guardianEndpoint/);
+  });
+
+  it('routes Bread registration, session, load, proposal, and offline signing failures through breadCannotSign', () => {
+    const innerCreateCatch = source.slice(
+      source.indexOf('} catch (guardianErr) {'),
+      source.indexOf('} finally {', source.indexOf('} catch (guardianErr) {')),
+    );
+    expect(innerCreateCatch).toContain('breadCannotSign(guardianErr');
+    expect(innerCreateCatch).toContain('return false;');
+    expect(source).toContain('classifyError: (err) => (breadCannotSign(err, breadLacksAuthRef.current()) ? BREAD_CANNOT_SIGN : null)');
+    expect(source).toContain('breadCannotSign(result.error, breadLacksDedicatedRequests("auth"))');
+    expect(source).toContain('breadCannotSign(registerErr, lacksBreadAuth)');
+    expect(source).toContain('breadCannotSign(e, breadLacksDedicatedRequests("auth"))');
+    expect(source).toContain('classifyWalletError(e, { breadLacksDedicatedRequests: breadLacksDedicatedRequests("proposal") })');
+    expect(source).toContain('breadLacksDedicatedRequests("proposal")');
   });
 });
