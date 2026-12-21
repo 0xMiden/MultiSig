@@ -19,7 +19,13 @@ describe('zone.js is kept out of the bundle', () => {
     expect(stubbed('@opentelemetry/context-zone')).toBe(true);
     expect(stubbed('@opentelemetry/context-zone-peer-dep')).toBe(true);
     expect(stubbed('zone.js')).toBe(true);
-    // Para's own telemetry stays.
+    // Para 3.32 optional on-ramp and KYC peers stay stubbed.
+    expect(stubbed('react-plaid-link')).toBe(true);
+    expect(stubbed('@meldcrypto/sdk')).toBe(true);
+    expect(stubbed('@sumsub/websdk')).toBe(true);
+    // Core Para packages and telemetry API stay.
+    expect(stubbed('@getpara/react-sdk-lite')).toBe(false);
+    expect(stubbed('@getpara/web-sdk')).toBe(false);
     expect(stubbed('@opentelemetry/api')).toBe(false);
     expect(stubbed('@opentelemetry/sdk-trace-base')).toBe(false);
   });

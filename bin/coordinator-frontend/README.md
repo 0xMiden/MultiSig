@@ -12,7 +12,7 @@ The versions are pinned together because Guardian proposal serialization must ma
 | `@openzeppelin/miden-multisig-client` | `0.22.0`, the release built for SDK 0.19.2; it and `guardian-client` move together. The app runs `self_executed`, and for that 0.22.0 sends Guardian the same requests as 0.21.0: what it adds is Bread's dedicated requests in `MidenWalletSigner` (see [Signers](#signers)) and local bookkeeping for proposals Guardian executes, which the app does not use. 0.21.0 was checked against Guardian 0.20.0 servers: a `self_executed` app never sends the request envelope whose 0.19 protocol line a 0.20 server refuses |
 | `@miden-sdk/miden-sdk` | `0.19.2`, forced for every package via `overrides` (one SDK copy: the app and the multisig client share WASM objects); `miden-multisig-client` 0.22.0 pins 0.19.2 itself, and the override keeps it on the app's copy when either pin moves. `tests/ledger/procedure-roots.test.ts` checks the client's hard-coded procedure roots still match. |
 | other `@miden-sdk/*` | `0.19.2` |
-| `@getpara/*` | `3.20.0` |
+| `@getpara/*` | `3.32.0` |
 
 Keep the installed versions in `package-lock.json` together; do not independently upgrade the Miden or Guardian packages.
 
