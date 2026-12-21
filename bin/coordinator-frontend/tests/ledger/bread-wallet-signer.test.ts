@@ -2,7 +2,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { AuthSecretKey } from '@miden-sdk/miden-sdk';
 import { GuardianHttpClient, RequestAuthPayload, type SessionGrantFields } from '@openzeppelin/guardian-client';
 import { EcdsaSigner, MidenWalletSigner } from '@openzeppelin/miden-multisig-client';
-import { breadDedicatedRequests, signerShowsSessionGrant } from '../../src/lib/breadRequests';
+import { breadDedicatedRequests, getSignerCapabilities, signerShowsSessionGrant } from '../../src/lib/breadRequests';
 import { BREAD_CANNOT_SIGN, classifyWalletError } from '../../src/lib/errors';
 import { createSigner } from '../../src/lib/multisigApi';
 
@@ -57,14 +57,17 @@ describe('Bread requests through the released MidenWalletSigner', () => {
   }
 
   /** The signer as `MultisigContext` has `createSigner` build it for Bread. */
-  function signerOver(provider: { signBytes: (data: Bytes, kind: 'word' | 'signingInputs') => Promise<Bytes> }) {
+  function signerOver(
+    provider: { signBytes: (data: Bytes, kind: 'word' | 'signingInputs') => Promise<Bytes> },
+    options: { omitPublicKey?: boolean } = {},
+  ) {
     const signer = createSigner(null, 'ecdsa', {
       walletSource: 'miden-wallet',
       midenWalletContext: {
         wallet: { signBytes: provider.signBytes, ...breadDedicatedRequests(provider) },
         commitment: key.commitment,
         scheme: 'ecdsa',
-        publicKey: key.publicKey,
+        publicKey: options.omitPublicKey ? undefined : key.publicKey,
       },
     });
     if (!(signer instanceof MidenWalletSigner)) throw new Error('createSigner did not build a MidenWalletSigner');
@@ -214,6 +217,35 @@ describe('Bread requests through the released MidenWalletSigner', () => {
     await expect(signerOver(provider).signProposal!(proposal)).rejects.toThrow('another ECDSA key');
   });
 
+  it('forwards Bread response publicKey when no explicit publicKey is supplied (64-byte signature without recovery byte)', async () => {
+    const provider = bread();
+    const signer = signerOver(provider, { omitPublicKey: true });
+    provider.requestGuardianAuth.mockImplementationOnce(async (request: { digest: string }) => ({
+      signature: (await rawSignature(request.digest)).slice(0, 64),
+      scheme: 'ecdsa',
+      publicKey: fromHex(key.publicKey),
+      signedCommitment: fromHex(request.digest),
+    }));
+    const payload = RequestAuthPayload.fromRequest({ account_id: ACCOUNT_ID });
+    const result = await signer.signRequest(ACCOUNT_ID, 1_700_000_000_000, payload, { guardianEndpoint: GUARDIAN });
+    expect(fromHex(result)).toHaveLength(65);
+    expect(signer.publicKey.toLowerCase()).toBe(key.publicKey.toLowerCase());
+  });
+
+  it('rejects a response publicKey that does not match the signer commitment when no explicit publicKey is supplied', async () => {
+    const provider = bread();
+    const signer = signerOver(provider, { omitPublicKey: true });
+    provider.requestGuardianAuth.mockImplementationOnce(async (request: { digest: string }) => ({
+      signature: (await rawSignature(request.digest, otherKey)).slice(0, 64),
+      scheme: 'ecdsa',
+      publicKey: fromHex(otherKey.publicKey),
+      signedCommitment: fromHex(request.digest),
+    }));
+    const payload = RequestAuthPayload.fromRequest({ account_id: ACCOUNT_ID });
+    await expect(signer.signRequest(ACCOUNT_ID, 1_700_000_000_000, payload, { guardianEndpoint: GUARDIAN }))
+      .rejects.toThrow('does not match the signer commitment');
+  });
+
   it('a Bread without the requests is asked for a raw word, and its refusal reads as "update Bread"', async () => {
     // What Bread 1.18.1 to 1.19.5 answers to signBytes(word) for a Guardian account.
     const refusal = Object.assign(
@@ -225,6 +257,9 @@ describe('Bread requests through the released MidenWalletSigner', () => {
 
     expect(signer.signProposal).toBeUndefined();
     expect(signerShowsSessionGrant(signer)).toBe(false);
+    expect(getSignerCapabilities(signer)).toEqual({ auth: false, proposal: false });
+    const fullSigner = signerOver(bread());
+    expect(getSignerCapabilities(fullSigner)).toEqual({ auth: true, proposal: true });
     const payload = RequestAuthPayload.fromRequest({ account_id: ACCOUNT_ID });
     const failure = await signer.signRequest(ACCOUNT_ID, 1_700_000_000_000, payload, { guardianEndpoint: GUARDIAN })
       .then(() => undefined, (error: unknown) => error);

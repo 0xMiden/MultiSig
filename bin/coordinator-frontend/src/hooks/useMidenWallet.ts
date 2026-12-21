@@ -84,7 +84,7 @@ export function useMidenWallet(adapter: MessageSignerWalletAdapter | null) {
       }));
     };
 
-    const handleError = (err: Error) => {
+    const handleError = (err: unknown) => {
       if (adapterGenRef.current !== adapterGen) return;
       setConnectError(walletConnectErrorMessage(err, MIDEN_NETWORK));
     };

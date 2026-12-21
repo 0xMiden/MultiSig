@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { GuardianHttpError } from '@openzeppelin/guardian-client';
+import { getSignerCapabilities, rememberSignerCapabilities } from '../../src/lib/breadRequests';
 import { isTransientGuardianError, retryProposalSubmission } from '../../src/lib/proposalSubmission';
 
 const guardianError = (status: number, code: string, retryable = false) =>
@@ -100,6 +101,21 @@ describe('retryProposalSubmission', () => {
     expect(retryProposalSubmission(sibling, { sleep: noSleep, attempts: 3 })).toBe(true);
     await expect(multisig.createP2idProposal()).rejects.toBe(down);
     expect(push).toHaveBeenCalledTimes(3);
+  });
+
+  it('copies signer capabilities onto the replacement Guardian client on setGuardianClient', () => {
+    type Client = { pushDeltaProposal: (...args: unknown[]) => Promise<unknown> };
+    const next: Client = { pushDeltaProposal: vi.fn(async () => ({ id: '0x2' })) };
+    const multisig = {
+      guardian: { pushDeltaProposal: vi.fn(async () => ({ id: '0x1' })) } as Client,
+      setGuardianClient(client: Client) {
+        this.guardian = client;
+      },
+    };
+    rememberSignerCapabilities(multisig, { auth: false, proposal: true });
+    expect(retryProposalSubmission(multisig, { sleep: noSleep })).toBe(true);
+    multisig.setGuardianClient(next);
+    expect(getSignerCapabilities(next)).toEqual({ auth: false, proposal: true });
   });
 
   it('keeps retrying after the multisig is pointed at another Guardian', async () => {

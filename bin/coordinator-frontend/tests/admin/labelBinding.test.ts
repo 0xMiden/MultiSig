@@ -281,7 +281,7 @@ describe('bindingsToKeepAfterSync', () => {
     const importFn = ctx.slice(ctx.indexOf('const handleImportProposal = useCallback('), ctx.indexOf('const handleDisconnect = useCallback('));
 
     expect(runCreateFn).toMatch(/setProposals\(\{ accountId: ms\.accountId, list: ms\.listProposals\(\) \}\);\s*pruneLabelBindings\(ms\.listProposals\(\)\);/);
-    expect(runCreateFn).toContain('[midenClient, inspectAccountLock, syncNonceAndLabelChecks, pruneLabelBindings]');
+    expect(runCreateFn).toContain('[midenClient, inspectAccountLock, syncNonceAndLabelChecks, pruneLabelBindings, breadLacksDedicatedRequests]');
     expect(signFn).toMatch(/setProposals\(\{ accountId: ms\.accountId, list: synced \}\);\s*pruneLabelBindings\(synced\);/);
     expect(signFn).toMatch(/setProposals\(\{ accountId: ms\.accountId, list: ms\.listProposals\(\) \}\);\s*pruneLabelBindings\(ms\.listProposals\(\)\);/);
     expect(cancelFn).toMatch(/if \(decision\.kind === "executed"\) \{\s*pruneLabelBindings\(ms\.listProposals\(\)\);/);
@@ -291,7 +291,7 @@ describe('bindingsToKeepAfterSync', () => {
     expect(execFn).toMatch(/setProposals\(\{ accountId: ms\.accountId, list: ms\.listProposals\(\) \}\);\s*pruneLabelBindings\(ms\.listProposals\(\)\);/);
     expect(execFn).toMatch(/const refreshed = await refreshAccount\(ms\);\s*if \(multisigRef\.current === ms\) \{\s*pruneLabelBindings\(refreshed\?\.proposals \?\? synced\);\s*refreshOnChainHistoryRef\.current\(\);\s*\}/);
     expect(offlineFn).toMatch(/setProposals\(\{ accountId: ms\.accountId, list: ms\.listProposals\(\) \}\);\s*pruneLabelBindings\(ms\.listProposals\(\)\);/);
-    expect(offlineFn).toContain('[assertLabelVerified, pruneLabelBindings]');
+    expect(offlineFn).toContain('[assertLabelVerified, pruneLabelBindings, walletSource, breadLacksDedicatedRequests]');
     expect(importFn).toMatch(/setProposals\(\{ accountId: ms\.accountId, list: ms\.listProposals\(\) \}\);\s*pruneLabelBindings\(ms\.listProposals\(\)\);/);
     expect(ctx).toMatch(/await retryIfSessionDied\(\(\) => ms\.syncState\(\)\);\s*if \(multisigRef\.current !== ms\) return;\s*syncNonceAndLabelChecks\(ms\);/);
     expect(ctx).toMatch(/executingSends\.current\.delete\(proposalId\);\s*syncNonceAndLabelChecks\(ms, true\);/);

@@ -171,6 +171,10 @@ describe('findLockedCandidate', () => {
   it('reports unknown rather than guessing when Guardian cannot be asked', async () => {
     const offline = withDeltas({ 1: () => Promise.reject(new Error('offline')) });
     await expect(findLockedCandidate(offline, [{ id: '0xa', nonce: 1 }])).resolves.toMatchObject({ kind: 'unknown' });
+    await expect(findLockedCandidate(withDeltas({ 1: () => Promise.reject('') }), [{ id: '0xa', nonce: 1 }])).resolves.toEqual({ kind: 'unknown', reason: 'Unknown error' });
+    await expect(findLockedCandidate(withDeltas({ 1: () => Promise.reject('   ') }), [{ id: '0xa', nonce: 1 }])).resolves.toEqual({ kind: 'unknown', reason: 'Unknown error' });
+    await expect(findLockedCandidate(withDeltas({ 1: () => Promise.reject(null) }), [{ id: '0xa', nonce: 1 }])).resolves.toEqual({ kind: 'unknown', reason: 'Unknown error' });
+    await expect(findLockedCandidate(withDeltas({ 1: () => Promise.reject(undefined) }), [{ id: '0xa', nonce: 1 }])).resolves.toEqual({ kind: 'unknown', reason: 'Unknown error' });
     await expect(findLockedCandidate({ accountId: '0xacc' }, [{ id: '0xa', nonce: 1 }])).resolves.toMatchObject({ kind: 'unknown' });
     const noTime = withDeltas({ 1: async () => ({ status: { status: 'candidate' } }) });
     await expect(findLockedCandidate(noTime, [{ id: '0xa', nonce: 1 }])).resolves.toMatchObject({ kind: 'unknown' });
@@ -231,6 +235,29 @@ describe('cancelDecision (what discarding a proposal does once Guardian was aske
     expect(cancelDecision({ error: new TypeError('Failed to fetch') })).toEqual({
       kind: 'unresolved',
       message: 'Guardian could not be asked whether this proposal is being executed (Failed to fetch). It was not discarded; try again.',
+    });
+  });
+
+  it('reads cross-realm error objects and applies classifyError when provided', () => {
+    expect(cancelDecision({ error: { message: 'User rejected', code: 'USER_REJECTED' } })).toEqual({
+      kind: 'unresolved',
+      message: 'Guardian could not be asked whether this proposal is being executed (User rejected (USER_REJECTED)). It was not discarded; try again.',
+    });
+    expect(cancelDecision({ error: {} })).toEqual({
+      kind: 'unresolved',
+      message: 'Guardian could not be asked whether this proposal is being executed (Unknown error). It was not discarded; try again.',
+    });
+    expect(cancelDecision({ error: '   ' })).toEqual({
+      kind: 'unresolved',
+      message: 'Guardian could not be asked whether this proposal is being executed (Unknown error). It was not discarded; try again.',
+    });
+    const targetError = guardianError(401, 'authentication_failed', 'bad sig');
+    expect(cancelDecision(
+      { error: targetError },
+      { classifyError: (err) => (err === targetError ? 'Update Bread.' : null) },
+    )).toEqual({
+      kind: 'unresolved',
+      message: 'Update Bread.',
     });
   });
 });

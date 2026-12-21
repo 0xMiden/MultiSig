@@ -17,16 +17,27 @@
  * module offers nothing for an older Bread.
  */
 import type { WalletCosignature, WalletSigningContext } from '@openzeppelin/miden-multisig-client';
+import { markDedicatedRequestError } from './errors';
 
 /** The dedicated requests of `MidenWalletSigner`'s wallet context; each only when Bread offers it. */
 export type BreadDedicatedRequests = Pick<WalletSigningContext, 'requestGuardianAuth' | 'requestProposalApproval'>;
+export type BreadRequestName = 'requestGuardianAuth' | 'requestMultisigProposalApproval';
+export type BreadWindow = { midenWallet?: unknown; miden?: unknown };
 
-type ProviderMethod = (request: unknown) => Promise<unknown>;
+type ProviderMethod = (...args: [unknown]) => unknown;
 
-function method(provider: unknown, name: string): ProviderMethod | undefined {
+function rawMethod(provider: unknown, name: BreadRequestName): { provider: object | ((...args: never[]) => unknown); fn: ProviderMethod } | undefined {
   if (provider === null || (typeof provider !== 'object' && typeof provider !== 'function')) return undefined;
   const value: unknown = Reflect.get(provider, name);
-  return typeof value === 'function' ? async (request) => Reflect.apply(value, provider, [request]) : undefined;
+  return typeof value === 'function' ? { provider, fn: value as ProviderMethod } : undefined;
+}
+
+function findMethod(providers: readonly unknown[], name: BreadRequestName) {
+  for (const provider of providers) {
+    const found = rawMethod(provider, name);
+    if (found) return found;
+  }
+  return undefined;
 }
 
 function hex(value: Uint8Array): string {
@@ -65,40 +76,79 @@ function toCosignature(answer: unknown): WalletCosignature {
 }
 
 /**
- * The dedicated requests `provider` offers, each detected on its own, in the
- * shape `MidenWalletSigner` takes. Empty for a missing provider or an older
- * Bread. A wallet error is passed through unchanged.
+ * The dedicated requests offered across `provider` and any `fallbacks`, each
+ * resolved independently in order, in the shape `MidenWalletSigner` takes.
+ * Empty for missing providers or an older Bread. A wallet error is passed
+ * through unchanged.
  */
-export function breadDedicatedRequests(provider: unknown): BreadDedicatedRequests {
+export function breadDedicatedRequests(...providers: unknown[]): BreadDedicatedRequests {
   const requests: BreadDedicatedRequests = {};
-  const guardianAuth = method(provider, 'requestGuardianAuth');
+  const guardianAuth = findMethod(providers, 'requestGuardianAuth');
   if (guardianAuth) {
-    requests.requestGuardianAuth = async (request) => toCosignature(await guardianAuth(request));
+    requests.requestGuardianAuth = async (request) => {
+      try {
+        return toCosignature(await Reflect.apply(guardianAuth.fn, guardianAuth.provider, [request]));
+      } catch (err) {
+        markDedicatedRequestError(err);
+        throw err;
+      }
+    };
   }
-  const proposalApproval = method(provider, 'requestMultisigProposalApproval');
+  const proposalApproval = findMethod(providers, 'requestMultisigProposalApproval');
   if (proposalApproval) {
-    requests.requestProposalApproval = async (request) => toCosignature(await proposalApproval(request));
+    requests.requestProposalApproval = async (request) => {
+      try {
+        return toCosignature(await Reflect.apply(proposalApproval.fn, proposalApproval.provider, [request]));
+      } catch (err) {
+        markDedicatedRequestError(err);
+        throw err;
+      }
+    };
   }
   return requests;
 }
 
 function offersARequest(provider: unknown): boolean {
-  return method(provider, 'requestGuardianAuth') !== undefined
-    || method(provider, 'requestMultisigProposalApproval') !== undefined;
+  return rawMethod(provider, 'requestGuardianAuth') !== undefined
+    || rawMethod(provider, 'requestMultisigProposalApproval') !== undefined;
 }
 
-function pageWindow(): { midenWallet?: unknown } | undefined {
-  return typeof window === 'undefined' ? undefined : (window as { midenWallet?: unknown });
+function pageWindow(): BreadWindow | undefined {
+  return typeof window === 'undefined' ? undefined : (window as BreadWindow);
 }
 
 /**
- * Where the requests come from: the wallet adapter once it exposes them,
- * else Bread's injected `window.midenWallet`. Nothing during server rendering
- * or without Bread.
+ * Candidate providers in preference order: adapter first, then Bread's injected
+ * `window.midenWallet`, then `window.miden` (matching `MidenWalletAdapter`).
  */
-export function breadRequestProvider(adapter: unknown, win: { midenWallet?: unknown } | undefined = pageWindow()): unknown {
+export function breadRequestProviders(adapter: unknown, win: BreadWindow | undefined = pageWindow()): unknown[] {
+  return [adapter, win?.midenWallet, win?.miden].filter((p) => p !== null && p !== undefined);
+}
+
+/**
+ * Whether any candidate provider exposes `name`, without allocating request
+ * wrappers.
+ */
+export function hasBreadRequest(
+  adapter: unknown,
+  name: BreadRequestName,
+  win: BreadWindow | undefined = pageWindow(),
+): boolean {
+  return findMethod(breadRequestProviders(adapter, win), name) !== undefined;
+}
+
+/**
+ * Where the requests come from: the first candidate exposing a dedicated
+ * request, else Bread's injected `window.midenWallet` or `window.miden`. Nothing
+ * during server rendering or without Bread.
+ */
+export function breadRequestProvider(adapter: unknown, win: BreadWindow | undefined = pageWindow()): unknown {
   if (offersARequest(adapter)) return adapter;
-  const injected = win?.midenWallet;
+  const midenWallet = win?.midenWallet;
+  if (offersARequest(midenWallet)) return midenWallet;
+  const miden = win?.miden;
+  if (offersARequest(miden)) return miden;
+  const injected = midenWallet ?? miden;
   return injected === null || injected === undefined ? undefined : injected;
 }
 
@@ -114,4 +164,25 @@ export function rememberSignerShowsSessionGrant(signer: object): void {
 
 export function signerShowsSessionGrant(signer: object): boolean {
   return showsSessionGrant.has(signer);
+}
+
+export interface BreadRequestCapabilities {
+  auth: boolean;
+  proposal: boolean;
+}
+
+/** Dedicated request capabilities captured when a Bread signer was constructed. */
+const signerCapabilities = new WeakMap<object, BreadRequestCapabilities>();
+
+export function rememberSignerCapabilities(target: object, capabilities: BreadRequestCapabilities): void {
+  signerCapabilities.set(target, capabilities);
+}
+
+export function getSignerCapabilities(target: object | null | undefined): BreadRequestCapabilities | undefined {
+  return target ? signerCapabilities.get(target) : undefined;
+}
+
+export function copySignerCapabilities(from: object | null | undefined, to: object | null | undefined): void {
+  const caps = getSignerCapabilities(from);
+  if (caps && to) signerCapabilities.set(to, caps);
 }

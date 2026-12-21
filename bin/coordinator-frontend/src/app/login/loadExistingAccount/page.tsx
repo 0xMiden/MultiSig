@@ -5,6 +5,7 @@ import { useAuth } from "../../../hooks/useAuth";
 import { useMultisig } from "@/contexts/MultisigContext";
 import { toast } from "sonner";
 import { createSubmitGuard } from "@/lib/proposalActions";
+import { errorText } from "@/lib/errors";
 
 // Force dynamic rendering to avoid WASM loading issues during build
 export const dynamic = 'force-dynamic';
@@ -50,7 +51,7 @@ const LoadExistingWallet = () => {
                 localStorage.setItem("currentWalletId", normalizedId);
                 router.push("/dashboard/home");
             } catch (error) {
-                const msg = error instanceof Error ? error.message : "Failed to load account";
+                const msg = errorText(error) ?? "Failed to load account";
                 setLocalError(msg);
                 toast.error(msg);
             }

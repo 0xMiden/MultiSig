@@ -1,3 +1,4 @@
+import { copySignerCapabilities } from './breadRequests';
 import { GuardianHttpError } from '@openzeppelin/guardian-client';
 
 /**
@@ -57,6 +58,7 @@ export function retryProposalSubmission(multisig: object, options: RetryOptions 
     target.setGuardianClient = function setAndWrap(client: unknown) {
       const previous = target.guardian;
       setGuardianClient.call(multisig, client);
+      copySignerCapabilities(multisig, client as object | null | undefined);
       // After a Guardian switch, a waiting retry must not submit to the
       // Guardian the user left. The client is only marked, never tied to the
       // multisigs that used it, so nothing is kept alive; a client shared by

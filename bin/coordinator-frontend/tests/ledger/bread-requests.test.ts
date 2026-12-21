@@ -1,7 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
+import { GuardianHttpError } from '@openzeppelin/guardian-client';
+import { breadCannotSign } from '../../src/lib/errors';
 import {
   breadDedicatedRequests,
   breadRequestProvider,
+  breadRequestProviders,
+  copySignerCapabilities,
+  getSignerCapabilities,
+  hasBreadRequest,
+  rememberSignerCapabilities,
   signerShowsSessionGrant,
   rememberSignerShowsSessionGrant,
 } from '../../src/lib/breadRequests';
@@ -88,6 +95,59 @@ describe('Bread dedicated requests: calls and answers', () => {
     await expect(requests.requestProposalApproval!(approvalRequest)).rejects.toBe(refusal);
   });
 
+  it('converts synchronous provider throws into rejected promises', async () => {
+    const boom = new Error('sync boom');
+    const requests = breadDedicatedRequests({
+      requestGuardianAuth: () => { throw boom; },
+    });
+    await expect(requests.requestGuardianAuth!(authRequest)).rejects.toBe(boom);
+  });
+
+  it('marks INVALID_PARAMS and 401 errors from dedicated requests so breadCannotSign ignores them', async () => {
+    const authInvalid = Object.assign(new Error('Invalid params'), { code: 'INVALID_PARAMS' });
+    const approvalInvalid = Object.assign(new Error('Invalid params'), { name: 'INVALID_PARAMS' });
+    const syncInvalid = Object.assign(new Error('Invalid params'), { code: 'INVALID_PARAMS' });
+    const approval401 = new GuardianHttpError(401, 'Unauthorized', '{"code":"authentication_failed","message":"bad sig","meta":{"retryable":false}}');
+    const requests = breadDedicatedRequests({
+      requestGuardianAuth: async () => { throw authInvalid; },
+      requestMultisigProposalApproval: async () => { throw approvalInvalid; },
+    });
+    const syncRequests = breadDedicatedRequests({
+      requestGuardianAuth: () => { throw syncInvalid; },
+      requestMultisigProposalApproval: () => { throw approval401; },
+    });
+
+    await expect(requests.requestGuardianAuth!(authRequest)).rejects.toBe(authInvalid);
+    await expect(requests.requestProposalApproval!(approvalRequest)).rejects.toBe(approvalInvalid);
+    await expect(syncRequests.requestGuardianAuth!(authRequest)).rejects.toBe(syncInvalid);
+    await expect(syncRequests.requestProposalApproval!(approvalRequest)).rejects.toBe(approval401);
+
+    expect(breadCannotSign(authInvalid, true)).toBe(false);
+    expect(breadCannotSign(approvalInvalid, true)).toBe(false);
+    expect(breadCannotSign(syncInvalid, true)).toBe(false);
+    expect(breadCannotSign(approval401, true)).toBe(false);
+  });
+
+  it('resolves each method independently across fallback providers', async () => {
+    const adapter = {
+      requestGuardianAuth: vi.fn(async function (this: unknown) {
+        expect(this).toBe(adapter);
+        return ecdsaAnswer();
+      }),
+    };
+    const injected = {
+      requestMultisigProposalApproval: vi.fn(async function (this: unknown) {
+        expect(this).toBe(injected);
+        return ecdsaAnswer();
+      }),
+    };
+    const requests = breadDedicatedRequests(adapter, injected);
+    await requests.requestGuardianAuth!(authRequest);
+    await requests.requestProposalApproval!(approvalRequest);
+    expect(adapter.requestGuardianAuth).toHaveBeenCalledTimes(1);
+    expect(injected.requestMultisigProposalApproval).toHaveBeenCalledTimes(1);
+  });
+
   it('refuses an answer that is not the expected bytes', async () => {
     const answerWith = (answer: unknown) =>
       breadDedicatedRequests({ requestGuardianAuth: async () => answer }).requestGuardianAuth!(authRequest);
@@ -118,6 +178,22 @@ describe('Bread dedicated requests: which provider', () => {
     expect(breadRequestProvider(null, { midenWallet: null })).toBeUndefined();
   });
 
+  it('falls back to window.miden when window.midenWallet is absent or lacks dedicated requests', () => {
+    const injected = { requestGuardianAuth: vi.fn() };
+    expect(breadRequestProvider({ signBytes: vi.fn() }, { miden: injected })).toBe(injected);
+    expect(breadRequestProvider({ signBytes: vi.fn() }, { midenWallet: {}, miden: injected })).toBe(injected);
+    expect(breadRequestProviders({ signBytes: vi.fn() }, { miden: injected })).toEqual([{ signBytes: expect.any(Function) }, injected]);
+    expect(hasBreadRequest({ signBytes: vi.fn() }, 'requestGuardianAuth', { miden: injected })).toBe(true);
+    expect(hasBreadRequest({ signBytes: vi.fn() }, 'requestMultisigProposalApproval', { miden: injected })).toBe(false);
+  });
+
+  it('checks proposal approval and guardian auth independently with hasBreadRequest', () => {
+    const authOnly = { requestGuardianAuth: vi.fn() };
+    expect(hasBreadRequest(authOnly, 'requestGuardianAuth', {})).toBe(true);
+    expect(hasBreadRequest(authOnly, 'requestMultisigProposalApproval', {})).toBe(false);
+    expect(hasBreadRequest(authOnly, 'requestMultisigProposalApproval', { midenWallet: { requestMultisigProposalApproval: vi.fn() } })).toBe(true);
+  });
+
   it('reads globalThis.window by default', () => {
     const injected = { requestGuardianAuth: vi.fn() };
     vi.stubGlobal('window', { midenWallet: injected });
@@ -137,5 +213,16 @@ describe('Bread dedicated requests: session grant shown by the wallet', () => {
     rememberSignerShowsSessionGrant(marked);
     expect(signerShowsSessionGrant(marked)).toBe(true);
     expect(signerShowsSessionGrant({})).toBe(false);
+  });
+
+  it('snapshots dedicated request capabilities onto signers and multisig instances', () => {
+    const signer = {};
+    const ms = {};
+    expect(getSignerCapabilities(signer)).toBeUndefined();
+    rememberSignerCapabilities(signer, { auth: false, proposal: true });
+    copySignerCapabilities(signer, ms);
+    expect(getSignerCapabilities(signer)).toEqual({ auth: false, proposal: true });
+    expect(getSignerCapabilities(ms)).toEqual({ auth: false, proposal: true });
+    expect(getSignerCapabilities({})).toBeUndefined();
   });
 });
