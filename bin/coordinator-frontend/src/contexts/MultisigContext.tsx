@@ -790,7 +790,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
   }, [walletSource, ledger.signer, multisig, clearLoadedAccount]);
 
 
-  const { session: paraSession, paraClient, getWalletId, error: paraError } = useParaSession();
+  const { session: paraSession, paraClient, hasParaAccount, getWalletId, error: paraError } = useParaSession();
   const [midenWalletAdapter, setMidenWalletAdapter] = useState(
     () => new MidenWalletAdapter({ appName: "Miden Multisig" }),
   );
@@ -815,12 +815,16 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
   const wasParaConnected = useRef(false);
   useEffect(() => {
     if (accountOperationBusy || creatingRef.current || loadingAccountRef.current || opLock.current.holder !== null) return;
-    if (paraSession.connected && !wasParaConnected.current) {
+    if (!hasParaAccount) {
+      wasParaConnected.current = false;
+      return;
+    }
+    if (paraSession.connected && (!wasParaConnected.current || paraModalOpen)) {
       setWalletSource("para");
       if (paraModalOpen) setParaModalOpen(false);
+      wasParaConnected.current = true;
     }
-    wasParaConnected.current = paraSession.connected;
-  }, [paraSession.connected, paraModalOpen, accountOperationBusy, setWalletSource]);
+  }, [hasParaAccount, paraSession.connected, paraModalOpen, accountOperationBusy, setWalletSource]);
 
   const wasMidenConnected = useRef(false);
   useEffect(() => {
@@ -3469,6 +3473,10 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
     setParaModalOpen(true);
   }, [accountOperationBusy]);
 
+  const closeParaModal = useCallback(() => {
+    setParaModalOpen(false);
+  }, []);
+
   // What consumers see: Guardian never finalizes a custom proposal, so the ones recorded as
   // executed are marked finalized here (markExecutedCustomProposals). Handlers keep reading
   // Guardian's own list.
@@ -3590,7 +3598,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       disconnectMidenWallet,
       openParaModal,
       paraModalOpen,
-      closeParaModal: () => setParaModalOpen(false),
+      closeParaModal,
 
     }),
     [
@@ -3605,6 +3613,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       startupGuardianConnecting,
       runAccountAction,
       openParaModal,
+      closeParaModal,
       ledger,
       setWalletSource,
       setLocalKeyScheme,

@@ -67,10 +67,6 @@ const nextConfig = {
         emptyStub
       ),
       new webpack.NormalModuleReplacementPlugin(
-        /^@farcaster\/miniapp-sdk$/,
-        emptyStub
-      ),
-      new webpack.NormalModuleReplacementPlugin(
         /^@getpara\/aa-safe$/,
         emptyStub
       ),

@@ -3,12 +3,14 @@
 import React, { useState, useEffect } from 'react';
 import { Provider } from 'react-redux';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { ParaProvider, Environment } from '@getpara/react-sdk-lite';
-import { Toaster } from 'sonner';
+import { ParaProvider, ParaModal, Environment, useParaStatus } from '@getpara/react-sdk-lite';
+import '@getpara/react-sdk-lite/styles.css';
+import { Toaster, toast } from 'sonner';
 
 import { store } from '../store';
 import { MultisigProvider, useMultisig } from '../contexts/MultisigContext';
 import { PARA_API_KEY, PARA_ENABLED, PARA_ENVIRONMENT } from '@/config/psm';
+import { resolveParaModalState } from '@/lib/paraModalState';
 import { LedgerPanel } from './LedgerPanel';
 import { SessionGrantDialog } from './SessionGrantDialog';
 
@@ -28,21 +30,28 @@ function LedgerPanelWrapper() {
   return <LedgerPanel ledger={ledger} busy={accountOperationBusy} />;
 }
 
-function ParaModalWrapper() {
-  const { paraModalOpen, closeParaModal } = useMultisig();
+const MemoParaModal = React.memo(ParaModal);
 
-  const [ParaModal, setParaModal] = useState<React.ComponentType<{ isOpen: boolean; onClose: () => void }> | null>(null);
+export function ParaModalWrapper() {
+  const { paraModalOpen, closeParaModal } = useMultisig();
+  const { isReady, error } = useParaStatus();
+  const modalState = resolveParaModalState({ paraModalOpen, isReady, error });
+  const errorMessage = modalState.action === 'error' ? modalState.message : null;
 
   useEffect(() => {
-    if (paraModalOpen && !ParaModal) {
-      import('@getpara/react-sdk-lite').then((mod) => {
-        setParaModal(() => mod.ParaModal);
-      }).catch(() => {});
+    if (modalState.action === 'error' && errorMessage !== null) {
+      toast.error(`Para is unavailable: ${errorMessage}`);
+      closeParaModal();
+    } else if (modalState.action === 'pending') {
+      toast.info('Para is still initializing. Try again in a moment.');
+      closeParaModal();
     }
-  }, [paraModalOpen, ParaModal]);
+  }, [modalState.action, errorMessage, closeParaModal]);
 
-  if (!ParaModal) return null;
-  return <ParaModal isOpen={paraModalOpen} onClose={closeParaModal} />;
+  // Keep ParaModal mounted once ready and toggle via isOpen so Para's close/reset
+  // lifecycle runs (clearing AUTH_IFRAME and PreloadIFrame's animation loop).
+  if (modalState.action !== 'render') return null;
+  return <MemoParaModal isOpen={paraModalOpen} onClose={closeParaModal} />;
 }
 
 export function Providers({ children }: { children: React.ReactNode }) {
@@ -56,14 +65,15 @@ export function Providers({ children }: { children: React.ReactNode }) {
     return null;
   }
 
-  // Always wrap with ParaProvider so useParaMiden hook has its context.
-  // When no API key is set, Para features simply won't work but the provider won't crash.
+  // Never block the app on waitForReady: an invalid or mismatched Para key
+  // would otherwise render null and lock out Ledger, Miden Wallet, and local keys.
+  // disableEmbeddedModal prevents mounting a second ParaModal alongside ParaModalWrapper.
   return (
     <QueryClientProvider client={queryClient}>
       <ParaProvider
-        waitForReady={PARA_ENABLED}
+        waitForReady={false}
         paraClientConfig={{ apiKey: PARA_ENABLED ? PARA_API_KEY.trim() : 'placeholder', env: paraEnv }}
-        config={{ appName: 'Miden Multisig' }}
+        config={{ appName: 'Miden Multisig', disableEmbeddedModal: true }}
       >
         <Provider store={store}>
           <MultisigProvider>
