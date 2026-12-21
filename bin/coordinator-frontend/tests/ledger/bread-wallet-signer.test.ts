@@ -1,122 +1,236 @@
-import { beforeAll, describe, expect, it, vi } from 'vitest';
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { AuthSecretKey } from '@miden-sdk/miden-sdk';
-import { breadDedicatedRequests } from '../../src/lib/breadRequests';
+import { GuardianHttpClient, RequestAuthPayload, type SessionGrantFields } from '@openzeppelin/guardian-client';
+import { EcdsaSigner, MidenWalletSigner } from '@openzeppelin/miden-multisig-client';
+import { breadDedicatedRequests, signerShowsSessionGrant } from '../../src/lib/breadRequests';
+import { BREAD_CANNOT_SIGN, classifyWalletError } from '../../src/lib/errors';
+import { createSigner } from '../../src/lib/multisigApi';
 
 /**
- * End to end against the unreleased MidenWalletSigner of OpenZeppelin/guardian#649.
- * Set GUARDIAN_PR649_PACKAGES to that checkout's `packages` directory after
- * building `@openzeppelin/guardian-client` and `@openzeppelin/miden-multisig-client`
- * there; skipped otherwise. The app's own dependency stays the released 0.21.0.
+ * Bread's dedicated requests through the installed `MidenWalletSigner`, built
+ * the way the app builds it (`createSigner` over `breadDedicatedRequests`).
+ * Bread is a stand-in that signs with a real ECDSA key and answers with byte
+ * arrays, as its `window.midenWallet` does; no extension and no Guardian run.
  */
-const packages = process.env.GUARDIAN_PR649_PACKAGES;
-const multisigDist = packages && join(packages, 'miden-multisig-client/dist/index.js');
-const guardianDist = packages && join(packages, 'guardian-client/dist/index.js');
-const available = Boolean(multisigDist && guardianDist && existsSync(multisigDist) && existsSync(guardianDist));
-
 type Bytes = Uint8Array;
 const fromHex = (hex: string): Bytes => Uint8Array.from(hex.replace(/^0x/, '').match(/../g)!.map((b) => parseInt(b, 16)));
+const toHex = (bytes: Bytes): string => `0x${Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')}`;
 
-// The #649 modules, loaded only when that checkout is given (their types are not the installed ones).
-type Pr649 = {
-  MidenWalletSigner: new (...args: unknown[]) => {
-    signRequest(accountId: string, timestamp: number, payload: unknown): Promise<string>;
-    signProposal(proposal: { commitment: string; txSummary: string; accountId: string }): Promise<string>;
-    readonly publicKey: string;
-  };
-  EcdsaSigner: new (secretKey: unknown) => { commitment: string; publicKey: string };
-  RequestAuthPayload: { fromRequest(request: unknown): unknown };
-};
+const ACCOUNT_ID = '0x7cf0a4456218bfb111c55a10d5435a';
+const GUARDIAN = 'https://guardian-testnet.openzeppelin.com';
 
-describe.skipIf(!available)('Bread requests through the MidenWalletSigner of guardian#649', () => {
-  let pr649: Pr649;
-  let commitment: string;
-  let publicKey: string;
-  const signature = new Uint8Array(65).fill(0x5a);
+describe('Bread requests through the released MidenWalletSigner', () => {
+  let key: EcdsaSigner;
+  let otherKey: EcdsaSigner;
 
-  beforeAll(async () => {
-    pr649 = {
-      ...(await import(/* @vite-ignore */ multisigDist!)),
-      ...(await import(/* @vite-ignore */ guardianDist!)),
-    } as Pr649;
-    const key = new pr649.EcdsaSigner(AuthSecretKey.ecdsaWithRNG(undefined));
-    commitment = key.commitment;
-    publicKey = key.publicKey;
+  beforeAll(() => {
+    key = new EcdsaSigner(AuthSecretKey.ecdsaWithRNG(undefined));
+    otherKey = new EcdsaSigner(AuthSecretKey.ecdsaWithRNG(undefined));
   });
 
-  // Bread's injected provider: it signs whatever commitment the signer asked for and answers with bytes.
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  /** Bread's raw 65-byte r||s||v signature over a commitment, by `signedBy`. */
+  async function rawSignature(commitment: string, signedBy: EcdsaSigner = key): Promise<Bytes> {
+    return fromHex(await signedBy.signCommitment(commitment));
+  }
+
+  // Bread 1.19.6+: it signs the commitment it was asked for and answers with bytes.
   function bread() {
     return {
-      signBytes: vi.fn(async () => { throw new Error('signBytes must not be used'); }),
+      signBytes: vi.fn(async (): Promise<Bytes> => { throw new Error('signBytes must not be used'); }),
       requestGuardianAuth: vi.fn(async (request: { digest: string }) => ({
-        signature, scheme: 'ecdsa', publicKey: fromHex(publicKey), signedCommitment: fromHex(request.digest),
+        signature: await rawSignature(request.digest),
+        scheme: 'ecdsa',
+        publicKey: fromHex(key.publicKey),
+        signedCommitment: fromHex(request.digest),
       })),
       requestMultisigProposalApproval: vi.fn(async (request: { commitment: string }) => ({
-        signature, scheme: 'ecdsa', publicKey: fromHex(publicKey), signedCommitment: fromHex(request.commitment),
+        signature: await rawSignature(request.commitment),
+        scheme: 'ecdsa',
+        publicKey: fromHex(key.publicKey),
+        signedCommitment: fromHex(request.commitment),
       })),
     };
   }
 
-  function signerOver(provider: ReturnType<typeof bread>) {
-    return new pr649.MidenWalletSigner(
-      { signBytes: provider.signBytes, ...breadDedicatedRequests(provider) },
-      commitment,
-      'ecdsa',
-      undefined,
-      undefined,
-      { guardianEndpoint: 'https://guardian-testnet.openzeppelin.com' },
-    );
+  /** The signer as `MultisigContext` has `createSigner` build it for Bread. */
+  function signerOver(provider: { signBytes: (data: Bytes, kind: 'word' | 'signingInputs') => Promise<Bytes> }) {
+    const signer = createSigner(null, 'ecdsa', {
+      walletSource: 'miden-wallet',
+      midenWalletContext: {
+        wallet: { signBytes: provider.signBytes, ...breadDedicatedRequests(provider) },
+        commitment: key.commitment,
+        scheme: 'ecdsa',
+        publicKey: key.publicKey,
+      },
+    });
+    if (!(signer instanceof MidenWalletSigner)) throw new Error('createSigner did not build a MidenWalletSigner');
+    return signer;
   }
 
-  it('signRequest goes through requestGuardianAuth and returns Bread signature as hex', async () => {
+  /** A Guardian client on `endpoint` whose HTTP requests go nowhere. */
+  function guardianOn(endpoint: string, signer: MidenWalletSigner): GuardianHttpClient {
+    const guardian = new GuardianHttpClient(endpoint);
+    guardian.setSigner(signer);
+    return guardian;
+  }
+
+  const lastAuthRequest = (provider: ReturnType<typeof bread>) =>
+    provider.requestGuardianAuth.mock.calls.at(-1)![0] as unknown as Record<string, unknown>;
+
+  it('a Guardian request is signed through requestGuardianAuth and returned as 65 bytes r||s||v', async () => {
     const provider = bread();
     const signer = signerOver(provider);
-    const accountId = '0x7cf0a4456218bfb111c55a10d5435a';
-    const payload = pr649.RequestAuthPayload.fromRequest({ account_id: accountId });
-    const result: string = await signer.signRequest(accountId, 1_700_000_000_000, payload);
+    const payload = RequestAuthPayload.fromRequest({ account_id: ACCOUNT_ID });
+    const result = await signer.signRequest(ACCOUNT_ID, 1_700_000_000_000, payload, { guardianEndpoint: GUARDIAN });
 
-    expect(result).toBe(`0x${'5a'.repeat(65)}`);
-    expect(provider.signBytes).not.toHaveBeenCalled();
-    const request = provider.requestGuardianAuth.mock.calls[0][0] as unknown as Record<string, unknown>;
+    const request = lastAuthRequest(provider);
     expect(request).toMatchObject({
       version: 1,
       kind: 'accountRequest',
-      accountId,
-      guardianEndpoint: 'https://guardian-testnet.openzeppelin.com',
-      signerCommitment: commitment.toLowerCase(),
+      accountId: ACCOUNT_ID,
+      timestamp: 1_700_000_000_000,
+      guardianEndpoint: GUARDIAN,
+      signerCommitment: key.commitment.toLowerCase(),
     });
-    expect(request.requestPayload).toBeInstanceOf(Uint8Array);
+    expect(request.requestPayload).toEqual(payload.toBytes());
     expect(request.digest).toMatch(/^0x[0-9a-f]{64}$/);
-    // The key Bread returned was checked against the commitment and kept.
-    expect(signer.publicKey.toLowerCase()).toBe(publicKey.toLowerCase());
+    expect(result).toBe(toHex(await rawSignature(request.digest as string)));
+    expect(fromHex(result)).toHaveLength(65);
+    expect(provider.signBytes).not.toHaveBeenCalled();
   });
 
-  it('signProposal goes through requestMultisigProposalApproval with the summary as given', async () => {
+  it('each request names the Guardian of the client that asked, so one signer never names a Guardian it left', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 500 })));
     const provider = bread();
     const signer = signerOver(provider);
-    const proposal = { commitment: '0x' + 'cd'.repeat(32), txSummary: 'AAECAw==', accountId: '0x' + 'ef'.repeat(15) };
-    const result: string = await signer.signProposal(proposal);
 
-    expect(result).toBe(`0x${'5a'.repeat(65)}`);
+    await guardianOn('https://guardian-a.example', signer).getState(ACCOUNT_ID).catch(() => undefined);
+    expect(lastAuthRequest(provider).guardianEndpoint).toBe('https://guardian-a.example');
+
+    await guardianOn('https://guardian-b.example/v1/', signer).getState(ACCOUNT_ID).catch(() => undefined);
+    expect(lastAuthRequest(provider).guardianEndpoint).toBe('https://guardian-b.example/v1');
+    expect(provider.requestGuardianAuth).toHaveBeenCalledTimes(2);
+  });
+
+  it('a Guardian Bread would not show (http, not loopback) is left out, not replaced by another one', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 500 })));
+    const provider = bread();
+    const signer = signerOver(provider);
+
+    await guardianOn('http://guardian.internal:3000', signer).getState(ACCOUNT_ID).catch(() => undefined);
+    expect(provider.requestGuardianAuth).toHaveBeenCalledTimes(1);
+    expect(lastAuthRequest(provider)).not.toHaveProperty('guardianEndpoint');
+  });
+
+  it('a session grant goes through requestGuardianAuth, which is why the app does not ask a second time', async () => {
+    const provider = bread();
+    const signer = signerOver(provider);
+    const grant: SessionGrantFields = {
+      signerCommitment: key.commitment,
+      sessionPublicKey: `0x02${'11'.repeat(32)}`,
+      origin: 'https://multisig.example',
+      issuedAt: 1_700_000_000,
+      expiresAt: 1_700_003_600,
+      guardianCommitment: `0x${'22'.repeat(32)}`,
+      network: 'testnet',
+    };
+    const result = await signer.signSessionGrant(grant, { guardianEndpoint: GUARDIAN });
+
+    expect(lastAuthRequest(provider)).toMatchObject({ version: 1, kind: 'sessionGrant', grant, guardianEndpoint: GUARDIAN });
+    expect(fromHex(result)).toHaveLength(65);
+    expect(signerShowsSessionGrant(signer)).toBe(true);
+  });
+
+  it('a proposal is approved through requestMultisigProposalApproval with its summary, never as a bare commitment', async () => {
+    const provider = bread();
+    const signer = signerOver(provider);
+    const proposal = {
+      commitment: `0x${'cd'.repeat(32)}`,
+      txSummary: 'AAECAw==',
+      accountId: ACCOUNT_ID,
+      guardianEndpoint: GUARDIAN,
+    };
+    const result = await signer.signProposal!(proposal);
+
     expect(provider.requestMultisigProposalApproval).toHaveBeenCalledWith({
       version: 1,
       txSummary: 'AAECAw==',
       commitment: proposal.commitment,
-      multisigAccountId: proposal.accountId,
-      guardianEndpoint: 'https://guardian-testnet.openzeppelin.com',
-      signerCommitment: commitment.toLowerCase(),
+      multisigAccountId: ACCOUNT_ID,
+      guardianEndpoint: GUARDIAN,
+      signerCommitment: key.commitment.toLowerCase(),
     });
+    expect(result).toBe(toHex(await rawSignature(proposal.commitment)));
     expect(provider.signBytes).not.toHaveBeenCalled();
+    await expect(signer.signCommitment(proposal.commitment)).rejects.toThrow('use signProposal');
   });
 
-  it('a Bread answer for another commitment is refused by the signer', async () => {
+  it('a 64-byte ECDSA answer gets the recovery byte of the signer key', async () => {
     const provider = bread();
+    const commitment = `0x${'cd'.repeat(32)}`;
+    const full = await rawSignature(commitment);
     provider.requestMultisigProposalApproval.mockResolvedValueOnce({
-      signature, scheme: 'ecdsa', publicKey: fromHex(publicKey), signedCommitment: new Uint8Array(32),
+      signature: full.slice(0, 64),
+      scheme: 'ecdsa',
+      publicKey: fromHex(key.publicKey),
+      signedCommitment: fromHex(commitment),
     });
-    const signer = signerOver(provider);
-    await expect(signer.signProposal({ commitment: '0x' + 'cd'.repeat(32), txSummary: 'AA==', accountId: '0x' + 'ef'.repeat(15) }))
-      .rejects.toThrow('not the requested');
+    const result = await signerOver(provider).signProposal!({ commitment, txSummary: 'AA==', accountId: ACCOUNT_ID });
+    expect(result).toBe(toHex(full));
+  });
+
+  it('refuses an answer for another commitment, and one signed by another key', async () => {
+    const provider = bread();
+    const commitment = `0x${'cd'.repeat(32)}`;
+    const proposal = { commitment, txSummary: 'AA==', accountId: ACCOUNT_ID };
+
+    provider.requestMultisigProposalApproval.mockResolvedValueOnce({
+      signature: await rawSignature(commitment),
+      scheme: 'ecdsa',
+      publicKey: fromHex(key.publicKey),
+      signedCommitment: new Uint8Array(32),
+    });
+    await expect(signerOver(provider).signProposal!(proposal)).rejects.toThrow('not the requested');
+
+    // The right commitment and the key Bread connected with are claimed, but another key signed.
+    provider.requestMultisigProposalApproval.mockResolvedValueOnce({
+      signature: await rawSignature(commitment, otherKey),
+      scheme: 'ecdsa',
+      publicKey: fromHex(key.publicKey),
+      signedCommitment: fromHex(commitment),
+    });
+    await expect(signerOver(provider).signProposal!(proposal)).rejects.toThrow("another key than this signer's");
+
+    provider.requestMultisigProposalApproval.mockResolvedValueOnce({
+      signature: await rawSignature(commitment, otherKey),
+      scheme: 'ecdsa',
+      publicKey: fromHex(otherKey.publicKey),
+      signedCommitment: fromHex(commitment),
+    });
+    await expect(signerOver(provider).signProposal!(proposal)).rejects.toThrow('another ECDSA key');
+  });
+
+  it('a Bread without the requests is asked for a raw word, and its refusal reads as "update Bread"', async () => {
+    // What Bread 1.18.1 to 1.19.5 answers to signBytes(word) for a Guardian account.
+    const refusal = Object.assign(
+      new Error('This wallet signs only arbitrary signing inputs; it does not sign raw words for Guardian accounts.'),
+      { code: 'INVALID_PARAMS' },
+    );
+    const older = { signBytes: vi.fn(async (): Promise<Bytes> => { throw refusal; }) };
+    const signer = signerOver(older);
+
+    expect(signer.signProposal).toBeUndefined();
+    expect(signerShowsSessionGrant(signer)).toBe(false);
+    const payload = RequestAuthPayload.fromRequest({ account_id: ACCOUNT_ID });
+    const failure = await signer.signRequest(ACCOUNT_ID, 1_700_000_000_000, payload, { guardianEndpoint: GUARDIAN })
+      .then(() => undefined, (error: unknown) => error);
+
+    expect(failure).toBe(refusal);
+    expect(older.signBytes).toHaveBeenCalledWith(expect.any(Uint8Array), 'word');
+    expect(classifyWalletError(failure, { breadLacksDedicatedRequests: true })).toBe(BREAD_CANNOT_SIGN);
   });
 });
