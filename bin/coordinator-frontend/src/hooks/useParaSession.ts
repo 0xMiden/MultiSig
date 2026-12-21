@@ -1,94 +1,97 @@
 'use client';
 
-import { useState, useCallback, useEffect, useRef } from 'react';
-import { useParaMiden } from '@miden-sdk/para-react';
+import { useState, useCallback, useEffect, useMemo } from 'react';
+import { useAccount, useClient, useParaStatus } from '@getpara/react-sdk-lite';
+import type ParaWeb from '@getpara/web-sdk';
+import type { Wallet } from '@getpara/web-sdk';
+import { getUncompressedPublicKeyFromWallet, resolveEvmWallets } from '@miden-sdk/para';
 import { tryComputeEcdsaCommitmentHex, EcdsaFormat } from '@openzeppelin/miden-multisig-client';
-import { MIDEN_RPC_URL } from '@/config/psm';
+import { PARA_ENABLED } from '@/config/psm';
 import type { ExternalWalletState } from '@/wallets/types';
 
-interface WalletWithPublicKey {
-  id: string;
-  publicKey?: string;
-}
+export const DISCONNECTED_PARA_SESSION: ExternalWalletState = {
+  source: 'para',
+  connected: false,
+  publicKey: null,
+  commitment: null,
+  scheme: null,
+};
 
-async function getUncompressedPublicKeyFromWallet(
-  para: { issueJwt(): Promise<{ token: string }> },
-  wallet: WalletWithPublicKey,
-): Promise<string> {
-  let publicKey = wallet.publicKey;
-  if (!publicKey) {
-    const { token } = await para.issueJwt();
-    const payload = JSON.parse(window.atob(token.split('.')[1]));
-    if (!payload.data) {
-      throw new Error('Got invalid jwt token');
+export async function runParaSessionDerivation(
+  paraClient: ParaWeb,
+  wallet: Wallet,
+  isCancelled: () => boolean,
+  onSession: (next: ExternalWalletState) => void,
+  onError: (message: string | null) => void,
+  derivePublicKey: typeof getUncompressedPublicKeyFromWallet = getUncompressedPublicKeyFromWallet,
+): Promise<void> {
+  try {
+    const uncompressedPk = await derivePublicKey(paraClient, wallet);
+    const compressedPk = EcdsaFormat.compressPublicKey(uncompressedPk);
+    const commitmentHex = tryComputeEcdsaCommitmentHex(compressedPk);
+    if (!commitmentHex) {
+      throw new Error('Failed to derive ECDSA commitment from public key');
     }
-    const wallets: Array<{ id: string; publicKey: string }> = payload.data.connectedWallets;
-    const w = wallets.find((w) => w.id === wallet.id);
-    if (!w) {
-      throw new Error('Wallet Not Found in jwt data');
-    }
-    publicKey = w.publicKey;
+    if (isCancelled()) return;
+    onError(null);
+    onSession({
+      source: 'para',
+      connected: true,
+      publicKey: uncompressedPk,
+      commitment: commitmentHex,
+      scheme: 'ecdsa',
+    });
+  } catch (err) {
+    if (isCancelled()) return;
+    onSession(DISCONNECTED_PARA_SESSION);
+    onError(err instanceof Error ? err.message : String(err));
   }
-  return publicKey;
 }
 
 export function useParaSession() {
-  const [session, setSession] = useState<ExternalWalletState>({
-    source: 'para',
-    connected: false,
-    publicKey: null,
-    commitment: null,
-    scheme: null,
-  });
+  const [session, setSession] = useState<ExternalWalletState>(DISCONNECTED_PARA_SESSION);
+  const [derivationError, setDerivationError] = useState<string | null>(null);
 
-  const paraMiden = useParaMiden(MIDEN_RPC_URL, 'public', {}, false);
-  const derivingRef = useRef(false);
+  const paraClient = useClient();
+  const { isConnected, embedded } = useAccount();
+  const { error: statusError } = useParaStatus();
 
-  const { para: paraClient, evmWallets, error: paraError } = paraMiden;
+  const evmWallets = useMemo(() => {
+    if (!paraClient || !isConnected || !embedded.wallets?.length) return [];
+    return resolveEvmWallets(paraClient, embedded.wallets);
+  }, [paraClient, isConnected, embedded.wallets]);
+
+  const evmWallet = evmWallets[0] ?? null;
+  const evmWalletId = evmWallet?.id ?? null;
 
   useEffect(() => {
-    if (!evmWallets?.length) {
-      setSession((prev) => ({ ...prev, connected: false, publicKey: null, commitment: null }));
+    if (!paraClient || !evmWallet || !evmWalletId) {
+      setSession(DISCONNECTED_PARA_SESSION);
+      setDerivationError(null);
       return;
     }
 
-    const evmWallet = evmWallets[0];
-    if (!paraClient || derivingRef.current) return;
+    let cancelled = false;
+    void runParaSessionDerivation(
+      paraClient,
+      evmWallet,
+      () => cancelled,
+      setSession,
+      setDerivationError,
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [paraClient, evmWallet, evmWalletId]);
 
-    derivingRef.current = true;
-    (async () => {
-      try {
-        const uncompressedPk = await getUncompressedPublicKeyFromWallet(paraClient, evmWallet);
-        const compressedPk = EcdsaFormat.compressPublicKey(uncompressedPk);
-        const commitmentHex = tryComputeEcdsaCommitmentHex(compressedPk);
-        if (!commitmentHex) {
-          throw new Error('Failed to derive ECDSA commitment from public key');
-        }
+  const getWalletId = useCallback((): string | null => evmWalletId, [evmWalletId]);
 
-        setSession({
-          source: 'para',
-          connected: true,
-          publicKey: uncompressedPk,
-          commitment: commitmentHex,
-          scheme: 'ecdsa',
-        });
-      } catch {
-        setSession((prev) => ({ ...prev, connected: false }));
-      } finally {
-        derivingRef.current = false;
-      }
-    })();
-  }, [evmWallets, paraClient]);
-
-  const getWalletId = useCallback((): string | null => {
-    return evmWallets?.[0]?.id ?? null;
-  }, [evmWallets]);
+  const error = derivationError ?? (PARA_ENABLED && statusError ? statusError.message : null);
 
   return {
     session,
-    paraClient,
-    paraMiden,
-    error: paraError || null,
+    paraClient: paraClient ?? null,
+    error,
     getWalletId,
   };
 }
