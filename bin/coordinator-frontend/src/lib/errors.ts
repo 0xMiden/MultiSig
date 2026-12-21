@@ -82,6 +82,13 @@ function guardianAuthFailed401(err: GuardianHttpError): boolean {
   return false;
 }
 
+const dedicatedRequestErrors = new WeakSet<object>();
+
+/** Record that an error came from a dedicated Bread request (not raw `signBytes`). */
+export function markDedicatedRequestError(err: unknown): void {
+  if (err !== null && typeof err === 'object') dedicatedRequestErrors.add(err);
+}
+
 /**
  * Whether `err` is how a Bread without the dedicated multisig requests fails:
  * it refuses the raw word (INVALID_PARAMS, "signs only arbitrary signing
@@ -90,18 +97,17 @@ function guardianAuthFailed401(err: GuardianHttpError): boolean {
  */
 export function breadCannotSign(err: unknown, breadLacksDedicatedRequests: boolean): boolean {
   if (!breadLacksDedicatedRequests || err === null || typeof err !== 'object') return false;
+  const fromDedicated = dedicatedRequestErrors.has(err);
   for (const cur of errorChain(err)) {
     if (cur instanceof GuardianHttpError && guardianAuthFailed401(cur)) {
       return true;
     }
     const message = stringField(cur, 'message').toLowerCase();
+    if (message.includes('signs only arbitrary signing inputs')) return true;
+    if (fromDedicated || dedicatedRequestErrors.has(cur)) continue;
     const name = stringField(cur, 'name').trim().toLowerCase();
     const code = stringField(cur, 'code').trim().toLowerCase();
-    if (
-      message.includes('signs only arbitrary signing inputs')
-      || name === 'invalid_params'
-      || code === 'invalid_params'
-    ) {
+    if (name === 'invalid_params' || code === 'invalid_params') {
       return true;
     }
   }
@@ -124,26 +130,31 @@ export function classifyWalletError(
 ): string {
   const breadMessage = breadCannotSignMessage(err, options.breadLacksDedicatedRequests ?? false);
   if (breadMessage) return breadMessage;
-  const msg = errorText(err) ?? (err !== null && typeof err === 'object' ? '' : String(err));
+  const msg = errorText(err) ?? (typeof err === 'string' || (err !== null && typeof err === 'object') ? '' : String(err));
   const chain = err !== null && typeof err === 'object' ? errorChain(err) : [];
-  const texts = [
+  const names = chain.map((cur) => stringField(cur, 'name')).filter(Boolean);
+  const name = err !== null && typeof err === 'object' ? stringField(err, 'name') : '';
+  const topLower = (msg + ' ' + name).toLowerCase();
+  const chainLower = [
     msg,
     ...chain.flatMap((cur) => [stringField(cur, 'message'), stringField(cur, 'name')]),
-  ];
-  const names = chain.map((cur) => stringField(cur, 'name')).filter(Boolean);
-  const name = names[0] ?? '';
-  const lower = texts.join(' ').toLowerCase();
+  ].join(' ').toLowerCase();
 
-  if (lower.includes('user cancelled') || lower.includes('user rejected') || lower.includes('user denied')) {
+  if (chainLower.includes('user cancelled') || chainLower.includes('user rejected') || chainLower.includes('user denied')) {
     return 'Signing was cancelled';
   }
-  if (lower.includes('walletnotready') || lower.includes('not detected') || lower.includes('not found') || lower.includes('not installed')) {
+  if (
+    names.some((n) => n.toLowerCase().includes('walletnotready'))
+    || topLower.includes('not detected')
+    || topLower.includes('not found')
+    || topLower.includes('not installed')
+  ) {
     return 'Wallet extension not detected. Please install the Bread browser extension.';
   }
-  if (lower.includes('not connected') || lower.includes('no wallet')) {
+  if (topLower.includes('not connected') || topLower.includes('no wallet')) {
     return 'Wallet is not connected';
   }
-  if (lower.includes('invalid signature') || lower.includes('signature format')) {
+  if (topLower.includes('invalid signature') || topLower.includes('signature format')) {
     return 'Invalid signature format';
   }
   return msg || name || 'Unknown wallet error';
@@ -156,7 +167,7 @@ export function classifyWalletError(
  */
 export function describeExecutionError(err: unknown, prefix: string): string {
   console.error(`${prefix}:`, err);
-  const raw = errorText(err) ?? (err !== null && typeof err === 'object' ? '' : String(err));
+  const raw = errorText(err) ?? (typeof err === 'string' || (err !== null && typeof err === 'object') ? '' : String(err));
   const lower = raw.toLowerCase();
 
   if (lower.includes('transaction expired')) {

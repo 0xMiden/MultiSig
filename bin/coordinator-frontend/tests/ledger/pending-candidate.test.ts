@@ -243,6 +243,10 @@ describe('cancelDecision (what discarding a proposal does once Guardian was aske
       kind: 'unresolved',
       message: 'Guardian could not be asked whether this proposal is being executed (Unknown error). It was not discarded; try again.',
     });
+    expect(cancelDecision({ error: '   ' })).toEqual({
+      kind: 'unresolved',
+      message: 'Guardian could not be asked whether this proposal is being executed (Unknown error). It was not discarded; try again.',
+    });
     const targetError = guardianError(401, 'authentication_failed', 'bad sig');
     expect(cancelDecision(
       { error: targetError },

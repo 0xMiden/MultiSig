@@ -17,6 +17,7 @@
  * module offers nothing for an older Bread.
  */
 import type { WalletCosignature, WalletSigningContext } from '@openzeppelin/miden-multisig-client';
+import { markDedicatedRequestError } from './errors';
 
 /** The dedicated requests of `MidenWalletSigner`'s wallet context; each only when Bread offers it. */
 export type BreadDedicatedRequests = Pick<WalletSigningContext, 'requestGuardianAuth' | 'requestProposalApproval'>;
@@ -84,13 +85,25 @@ export function breadDedicatedRequests(...providers: unknown[]): BreadDedicatedR
   const requests: BreadDedicatedRequests = {};
   const guardianAuth = findMethod(providers, 'requestGuardianAuth');
   if (guardianAuth) {
-    requests.requestGuardianAuth = async (request) =>
-      toCosignature(await Reflect.apply(guardianAuth.fn, guardianAuth.provider, [request]));
+    requests.requestGuardianAuth = async (request) => {
+      try {
+        return toCosignature(await Reflect.apply(guardianAuth.fn, guardianAuth.provider, [request]));
+      } catch (err) {
+        markDedicatedRequestError(err);
+        throw err;
+      }
+    };
   }
   const proposalApproval = findMethod(providers, 'requestMultisigProposalApproval');
   if (proposalApproval) {
-    requests.requestProposalApproval = async (request) =>
-      toCosignature(await Reflect.apply(proposalApproval.fn, proposalApproval.provider, [request]));
+    requests.requestProposalApproval = async (request) => {
+      try {
+        return toCosignature(await Reflect.apply(proposalApproval.fn, proposalApproval.provider, [request]));
+      } catch (err) {
+        markDedicatedRequestError(err);
+        throw err;
+      }
+    };
   }
   return requests;
 }
@@ -131,9 +144,11 @@ export function hasBreadRequest(
  */
 export function breadRequestProvider(adapter: unknown, win: BreadWindow | undefined = pageWindow()): unknown {
   if (offersARequest(adapter)) return adapter;
-  if (offersARequest(win?.midenWallet)) return win?.midenWallet;
-  if (offersARequest(win?.miden)) return win?.miden;
-  const injected = win?.midenWallet ?? win?.miden;
+  const midenWallet = win?.midenWallet;
+  if (offersARequest(midenWallet)) return midenWallet;
+  const miden = win?.miden;
+  if (offersARequest(miden)) return miden;
+  const injected = midenWallet ?? miden;
   return injected === null || injected === undefined ? undefined : injected;
 }
 

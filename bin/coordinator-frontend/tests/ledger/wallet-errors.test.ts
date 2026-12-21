@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { GuardianHttpError } from '@openzeppelin/guardian-client';
-import { BREAD_CANNOT_SIGN, breadCannotSign, breadCannotSignMessage, classifyWalletError, describeExecutionError, errorText, formatError } from '../../src/lib/errors';
+import { BREAD_CANNOT_SIGN, breadCannotSign, breadCannotSignMessage, classifyWalletError, describeExecutionError, errorText, formatError, markDedicatedRequestError } from '../../src/lib/errors';
 
 // What Bread 1.18.1+ answers to signBytes(word) for a Guardian account.
 const refusal = Object.assign(
@@ -92,6 +92,15 @@ describe('classifyWalletError: a Bread that cannot sign for a multisig', () => {
     expect(classifyWalletError(wrappedReject)).toBe('Signing was cancelled');
     expect(errorText('')).toBeNull();
     expect(errorText('   ')).toBeNull();
+    expect(classifyWalletError('')).toBe('Unknown wallet error');
+    expect(classifyWalletError('   ')).toBe('Unknown wallet error');
+    const wrappedNotFound = Object.assign(new Error('wrapper'), {
+      cause: new GuardianHttpError(404, 'Not Found', '{"code":"account_not_found","message":"Proposal not found","meta":{"retryable":false}}'),
+    });
+    expect(classifyWalletError(wrappedNotFound)).not.toContain('extension not detected');
+    const fromDedicated = Object.assign(new Error('Invalid params'), { code: 'INVALID_PARAMS' });
+    markDedicatedRequestError(fromDedicated);
+    expect(breadCannotSign(fromDedicated, true)).toBe(false);
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
       expect(breadCannotSignMessage(wrappedInvalidParams, true)).toBe(BREAD_CANNOT_SIGN);

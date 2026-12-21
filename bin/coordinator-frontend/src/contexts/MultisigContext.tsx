@@ -2045,7 +2045,9 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         return Boolean(refreshed && multisigRef.current === ms);
       } catch (err) {
         console.error("Loading the account failed", err);
-        const olderBreadMsg = breadCannotSignMessage(err, breadLacksDedicatedRequests("auth"));
+        const olderBreadMsg = err instanceof UserFacingError
+          ? null
+          : breadCannotSignMessage(err, breadLacksDedicatedRequests("auth"));
         if (accountSessionRun.current === run) {
           const message = errorText(err) ?? "Unknown";
           if (err instanceof GuardianHttpError && err.code === "account_not_found") {
@@ -2059,7 +2061,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
             setError(`Failed to load: ${message}`);
           }
         }
-        throw olderBreadMsg ? new UserFacingError(olderBreadMsg) : err;
+        throw olderBreadMsg && !(err instanceof UserFacingError) ? new UserFacingError(olderBreadMsg) : err;
       }
       } finally {
         if (lockAcquired) opLock.current.release("load");
@@ -2394,16 +2396,21 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
         toast.success(`${label} proposal created`);
         return created;
       } catch (err) {
-        const olderBreadMsg = breadCannotSignMessage(err, breadLacksDedicatedRequests("auth"));
+        const pendingCandidate = isPendingCandidateError(err);
+        const lacksAuth = breadLacksDedicatedRequests("auth");
+        const lacks = hasGuardianHttpError(err) ? lacksAuth : lacksAuth || breadLacksDedicatedRequests("proposal");
+        const olderBreadMsg = pendingCandidate || err instanceof UserFacingError
+          ? null
+          : breadCannotSignMessage(err, lacks);
         if (multisigRef.current === ms) {
-          if (isPendingCandidateError(err)) {
+          if (pendingCandidate) {
             await inspectAccountLock(ms);
           } else {
             setError(operationErrorMessage(err, (e) =>
               olderBreadMsg ?? describeExecutionError(e, `Failed to create the ${label.toLowerCase()} proposal`)));
           }
         }
-        throw olderBreadMsg && !isPendingCandidateError(err) && !(err instanceof UserFacingError)
+        throw olderBreadMsg && !pendingCandidate && !(err instanceof UserFacingError)
           ? new UserFacingError(olderBreadMsg)
           : err;
       } finally {
