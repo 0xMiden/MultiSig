@@ -3,8 +3,9 @@
 import React, { useState, useEffect } from 'react';
 import { Provider } from 'react-redux';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { ParaProvider, Environment } from '@getpara/react-sdk-lite';
-import { Toaster } from 'sonner';
+import { ParaProvider, ParaModal, Environment, useParaStatus } from '@getpara/react-sdk-lite';
+import '@getpara/react-sdk-lite/styles.css';
+import { Toaster, toast } from 'sonner';
 
 import { store } from '../store';
 import { MultisigProvider, useMultisig } from '../contexts/MultisigContext';
@@ -30,18 +31,16 @@ function LedgerPanelWrapper() {
 
 function ParaModalWrapper() {
   const { paraModalOpen, closeParaModal } = useMultisig();
-
-  const [ParaModal, setParaModal] = useState<React.ComponentType<{ isOpen: boolean; onClose: () => void }> | null>(null);
+  const { isReady, error } = useParaStatus();
 
   useEffect(() => {
-    if (paraModalOpen && !ParaModal) {
-      import('@getpara/react-sdk-lite').then((mod) => {
-        setParaModal(() => mod.ParaModal);
-      }).catch(() => {});
+    if (paraModalOpen && !isReady && error) {
+      toast.error(`Para is unavailable: ${error.message}`);
+      closeParaModal();
     }
-  }, [paraModalOpen, ParaModal]);
+  }, [paraModalOpen, isReady, error, closeParaModal]);
 
-  if (!ParaModal) return null;
+  if (!paraModalOpen || !isReady) return null;
   return <ParaModal isOpen={paraModalOpen} onClose={closeParaModal} />;
 }
 
@@ -56,14 +55,15 @@ export function Providers({ children }: { children: React.ReactNode }) {
     return null;
   }
 
-  // Always wrap with ParaProvider so useParaMiden hook has its context.
-  // When no API key is set, Para features simply won't work but the provider won't crash.
+  // Never block the app on waitForReady: an invalid or mismatched Para key
+  // would otherwise render null and lock out Ledger, Miden Wallet, and local keys.
+  // disableEmbeddedModal prevents mounting a second ParaModal alongside ParaModalWrapper.
   return (
     <QueryClientProvider client={queryClient}>
       <ParaProvider
-        waitForReady={PARA_ENABLED}
+        waitForReady={false}
         paraClientConfig={{ apiKey: PARA_ENABLED ? PARA_API_KEY.trim() : 'placeholder', env: paraEnv }}
-        config={{ appName: 'Miden Multisig' }}
+        config={{ appName: 'Miden Multisig', disableEmbeddedModal: true }}
       >
         <Provider store={store}>
           <MultisigProvider>
