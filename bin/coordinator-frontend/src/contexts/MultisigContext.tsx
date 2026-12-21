@@ -819,7 +819,7 @@ export function MultisigProvider({ children }: { children: React.ReactNode }) {
       wasParaConnected.current = false;
       return;
     }
-    if (paraSession.connected && !wasParaConnected.current) {
+    if (paraSession.connected && (!wasParaConnected.current || paraModalOpen)) {
       setWalletSource("para");
       if (paraModalOpen) setParaModalOpen(false);
       wasParaConnected.current = true;
