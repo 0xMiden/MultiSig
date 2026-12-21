@@ -31,7 +31,6 @@
     "@miden-sdk/miden-wallet-adapter-base": "0.19.2",
     "@miden-sdk/miden-wallet-adapter-miden": "0.19.2",
     "@miden-sdk/para": "0.19.2",
-    "@miden-sdk/para-react": "0.19.2",
     "@miden-sdk/react": "0.19.2",
     "@openzeppelin/guardian-client": "0.21.0",
     "@openzeppelin/miden-multisig-client": "0.21.0",
