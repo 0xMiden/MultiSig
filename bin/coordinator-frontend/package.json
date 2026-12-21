@@ -18,8 +18,8 @@
     "audit:gate": "node scripts/audit-gate.mjs"
   },
   "dependencies": {
-    "@getpara/react-sdk-lite": "3.20.0",
-    "@getpara/web-sdk": "3.20.0",
+    "@getpara/react-sdk-lite": "3.32.0",
+    "@getpara/web-sdk": "3.32.0",
     "@ledgerhq/device-management-kit": "1.10.0",
     "@ledgerhq/device-signer-kit-ethereum": "1.18.1",
     "@ledgerhq/device-transport-kit-web-hid": "1.2.4",

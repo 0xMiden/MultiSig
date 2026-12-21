@@ -82,6 +82,13 @@ const nextConfig = {
         /^@getpara\/(?:aa-alchemy|aa-biconomy|aa-cdp|aa-gelato|aa-pimlico|aa-porto|aa-rhinestone|aa-zerodev)$/,
         emptyStub
       ),
+      // Optional peers of Para's on-ramp and identity flows (bank transfer, card
+      // checkout, KYC), which this app does not offer. Para's loaders report a
+      // missing package themselves when the stub lacks the expected export.
+      new webpack.NormalModuleReplacementPlugin(
+        /^(?:react-plaid-link|@meldcrypto\/sdk|@sumsub\/websdk)$/,
+        emptyStub
+      ),
       // Para's telemetry (enabled per API key, server-side) loads this OpenTelemetry
       // context manager, which installs zone.js. zone.js replaces the global
       // Promise, and IndexedDB transactions in the Miden SDK's store (Dexie) then
