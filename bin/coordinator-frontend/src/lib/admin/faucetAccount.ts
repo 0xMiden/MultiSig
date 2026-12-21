@@ -61,9 +61,15 @@ function sharedImport(midenClient: FaucetAccountClient, faucetId: string): Promi
   return run;
 }
 
-/** Whether contract reads may trigger `midenClient.sync()` (never before note tags are registered). */
+/**
+ * Whether contract reads may trigger `midenClient.sync()` (never before note tags are registered).
+ * With no multisig loaded, only when no saved one can still load behind the read: Bread acting
+ * directly needs the contracts current too.
+ */
 export function canSyncContracts(state: {
   hasMultisig: boolean;
+  /** No multisig is loaded yet, and a saved account id may still be loaded automatically. */
+  savedAccountPending?: boolean;
   loadingAccount: boolean;
   creating: boolean;
   syncingState: boolean;
@@ -71,7 +77,7 @@ export function canSyncContracts(state: {
   guardianRegistrationRequired?: boolean;
 }): boolean {
   return (
-    state.hasMultisig
+    (state.hasMultisig || state.savedAccountPending === false)
     && !state.loadingAccount
     && !state.creating
     && !state.syncingState

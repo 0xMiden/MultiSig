@@ -29,6 +29,15 @@ export type AdminTargetsState =
  */
 const QUIET_REREAD_MS = 30_000;
 
+/** The account id the app loads automatically after start-up, if one is saved. */
+function savedAccountId(): string | null {
+  try {
+    return localStorage.getItem('currentWalletId');
+  } catch {
+    return null;
+  }
+}
+
 export function useAdminTargets(): { state: AdminTargetsState; refresh: () => void } {
   const {
     midenClient,
@@ -45,6 +54,7 @@ export function useAdminTargets(): { state: AdminTargetsState; refresh: () => vo
   } = useMultisig();
   const allowSync = canSyncContracts({
     hasMultisig: Boolean(multisig),
+    savedAccountPending: !multisig && savedAccountId() !== null,
     loadingAccount,
     creating,
     syncingState,

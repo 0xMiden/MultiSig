@@ -162,7 +162,8 @@ describe('fetchFaucetAccount import dedup and sync policy', () => {
   });
 
   it('canSyncContracts permits syncing only when a multisig is loaded and idle', () => {
-    expect(canSyncContracts({ hasMultisig: false, loadingAccount: false, creating: false, syncingState: false })).toBe(false);
+    // No multisig, but a saved one may still load: a sync now could run before its tags are registered.
+    expect(canSyncContracts({ hasMultisig: false, savedAccountPending: true, loadingAccount: false, creating: false, syncingState: false })).toBe(false);
     expect(canSyncContracts({ hasMultisig: true, loadingAccount: true, creating: false, syncingState: false })).toBe(false);
     expect(canSyncContracts({ hasMultisig: true, loadingAccount: false, creating: true, syncingState: false })).toBe(false);
     expect(canSyncContracts({ hasMultisig: true, loadingAccount: false, creating: false, syncingState: true })).toBe(false);
@@ -170,6 +171,16 @@ describe('fetchFaucetAccount import dedup and sync policy', () => {
     expect(canSyncContracts({ hasMultisig: true, loadingAccount: false, creating: false, syncingState: false, registeringOnGuardian: false })).toBe(true);
     expect(canSyncContracts({ hasMultisig: true, loadingAccount: false, creating: false, syncingState: false, registeringOnGuardian: false, guardianRegistrationRequired: true })).toBe(false);
     expect(canSyncContracts({ hasMultisig: true, loadingAccount: false, creating: false, syncingState: false, registeringOnGuardian: false, guardianRegistrationRequired: false })).toBe(true);
+  });
+
+  // Bread acting directly with no multisig: nothing can load behind the read, so the contract
+  // state must stay current (sync before reading, and the periodic re-read).
+  it('canSyncContracts permits syncing with no multisig when no saved account can still load', () => {
+    const idle = { loadingAccount: false, creating: false, syncingState: false };
+    expect(canSyncContracts({ hasMultisig: false, savedAccountPending: false, ...idle })).toBe(true);
+    expect(canSyncContracts({ hasMultisig: false, savedAccountPending: false, ...idle, loadingAccount: true })).toBe(false);
+    expect(canSyncContracts({ hasMultisig: false, savedAccountPending: false, ...idle, creating: true })).toBe(false);
+    expect(canSyncContracts({ hasMultisig: true, savedAccountPending: true, ...idle })).toBe(true);
   });
 
   it('observeNonceChange defers nonce advances observed while !allowSync until syncing is allowed', () => {
