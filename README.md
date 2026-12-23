@@ -233,7 +233,7 @@ Frontend (Next.js + WASM)
 ### Components
 
 - **coordinator-frontend** — Next.js web application. Runs a WASM-compiled Miden client in the browser, connects to Guardian for proposal coordination, and supports multiple wallet types for signing.
-- **miden-multisig-client** — Standalone Rust client library for multisig operations. It is not used by the frontend.
+- **usdcx-admin-notes** — Rust builders for the USDCx admin notes, vendored as WASM in the frontend's admin console.
 
 ### Wallet Support
 
@@ -253,8 +253,7 @@ The frontend supports four wallet sources for signing:
 ├── bin/
 │   └── coordinator-frontend/   # Next.js web frontend (Guardian SDK + WASM)
 ├── crates/
-│   ├── miden-multisig-client/  # Standalone Rust client library
-│   └── test-utils/            # Rust client mock-chain test helpers
+│   └── usdcx-admin-notes/      # USDCx admin note builders (Rust + WASM bindings)
 ├── Dockerfile.coordinator-frontend   # Docker image for frontend
 └── docker-compose.yml                # Frontend only; external Guardian and Miden services
 ```
@@ -306,7 +305,7 @@ The frontend is configured via `NEXT_PUBLIC_*` environment variables, set at bui
 - **Node.js** 20.19+
 - A compatible **Guardian** endpoint and Miden services
 - **Docker** (optional, for containerized frontend setup)
-- **Rust** 1.90+ (only for standalone Rust client development; see [`rust-toolchain.toml`](rust-toolchain.toml))
+- **Rust** (only to work on `crates/usdcx-admin-notes`; the version is pinned in [`rust-toolchain.toml`](rust-toolchain.toml))
 
 ### Development Tools
 
@@ -343,7 +342,7 @@ NEXT_PUBLIC_PARA_ENVIRONMENT=development
 
 ```bash
 make build           # Build all Rust crates (release)
-make test            # Run standalone Rust client tests
+make test            # Run the Rust tests
 make lint            # Run all linters (clippy, fmt, taplo, typos, machete)
 make check           # Check all targets for errors
 ```
